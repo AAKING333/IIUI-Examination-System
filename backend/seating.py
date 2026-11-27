@@ -7,7 +7,7 @@ STRICT 2-PAPER COLUMN ALTERNATION RULES:
       Column 02: Paper 1
       Column 03: Paper 0
       Column 04: Paper 1 ...
-    This prevents teacher/invigilator overload ("khap") by giving each hall
+    This prevents teacher/invigilator overload by giving each hall
     only 2 distinct papers to distribute and collect.
   * If only 1 paper is in a hall:
       Columns alternate between the paper and a vacant column:
@@ -222,79 +222,144 @@ def _allocate_paper_columns(
     return allocs
 
 
-def _partition_stream_strictly(groups: List[Dict[str, Any]], even_cap: int, odd_cap: int) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Partitions discrete (course, teacher) groups into Stream 0 (even cols) and Stream 1 (odd cols)
+def _extract_base_course(raw_code: str) -> str:
+    raw = str(raw_code or "").strip()
+    if not raw:
+        return ""
+    # Strip tagged section suffixes: -BSCSB, -BSITA, -T1, -T2, -SecA, -MISCA, -SA, etc.
+    return re.sub(r"-(BSCS|BSIT|BSSE|MISC|T\d+|Sec[A-Z]|[AB]|S\d+)[A-Z0-9]*$", "", raw, flags=re.IGNORECASE).strip()
+
+
+def _normalize_teacher_strict(name: str) -> str:
+    raw = str(name or "").strip().lower()
+    cleaned = re.sub(r"^(dr\.|mr\.|ms\.|mrs\.|prof\.|engr\.)\s*", "", raw)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _achievable_caps_for_rooms(rooms: List[Dict[str, Any]], rows_fn) -> List[Tuple[int, int]]:
+    """Return distinct (cap_stream0, cap_stream1) capacity pairs achievable across
+    ``rooms`` when each individual room may independently orient Stream 0 on even
+    columns or odd columns.
+    """
+    states = {(0, 0)}
+    for r in rooms:
+        sr = rows_fn(r)
+        cols = int(r.get("columns", 0) or 0)
+        maj = sr * ((cols + 1) // 2)
+        mnr = sr * (cols // 2)
+        next_states = set()
+        for a, b in states:
+            next_states.add((a + maj, b + mnr))
+            if maj != mnr:
+                next_states.add((a + mnr, b + maj))
+        states = next_states
+    return sorted(states)
+
+
+def _partition_stream_strictly(
+    groups: List[Dict[str, Any]],
+    even_cap: int,
+    odd_cap: int,
+    achievable_caps: Optional[List[Tuple[int, int]]] = None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Partitions discrete (course, teacher) groups into Stream 0 and Stream 1
     so that a single (course, teacher) is never in both streams, avoiding adjacent-column clashes."""
-    def _has_regular(g: Dict[str, Any]) -> bool:
-        code = str(g.get("code") or "")
-        if not code:
-            return True
-        return any(enrolment_type(r, code) == "regular" for r in g["rolls"])
+    if not groups:
+        return [], []
 
-    # Groups that still contain regular students queue before repeater-only groups.
-    sorted_groups = sorted(
-        groups,
-        key=lambda g: (0 if _has_regular(g) else 1, -len(g["rolls"])),
-    )
-    n = len(sorted_groups)
-    best_part = None
-    best_diff = 999999
+    cap_pairs = achievable_caps if achievable_caps else [(even_cap, odd_cap)]
 
-    for mask in range(1 << n):
-        s0_cand = []
-        s1_cand = []
-        s0_tot = 0
-        s1_tot = 0
-        for i in range(n):
-            g = sorted_groups[i]
-            cnt = len(g["rolls"])
-            if (mask >> i) & 1:
-                s0_cand.append(g)
-                s0_tot += cnt
-            else:
-                s1_cand.append(g)
-                s1_tot += cnt
+    def _group_key(g):
+        base_code = _extract_base_course(g.get("code"))
+        teacher = _normalize_teacher_strict(g.get("instructor"))
+        return (base_code, teacher)
 
-        if s0_tot <= even_cap and s1_tot <= odd_cap:
-            diff = abs((s0_tot / max(1, even_cap)) - (s1_tot / max(1, odd_cap)))
-            if diff < best_diff:
-                best_diff = diff
+    keys = list(dict.fromkeys(_group_key(g) for g in groups))
+
+    if len(keys) > 1:
+        key_groups = {}
+        for g in groups:
+            k = _group_key(g)
+            key_groups.setdefault(k, []).append(g)
+
+        n = len(keys)
+        best_part = None
+        best_key = None
+        for mask in range(1 << n):
+            s0_cand = []
+            s1_cand = []
+            s0_tot = 0
+            s1_tot = 0
+            s0_bases = set()
+            s1_bases = set()
+            for i in range(n):
+                k = keys[i]
+                g_list = key_groups[k]
+                cnt = sum(len(x["rolls"]) for x in g_list)
+                if (mask >> i) & 1:
+                    s0_cand.extend(g_list)
+                    s0_tot += cnt
+                    s0_bases.add(k[0])
+                else:
+                    s1_cand.extend(g_list)
+                    s1_tot += cnt
+                    s1_bases.add(k[0])
+            fitting = [(ca, cb) for (ca, cb) in cap_pairs if s0_tot <= ca and s1_tot <= cb]
+            if fitting:
+                course_splits = len(s0_bases & s1_bases)
+                diff = min(
+                    abs((s0_tot / max(1, ca)) - (s1_tot / max(1, cb)))
+                    for (ca, cb) in fitting
+                )
+                empty_s0_pen = 1 if (s0_tot == 0 and s1_tot > 0) else 0
+                part_key = (course_splits, empty_s0_pen, diff)
+                if best_key is None or part_key < best_key:
+                    best_key = part_key
+                    best_part = (s0_cand, s1_cand)
+
+        if best_part is not None:
+            return best_part
+
+        best_overflow = 999999
+        for mask in range(1 << n):
+            s0_cand = []
+            s1_cand = []
+            s0_tot = 0
+            s1_tot = 0
+            for i in range(n):
+                k = keys[i]
+                g_list = key_groups[k]
+                cnt = sum(len(x["rolls"]) for x in g_list)
+                if (mask >> i) & 1:
+                    s0_cand.extend(g_list)
+                    s0_tot += cnt
+                else:
+                    s1_cand.extend(g_list)
+                    s1_tot += cnt
+            overflow = min(
+                max(0, s0_tot - ca) + max(0, s1_tot - cb)
+                for (ca, cb) in cap_pairs
+            )
+            if overflow < best_overflow:
+                best_overflow = overflow
                 best_part = (s0_cand, s1_cand)
-
-    if best_part is not None:
-        return best_part
-
-    best_overflow = 999999
-    for mask in range(1 << n):
-        s0_cand = []
-        s1_cand = []
-        s0_tot = 0
-        s1_tot = 0
-        for i in range(n):
-            g = sorted_groups[i]
-            cnt = len(g["rolls"])
-            if (mask >> i) & 1:
-                s0_cand.append(g)
-                s0_tot += cnt
-            else:
-                s1_cand.append(g)
-                s1_tot += cnt
-        overflow = max(0, s0_tot - even_cap) + max(0, s1_tot - odd_cap)
-        if overflow < best_overflow:
-            best_overflow = overflow
-            best_part = (s0_cand, s1_cand)
-
-    return best_part or (sorted_groups, [])
+        return best_part or (groups, [])
+    else:
+        # Exactly 1 (course, teacher) in entire slot:
+        # Strict Rule 4: Adjacent occupied seats cannot share same course & instructor.
+        # All students in Stream 0 (even columns); odd columns vacant (None) for alternation!
+        return groups, []
 
 
 def _paper_ordered_queue(groups: List[Dict[str, Any]]) -> List[tuple]:
     """Flattens (course, teacher) groups into a seat queue where every course's
     regular students are seated before any of its repeaters, keeping each
-    section's teacher block contiguous."""
+    teacher's sections grouped contiguously so same {course, teacher} sections
+    can continue vertically in the same column."""
     order: List[str] = []
     buckets: Dict[str, List[tuple]] = {}
     for g in groups:
-        base = re.sub(r"-T\d+$", "", str(g.get("code") or ""))
+        base = _extract_base_course(g.get("code"))
         if base not in buckets:
             buckets[base] = []
             order.append(base)
@@ -305,6 +370,7 @@ def _paper_ordered_queue(groups: List[Dict[str, Any]]) -> List[tuple]:
         items = buckets[base]
         items.sort(key=lambda it: (
             0 if enrolment_type(it[2], base) == "regular" else 1,
+            _normalize_teacher_strict(it[1]),
             str(it[0]),
             str(it[2]),
         ))
@@ -492,15 +558,20 @@ def check_adjacent_columns(grid: List[List[Any]], rows: int, cols: int) -> bool:
     """True if no two side-by-side occupied seats share both course code and instructor.
     Cheating rule: (course != course) OR (instructor != instructor).
     Adjacent seats must differ in course or instructor (or be separated by a vacant seat).
+    Buffer seats and empty seats do not count as cheating.
     """
     for r in range(rows):
         for c in range(cols - 1):
             a, b = grid[r][c], grid[r][c + 1]
             if a and b:
-                c_a = re.sub(r"-(CS|IT|T\d+)$", "", a.get("course_code", ""))
-                c_b = re.sub(r"-(CS|IT|T\d+)$", "", b.get("course_code", ""))
-                inst_a = (a.get("instructor") or "").strip().lower()
-                inst_b = (b.get("instructor") or "").strip().lower()
+                if a.get("is_buffer") or b.get("is_buffer"):
+                    continue
+                c_a = _extract_base_course(a.get("course_code", ""))
+                c_b = _extract_base_course(b.get("course_code", ""))
+                if not c_a or not c_b:
+                    continue
+                inst_a = _normalize_teacher_strict(a.get("instructor") or "")
+                inst_b = _normalize_teacher_strict(b.get("instructor") or "")
                 if c_a == c_b and inst_a == inst_b:
                     return False
     return True
@@ -602,6 +673,15 @@ def courses_fit_in_rooms(
     return True
 
 
+def _format_paper_display(paper: str) -> str:
+    display_paper = re.sub(r"-T\d+$", "", paper)
+    display_paper = re.sub(r"-(BSCS|BSIT)([AB])?$", r" (\1 \2)", display_paper)
+    display_paper = re.sub(r"-CS$", " (BSCS)", re.sub(r"-IT$", " (BSIT)", display_paper))
+    display_paper = re.sub(r"-Sec([A-Z])$", r" (Sec \1)", display_paper).strip()
+    display_paper = re.sub(r"\s+\)", ")", display_paper)
+    return re.sub(r"^([A-Za-z]+)(\d+)", r"\1 \2", display_paper)
+
+
 def build_seating_sheet(
     room_out: Dict[str, Any],
     instructor_map: Optional[Dict[str, str]] = None,
@@ -617,32 +697,56 @@ def build_seating_sheet(
     for c in range(room_out["columns"]):
         paper = rotation[c] if c < len(rotation) else None
         raw_rolls = []
+        raw_cell_papers = []
+        raw_cell_teachers = []
+        distinct_papers = []
+        distinct_teachers = []
+
         for r in range(room_out["rows"]):
             cell = room_out["grid"][r][c]
             if cell:
                 if cell.get("is_buffer") or str(cell.get("roll_no")).strip().lower() == "buffer":
                     raw_rolls.append("Buffer")
+                    raw_cell_papers.append("Buffer")
+                    raw_cell_teachers.append("")
                 else:
-                    paper = cell["course_code"]
+                    c_code = cell["course_code"]
+                    c_inst = _normalize_teacher(cell.get("instructor") or "")
+                    if c_code and c_code not in distinct_papers:
+                        distinct_papers.append(c_code)
+                    if c_inst and c_inst not in distinct_teachers:
+                        distinct_teachers.append(c_inst)
+                    if not paper:
+                        paper = c_code
                     raw_rolls.append(cell["roll_no"])
+                    raw_cell_papers.append(c_code)
+                    raw_cell_teachers.append(c_inst)
             elif room_out.get("has_buffer_row") and r == room_out["rows"] - 1:
                 raw_rolls.append("Buffer")
+                raw_cell_papers.append("Buffer")
+                raw_cell_teachers.append("")
             else:
                 raw_rolls.append("")
+                raw_cell_papers.append("")
+                raw_cell_teachers.append("")
 
+        primary_paper = distinct_papers[0] if distinct_papers else paper
         has_rolls = any(r and str(r).strip() for r in raw_rolls)
-        is_vacant = not paper or paper == "—" or "Vacant" in paper or not has_rolls
+        is_vacant = not primary_paper or primary_paper == "—" or "Vacant" in primary_paper or not has_rolls
         # Keep full room row height for active/buffer columns so empty chairs appear cleanly
         roll_nos = [] if is_vacant else raw_rolls
+        cell_papers = [] if is_vacant else raw_cell_papers
+        cell_teachers = [] if is_vacant else raw_cell_teachers
 
         # Look up instructor specifically from students actually seated in this column
-        col_teachers = []
-        if active_sbr and paper and not is_vacant:
-            for roll in roll_nos:
-                if roll:
+        col_teachers = list(distinct_teachers)
+        if active_sbr and primary_paper and not is_vacant:
+            for idx, roll in enumerate(roll_nos):
+                if roll and str(roll).strip().lower() != "buffer":
+                    cell_p = cell_papers[idx] or primary_paper
                     st = active_sbr.get(roll)
                     if st:
-                        t = _resolve_student_teacher(st, {"code": paper, "instructor": inst_map.get(paper, "")})
+                        t = _resolve_student_teacher(st, {"code": cell_p, "instructor": inst_map.get(cell_p, "")})
                         if t and t not in col_teachers:
                             col_teachers.append(t)
 
@@ -650,30 +754,47 @@ def build_seating_sheet(
             short_inst = " / ".join(col_teachers)
         elif not is_vacant and c < len(col_teachers_meta) and col_teachers_meta[c] is not None:
             short_inst = col_teachers_meta[c]
-        elif paper and not is_vacant:
-            course_all_insts = store.get_instructors_for_course(paper)
+        elif primary_paper and not is_vacant:
+            course_all_insts = store.get_instructors_for_course(primary_paper)
             if course_all_insts:
                 short_inst = " / ".join(list(dict.fromkeys(_normalize_teacher(i) for i in course_all_insts if _normalize_teacher(i))))
             else:
-                short_inst = _normalize_teacher(inst_map.get(paper, ""))
+                short_inst = _normalize_teacher(inst_map.get(primary_paper, ""))
         else:
             short_inst = ""
 
         if is_vacant:
             paper_header = "— (Vacant)"
         else:
-            display_paper = re.sub(r"-T\d+$", "", re.sub(r"-CS$", " (BSCS)", re.sub(r"-IT$", " (BSIT)", paper)))
-            code_spaced = re.sub(r"^([A-Za-z]+)(\d+)", r"\1 \2", display_paper)
-            paper_header = f"{code_spaced} - {short_inst}" if short_inst else code_spaced
+            papers_for_hdr = distinct_papers if distinct_papers else [primary_paper]
+            if len(papers_for_hdr) > 1:
+                base_spaced = _format_paper_display(_extract_base_course(papers_for_hdr[0]))
+                tags = []
+                for dp in papers_for_hdr:
+                    disp = _format_paper_display(dp)
+                    m = re.search(r"\(([^)]+)\)", disp)
+                    if m:
+                        t_lbl = m.group(1).strip()
+                        if t_lbl and t_lbl not in tags:
+                            tags.append(t_lbl)
+                combined_code = f"{base_spaced} ({' / '.join(tags)})" if tags else base_spaced
+            else:
+                combined_code = _format_paper_display(papers_for_hdr[0])
+            paper_header = f"{combined_code} - {short_inst}" if short_inst else combined_code
 
-        clean_code = re.sub(r"-(CS|IT|T\d+)$", "", paper) if paper and not is_vacant else ""
+        clean_code = _extract_base_course(primary_paper) if primary_paper and not is_vacant else ""
+        clean_code = re.sub(r"\s*\(Sec\s+[^)]+\)$", "", clean_code).strip()
         cols_out.append({
             "column_no": c + 1,
-            "paper": paper if not is_vacant else "— (Vacant)",
+            "column_number": c + 1,
+            "paper": primary_paper if not is_vacant else "— (Vacant)",
+            "papers": distinct_papers if not is_vacant else [],
             "course_code": clean_code,
             "instructor": short_inst,
             "paper_header": paper_header,
             "roll_nos": roll_nos,
+            "cell_papers": cell_papers,
+            "cell_teachers": cell_teachers,
         })
     return {"columns": cols_out}
 
@@ -719,10 +840,157 @@ def _verify_empty_chairs_rule(
     return True
 
 
+def _extract_lab_groups(
+    slot_courses: List[Dict[str, Any]],
+    active_sbr: Dict[str, Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    merged: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    seen_lab_rolls = set()
+    for course in slot_courses:
+        code = str(course.get("code") or "").strip()
+        title = course.get("title", "")
+        c_groups = _course_teacher_groups(course, active_sbr)
+        for g in c_groups:
+            deduped = [r for r in g["rolls"] if r not in seen_lab_rolls]
+            seen_lab_rolls.update(deduped)
+            if not deduped:
+                continue
+            teacher = g["teacher"]
+            key = (code, _normalize_teacher_strict(teacher))
+            if key not in merged:
+                merged[key] = {
+                    "course_code": code,
+                    "course_title": title,
+                    "instructor": teacher,
+                    "rolls": [],
+                }
+            merged[key]["rolls"].extend(deduped)
+    base_map = {}
+    groups = []
+    for g in merged.values():
+        base_code = base_map.setdefault(g["course_code"], _extract_base_course(g["course_code"]))
+        g["rolls"].sort(key=lambda r: (0 if enrolment_type(r, base_code) == "regular" else 1, str(r)))
+        groups.append(g)
+    groups.sort(key=lambda g: (len(g["rolls"]), g["course_code"]), reverse=True)
+    return groups
+
+
+def _seat_labs_in_open_hall_vacancies(
+    hall_rooms: List[Dict[str, Any]],
+    lab_groups: List[Dict[str, Any]],
+    all_courses: List[Dict[str, Any]],
+    active_sbr: Dict[str, Dict[str, Any]],
+    lab_capacity: int = 40,
+) -> None:
+    """Fill vacant alternating columns in already-open active halls with lab students.
+
+    Never opens an unused hall (seated == 0) and strictly enforces the alternating
+    column rule so adjacent columns never share the same course.
+    Mutates ``hall_rooms`` and pops seated students from ``lab_groups`` in place.
+    """
+    if not hall_rooms or not lab_groups:
+        return
+
+    merged_inst_map = {c["code"]: c.get("instructor", "") for c in all_courses}
+
+    def _same_course(p_other: Optional[str], grp: Dict[str, Any]) -> bool:
+        if not p_other:
+            return False
+        return _extract_base_course(p_other) == _extract_base_course(grp["course_code"])
+
+    # Count available non-conflicting slots to help fit whole small lab groups when possible
+    open_halls = [rm for rm in hall_rooms if (rm.get("seated") or 0) > 0]
+    for rm in open_halls:
+        cols = int(rm.get("columns") or 0)
+        rows = int(rm.get("rows") or 0)
+        if cols <= 0 or rows <= 0:
+            continue
+        use_buf = bool(rm.get("has_buffer_row"))
+        student_rows = max(1, rows - (1 if use_buf else 0))
+        grid = rm.get("grid") or []
+        col_paper = list(rm.get("column_papers") or [])
+        col_teacher = list(rm.get("column_teachers") or [])
+        changed = False
+
+        for c in range(cols):
+            if c >= len(col_paper) or col_paper[c]:
+                continue
+            if any(
+                grid[r][c] and not grid[r][c].get("is_buffer")
+                for r in range(min(student_rows, len(grid)))
+            ):
+                continue
+
+            eligible = [
+                g for g in lab_groups
+                if g["rolls"]
+                and not (c > 0 and _same_course(col_paper[c - 1], g))
+                and not (c + 1 < cols and _same_course(col_paper[c + 1], g))
+            ]
+            if not eligible:
+                continue
+
+            # Prioritize: (1) a group whose remaining overflow after full labs fits cleanly,
+            # (2) a small group that can finish inside open halls, (3) smallest group / smallest remainder.
+            eligible.sort(
+                key=lambda g: (
+                    0 if (0 < (len(g["rolls"]) % max(1, lab_capacity)) <= student_rows * 3) else 1,
+                    0 if len(g["rolls"]) <= student_rows * 4 else 1,
+                    len(g["rolls"]) % max(1, lab_capacity),
+                    len(g["rolls"]),
+                )
+            )
+            chosen = eligible[0]
+            take = min(student_rows, len(chosen["rolls"]))
+            taken_rolls = chosen["rolls"][:take]
+            chosen["rolls"] = chosen["rolls"][take:]
+
+            col_paper[c] = chosen["course_code"]
+            col_teacher[c] = chosen["instructor"]
+            for r in range(take):
+                roll = taken_rolls[r]
+                st = active_sbr.get(roll, {"name": roll})
+                grid[r][c] = {
+                    "roll_no": roll,
+                    "name": st.get("name", roll),
+                    "course_code": chosen["course_code"],
+                    "instructor": chosen["instructor"],
+                    "seat": f"Row {r + 1}, Col {c + 1}",
+                }
+            if use_buf and rows - 1 < len(grid):
+                grid[rows - 1][c] = {
+                    "roll_no": "Buffer",
+                    "name": "Buffer Seat",
+                    "course_code": chosen["course_code"],
+                    "instructor": chosen["instructor"],
+                    "seat": f"Row {rows}, Col {c + 1} (Buffer)",
+                    "is_buffer": True,
+                }
+            changed = True
+
+        if changed:
+            seated_cnt = sum(
+                1 for r in range(rows) for c in range(cols)
+                if grid[r][c] and not grid[r][c].get("is_buffer")
+            )
+            usable_cap = int(rm.get("usable_capacity") or (student_rows * cols))
+            util = (seated_cnt / usable_cap * 100) if usable_cap else 0.0
+            distinct_codes = { _extract_base_course(p) for p in col_paper if p }
+            rm["column_papers"] = col_paper
+            rm["column_teachers"] = col_teacher
+            rm["seated"] = seated_cnt
+            rm["utilisation_pct"] = round(util, 1)
+            rm["utilisation_flag"] = "LOW" if util < 70 else ("OK" if util >= 85 else "FAIR")
+            rm["adjacent_rule_pass"] = check_adjacent_columns(grid, rows, cols)
+            rm["single_paper"] = len(distinct_codes) <= 1
+            rm["seating_sheet"] = build_seating_sheet(rm, merged_inst_map, student_by_roll=active_sbr)
+
+
 def _build_lab_seating_plan(
     slot_courses: List[Dict[str, Any]],
     lab_rooms: List[Dict[str, Any]],
     active_sbr: Dict[str, Dict[str, Any]],
+    prebuilt_groups: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Generates seating plan for computer labs:
     - Exactly ONE teacher and their students per lab (har lab ma aik teacher apnay students ka paper la ga).
@@ -730,17 +998,10 @@ def _build_lab_seating_plan(
     - Students are seated contiguously column by column (front to back, col 1, col 2, ...).
     - Unused trailing columns in the lab are marked — (Vacant).
     """
-    groups: List[Dict[str, Any]] = []
-    for course in slot_courses:
-        c_groups = _course_teacher_groups(course, active_sbr)
-        for g in c_groups:
-            if g["rolls"]:
-                groups.append({
-                    "course_code": course["code"],
-                    "course_title": course.get("title", ""),
-                    "instructor": g["teacher"],
-                    "rolls": list(g["rolls"]),
-                })
+    groups = [
+        g for g in (prebuilt_groups if prebuilt_groups is not None else _extract_lab_groups(slot_courses, active_sbr))
+        if g.get("rolls")
+    ]
 
     if not groups or not lab_rooms:
         return {
@@ -805,6 +1066,7 @@ def _build_lab_seating_plan(
             room_out = {
                 "room_id": room["id"],
                 "room_name": room["name"],
+                "name": room["name"],
                 "rows": rows,
                 "columns": cols,
                 "capacity": room["capacity"],
@@ -840,23 +1102,301 @@ def _build_lab_seating_plan(
     }
 
 
+def _choose_room_parity(rem_s0: int, rem_s1: int, rows: int, cols: int) -> bool:
+    """Return True if Stream 1 should take the even (major) columns in this room."""
+    if rem_s0 <= 0 and rem_s1 > 0:
+        return True
+    if rem_s1 <= 0:
+        return False
+    major_cols = (cols + 1) // 2
+    minor_cols = cols // 2
+    if major_cols == minor_cols:
+        return False
+    maj_cap = rows * major_cols
+    min_cap = rows * minor_cols
+    fit_normal = (rem_s0 <= maj_cap and rem_s1 <= min_cap)
+    fit_flip = (rem_s1 <= maj_cap and rem_s0 <= min_cap)
+    if fit_flip and not fit_normal:
+        return True
+    if fit_normal and not fit_flip:
+        return False
+    return rem_s1 > rem_s0
+
+
+def _pack_queues_into_room_pool(
+    s0_queue: List[tuple],
+    s1_queue: List[tuple],
+    room_pool: List[Dict[str, Any]],
+    slot_has_repeaters: bool,
+    active_sbr: Dict[str, Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], int, int]:
+    """Packs stream queues into ``room_pool`` with per-room adaptive column parity
+    and same-course vertical continuation. Returns (room_records, s0_idx, s1_idx)."""
+    s0_course_end = {}
+    for idx, (cd, tc, rl) in enumerate(s0_queue):
+        s0_course_end[_extract_base_course(cd)] = idx
+
+    s1_course_end = {}
+    for idx, (cd, tc, rl) in enumerate(s1_queue):
+        s1_course_end[_extract_base_course(cd)] = idx
+
+    s0_idx = 0
+    s1_idx = 0
+    records: List[Dict[str, Any]] = []
+    r_idx = 0
+
+    while (s0_idx < len(s0_queue) or s1_idx < len(s1_queue)) and r_idx < len(room_pool):
+        room = room_pool[r_idx]
+        r_idx += 1
+
+        rows, cols = room["rows"], room["columns"]
+        is_lab = (room.get("room_type") == "lab" or "lab" in (room.get("name") or "").lower())
+        is_lg = (room.get("capacity", 0) >= 50 and not is_lab)
+        use_buffer_row = is_lg and slot_has_repeaters
+        student_rows = (rows - 1) if use_buffer_row else rows
+
+        grid = [[None] * cols for _ in range(rows)]
+        col_paper = [None] * cols
+        col_teacher = [None] * cols
+        seated = 0
+
+        initial_courses = []
+        room_courses = set()
+        room_teachers = set()
+
+        if is_lab:
+            q_type = 0 if s0_idx < len(s0_queue) else 1
+            for c in range(cols):
+                curr_q = s0_queue if q_type == 0 else s1_queue
+                curr_idx = s0_idx if q_type == 0 else s1_idx
+                if curr_idx < len(curr_q):
+                    cd, tc, _ = curr_q[curr_idx]
+                    room_teachers.add(tc)
+                    col_paper[c] = cd
+                    col_teacher[c] = tc
+                    for r in range(student_rows):
+                        curr_idx = s0_idx if q_type == 0 else s1_idx
+                        if curr_idx < len(curr_q):
+                            c_code, teacher, roll = curr_q[curr_idx]
+                            if teacher != tc or c_code != cd:
+                                break
+                            grid[r][c] = {
+                                "roll_no": roll,
+                                "name": active_sbr.get(roll, {}).get("name", roll),
+                                "course_code": c_code,
+                                "instructor": teacher,
+                                "seat": f"Row {r + 1}, Col {c + 1}",
+                            }
+                            if q_type == 0:
+                                s0_idx += 1
+                            else:
+                                s1_idx += 1
+                            seated += 1
+        else:
+            def _can_continue_in_col(cand_code, cand_tc, col_base, col_inst, c_idx, opp_queue, opp_idx):
+                cand_base = _extract_base_course(cand_code)
+                if cand_base != col_base:
+                    return False
+                c_inst_norm = _normalize_teacher_strict(cand_tc)
+                if c_inst_norm == col_inst:
+                    return True
+                # Same base course with a different teacher may continue in the same
+                # column ONLY if neither adjacent column (c-1 or c+1) hosts that course.
+                if c_idx > 0:
+                    for rr in range(student_rows):
+                        adj = grid[rr][c_idx - 1]
+                        if adj and not adj.get("is_buffer"):
+                            if _extract_base_course(adj.get("course_code", "")) == cand_base:
+                                return False
+                if c_idx + 1 < cols and opp_idx < len(opp_queue):
+                    next_opp_base = _extract_base_course(opp_queue[opp_idx][0])
+                    if next_opp_base == cand_base:
+                        return False
+                return True
+
+            flip_parity = _choose_room_parity(
+                len(s0_queue) - s0_idx, len(s1_queue) - s1_idx, student_rows, cols
+            )
+
+            for c in range(cols):
+                use_s0 = ((c % 2 == 0) and not flip_parity) or ((c % 2 == 1) and flip_parity)
+                curr_q = s0_queue if use_s0 else s1_queue
+                opp_q = s1_queue if use_s0 else s0_queue
+                curr_idx = s0_idx if use_s0 else s1_idx
+                opp_idx = s1_idx if use_s0 else s0_idx
+
+                if curr_idx >= len(curr_q):
+                    continue
+
+                cd, tc, _ = curr_q[curr_idx]
+                canon_cd = _extract_base_course(cd)
+                col_inst_norm = _normalize_teacher_strict(tc)
+
+                allowed = False
+                if canon_cd in room_courses:
+                    allowed = True
+                elif len(initial_courses) < 2:
+                    allowed = True
+                    initial_courses.append(canon_cd)
+                    room_courses.add(canon_cd)
+                else:
+                    initial_done = any(
+                        (ic in s0_course_end and s0_idx > s0_course_end[ic]) or
+                        (ic in s1_course_end and s1_idx > s1_course_end[ic])
+                        for ic in initial_courses
+                    )
+                    if initial_done:
+                        allowed = True
+                        room_courses.add(canon_cd)
+
+                if not allowed:
+                    continue
+
+                col_paper[c] = cd
+                col_teachers_seen = []
+                for r in range(student_rows):
+                    curr_idx = s0_idx if use_s0 else s1_idx
+                    if curr_idx >= len(curr_q):
+                        break
+                    c_code, teacher, roll = curr_q[curr_idx]
+                    if r > 0 and not _can_continue_in_col(
+                        c_code, teacher, canon_cd, col_inst_norm, c, opp_q, opp_idx
+                    ):
+                        break
+                    room_teachers.add(teacher)
+                    if teacher and teacher not in col_teachers_seen:
+                        col_teachers_seen.append(teacher)
+                    grid[r][c] = {
+                        "roll_no": roll,
+                        "name": active_sbr.get(roll, {}).get("name", roll),
+                        "course_code": c_code,
+                        "instructor": teacher,
+                        "seat": f"Row {r + 1}, Col {c + 1}",
+                    }
+                    if use_s0:
+                        s0_idx += 1
+                    else:
+                        s1_idx += 1
+                    seated += 1
+                col_teacher[c] = " / ".join(col_teachers_seen) if col_teachers_seen else tc
+
+        if seated <= 0:
+            continue
+
+        records.append({
+            "room": room,
+            "rows": rows,
+            "cols": cols,
+            "is_lab": is_lab,
+            "use_buffer_row": use_buffer_row,
+            "student_rows": student_rows,
+            "grid": grid,
+            "col_paper": col_paper,
+            "col_teacher": col_teacher,
+            "seated": seated,
+        })
+
+    return records, s0_idx, s1_idx
+
+
+def _select_optimal_halls(
+    halls: List[Dict[str, Any]],
+    total_students: int,
+    slot_has_repeaters: bool,
+    is_single_paper: bool = False,
+    slot_groups: Optional[List[Dict[str, Any]]] = None,
+    active_sbr: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Selects the room combination that minimizes total opened rooms and wasted seats.
+    Rules:
+    - If a smaller hall easily fits the remainder after a big hall, select a smaller room
+      rather than opening another huge hall, thus minimizing extra invigilator duties.
+    - Verifies that multi-paper streams actually pack into the selected rooms without
+      spilling 1-4 leftover students into an extra room.
+    """
+    if not halls or total_students <= 0:
+        return []
+
+    def _student_rows(rm: Dict[str, Any]) -> int:
+        rows = rm.get("rows", 0)
+        is_lg = (rm.get("capacity", 0) >= 50 and rm.get("room_type") != "lab")
+        return max(1, rows - 1) if (is_lg and slot_has_repeaters) else rows
+
+    def _usable(rm: Dict[str, Any]) -> int:
+        cols = rm.get("columns", 0)
+        sr = _student_rows(rm)
+        if is_single_paper:
+            return sr * ((cols + 1) // 2)
+        return sr * cols
+
+    def _combo_packs_completely(combo_sorted: List[Dict[str, Any]]) -> bool:
+        if is_single_paper or not slot_groups or len(slot_groups) <= 1:
+            return True
+        ach_caps = _achievable_caps_for_rooms(combo_sorted, _student_rows)
+        ev = sum(_student_rows(r) * ((r["columns"] + 1) // 2) for r in combo_sorted)
+        od = sum(_student_rows(r) * (r["columns"] // 2) for r in combo_sorted)
+        s0, s1 = _partition_stream_strictly(slot_groups, ev, od, achievable_caps=ach_caps)
+        q0 = _paper_ordered_queue(s0)
+        q1 = _paper_ordered_queue(s1)
+        _, i0, i1 = _pack_queues_into_room_pool(
+            q0, q1, combo_sorted, slot_has_repeaters, active_sbr or {}
+        )
+        return i0 >= len(q0) and i1 >= len(q1)
+
+    best_combo = None
+    best_waste = 999999
+
+    for k in range(1, len(halls) + 1):
+        for combo in itertools.combinations(halls, k):
+            tot_usable = sum(_usable(r) for r in combo)
+            if tot_usable < total_students:
+                continue
+            combo_sorted = sorted(combo, key=lambda r: (-r.get("capacity", 0), str(r.get("name", ""))))
+            if not _combo_packs_completely(combo_sorted):
+                continue
+            waste = tot_usable - total_students
+            if waste < best_waste:
+                best_waste = waste
+                best_combo = combo_sorted
+        if best_combo is not None:
+            break
+
+    # Fallback if even exact packing didn't match at smaller k (pick smallest k by raw usable seats)
+    if not best_combo:
+        for k in range(1, len(halls) + 1):
+            for combo in itertools.combinations(halls, k):
+                tot_usable = sum(_usable(r) for r in combo)
+                if tot_usable >= total_students:
+                    waste = tot_usable - total_students
+                    if waste < best_waste:
+                        best_waste = waste
+                        best_combo = sorted(combo, key=lambda r: (-r.get("capacity", 0), str(r.get("name", ""))))
+            if best_combo is not None:
+                break
+
+    if not best_combo:
+        best_combo = sorted(halls, key=lambda r: (-r.get("capacity", 0), str(r.get("name", ""))))
+
+    return best_combo
+
+
 def _build_hall_seating_plan(
     slot_courses: List[Dict[str, Any]],
     rooms: List[Dict[str, Any]],
     active_sbr: Dict[str, Dict[str, Any]],
 ) -> Dict[str, Any]:
     """Generates hall seating plan with strict 2-paper alternation across columns."""
-    # Room 26 / Room 18 (the largest halls) are always offered first so the
-    # biggest cohorts — and therefore their course teachers — are seated in
-    # the rooms with the most seats, per the own-paper seating ruling.
-    all_rooms = sorted(
-        list(rooms),
-        key=lambda r: (-r.get("capacity", 0), str(r.get("name", ""))),
-    )
+    # Halls are always prioritized over labs for written exams.
+    halls = [r for r in rooms if r.get("room_type", "hall") != "lab"]
+    labs = [r for r in rooms if r.get("room_type") == "lab"]
+    halls.sort(key=lambda r: (-r.get("capacity", 0), str(r.get("name", ""))))
+    labs.sort(key=lambda r: (-r.get("capacity", 0), str(r.get("name", ""))))
     course_instructor_map = {c["code"]: c.get("instructor", "") for c in slot_courses}
 
     non_empty_courses = [c for c in slot_courses if c.get("student_roll_numbers")]
     total = sum(len(c.get("student_roll_numbers", [])) for c in non_empty_courses)
+    # Strictly halls only for written/theory exams; theory exams must never go into computer labs
+    all_rooms = halls
     if total == 0 or not all_rooms:
         return {
             "rooms": [],
@@ -869,357 +1409,92 @@ def _build_hall_seating_plan(
             "empty_chairs_rule_pass": True,
         }
 
-    # If all non-empty papers fit within available halls together:
-    if total <= sum(r["capacity"] for r in all_rooms):
-        chosen = []
-        c_cap = 0
-        for r in all_rooms:
-            chosen.append(r)
-            c_cap += r["capacity"]
-            if c_cap >= total:
-                break
-
-        slot_groups = []
-        for p in non_empty_courses:
-            for g in p.get("groups", []):
-                if g.get("rolls"):
+    slot_groups = []
+    seen_slot_rolls = set()
+    for p in non_empty_courses:
+        for g in p.get("groups", []):
+            if g.get("rolls"):
+                deduped = [r for r in g["rolls"] if r not in seen_slot_rolls]
+                seen_slot_rolls.update(deduped)
+                if deduped:
                     slot_groups.append({
                         "code": p["code"],
                         "instructor": g.get("teacher", p.get("instructor", "")),
-                        "rolls": list(g["rolls"]),
+                        "rolls": deduped,
                     })
-            if not p.get("groups") and p.get("rolls"):
+        if not p.get("groups") and p.get("rolls"):
+            deduped = [r for r in p["rolls"] if r not in seen_slot_rolls]
+            seen_slot_rolls.update(deduped)
+            if deduped:
                 slot_groups.append({
                     "code": p["code"],
                     "instructor": p.get("instructor", ""),
-                    "rolls": list(p["rolls"]),
+                    "rolls": deduped,
                 })
-            elif not p.get("groups") and p.get("student_roll_numbers"):
+        elif not p.get("groups") and p.get("student_roll_numbers"):
+            deduped = [r for r in p["student_roll_numbers"] if r not in seen_slot_rolls]
+            seen_slot_rolls.update(deduped)
+            if deduped:
                 slot_groups.append({
                     "code": p["code"],
                     "instructor": p.get("instructor", ""),
-                    "rolls": list(p["student_roll_numbers"]),
+                    "rolls": deduped,
                 })
 
-        slot_has_repeaters = any(
-            bool(c.get("back_roll_numbers"))
-            or any(enrolment_type(r, c["code"]) == "back" for r in c.get("student_roll_numbers", []))
-            for c in slot_courses
+    slot_has_repeaters = any(
+        bool(c.get("back_roll_numbers"))
+        or any(enrolment_type(r, c["code"]) == "back" for r in c.get("student_roll_numbers", []))
+        for c in slot_courses
+    )
+
+    def _room_student_rows(rm: Dict[str, Any]) -> int:
+        is_lg = (rm.get("capacity", 0) >= 50 and rm.get("room_type") != "lab")
+        if is_lg and slot_has_repeaters:
+            return max(1, rm["rows"] - 1)
+        return rm["rows"]
+
+    # Select optimal halls: minimize room count and pick smaller room for remainder
+    chosen = _select_optimal_halls(
+        all_rooms,
+        total,
+        slot_has_repeaters,
+        is_single_paper=(len(slot_groups) <= 1),
+        slot_groups=slot_groups,
+        active_sbr=active_sbr,
+    )
+
+    if len(slot_groups) > 1:
+        achievable = _achievable_caps_for_rooms(chosen, _room_student_rows)
+        even_cap = sum(_room_student_rows(r) * ((r["columns"] + 1) // 2) for r in chosen)
+        odd_cap = sum(_room_student_rows(r) * (r["columns"] // 2) for r in chosen)
+        s0, s1 = _partition_stream_strictly(
+            slot_groups, even_cap, odd_cap, achievable_caps=achievable
+        )
+        s0_queue = _paper_ordered_queue(s0)
+        s1_queue = _paper_ordered_queue(s1)
+
+        room_pool = list(chosen)
+        for r in all_rooms:
+            if r not in room_pool:
+                room_pool.append(r)
+
+        records, _, _ = _pack_queues_into_room_pool(
+            s0_queue, s1_queue, room_pool, slot_has_repeaters, active_sbr
         )
 
-        def _room_student_rows(rm: Dict[str, Any]) -> int:
-            is_lg = (rm.get("capacity", 0) >= 50 and rm.get("room_type") != "lab")
-            if is_lg and slot_has_repeaters:
-                return max(1, rm["rows"] - 1)
-            return rm["rows"]
+        rooms_out = []
+        for rec in records:
+            room = rec["room"]
+            rows = rec["rows"]
+            cols = rec["cols"]
+            is_lab = rec["is_lab"]
+            use_buffer_row = rec["use_buffer_row"]
+            student_rows = rec["student_rows"]
+            grid = rec["grid"]
+            col_paper = rec["col_paper"]
+            col_teacher = rec["col_teacher"]
+            seated = rec["seated"]
 
-        if len(slot_groups) > 1:
-            even_cap = sum(_room_student_rows(r) * ((r["columns"] + 1) // 2) for r in chosen)
-            odd_cap = sum(_room_student_rows(r) * (r["columns"] // 2) for r in chosen)
-            s0, s1 = _partition_stream_strictly(slot_groups, even_cap, odd_cap)
-            s0_queue = _paper_ordered_queue(s0)
-            s1_queue = _paper_ordered_queue(s1)
-
-            while (len(s0_queue) > even_cap or len(s1_queue) > odd_cap) and len(chosen) < len(all_rooms):
-                for r in all_rooms:
-                    if r not in chosen:
-                        chosen.append(r)
-                        even_cap += _room_student_rows(r) * ((r["columns"] + 1) // 2)
-                        odd_cap += _room_student_rows(r) * (r["columns"] // 2)
-                        break
-                s0, s1 = _partition_stream_strictly(slot_groups, even_cap, odd_cap)
-                s0_queue = _paper_ordered_queue(s0)
-                s1_queue = _paper_ordered_queue(s1)
-
-            s0_idx = 0
-            s1_idx = 0
-            rooms_out = []
-            for room in chosen:
-                rows, cols = room["rows"], room["columns"]
-                is_lg = (room.get("capacity", 0) >= 50 and room.get("room_type") != "lab")
-                use_buffer_row = is_lg and slot_has_repeaters
-                student_rows = (rows - 1) if use_buffer_row else rows
-
-                grid = [[None] * cols for _ in range(rows)]
-                col_paper = [None] * cols
-                col_teacher = [None] * cols
-                seated = 0
-                for c in range(cols):
-                    if c % 2 == 0:
-                        if s0_idx < len(s0_queue):
-                            cd, tc, _ = s0_queue[s0_idx]
-                            col_paper[c] = cd
-                            col_teacher[c] = tc
-                            for r in range(student_rows):
-                                if s0_idx < len(s0_queue):
-                                    c_code, teacher, roll = s0_queue[s0_idx]
-                                    grid[r][c] = {
-                                        "roll_no": roll,
-                                        "name": active_sbr.get(roll, {}).get("name", roll),
-                                        "course_code": c_code,
-                                        "instructor": teacher,
-                                        "seat": f"Row {r + 1}, Col {c + 1}",
-                                    }
-                                    s0_idx += 1
-                                    seated += 1
-                    else:
-                        if s1_idx < len(s1_queue):
-                            cd, tc, _ = s1_queue[s1_idx]
-                            col_paper[c] = cd
-                            col_teacher[c] = tc
-                            for r in range(student_rows):
-                                if s1_idx < len(s1_queue):
-                                    c_code, teacher, roll = s1_queue[s1_idx]
-                                    grid[r][c] = {
-                                        "roll_no": roll,
-                                        "name": active_sbr.get(roll, {}).get("name", roll),
-                                        "course_code": c_code,
-                                        "instructor": teacher,
-                                        "seat": f"Row {r + 1}, Col {c + 1}",
-                                    }
-                                    s1_idx += 1
-                                    seated += 1
-                if seated <= 0:
-                    continue
-
-                if use_buffer_row:
-                    for c in range(cols):
-                        grid[rows - 1][c] = {
-                            "roll_no": "Buffer",
-                            "name": "Buffer Seat",
-                            "course_code": col_paper[c] or "",
-                            "instructor": col_teacher[c] or "",
-                            "seat": f"Row {rows}, Col {c + 1} (Buffer)",
-                            "is_buffer": True,
-                        }
-
-                reserve_cap = cols if use_buffer_row else 0
-                util = (seated / (student_rows * cols) * 100) if (student_rows and cols) else 0
-                room_out = {
-                    "room_id": room["id"],
-                    "room_name": room["name"],
-                    "rows": rows,
-                    "columns": cols,
-                    "capacity": room["capacity"],
-                    "reserve_capacity": reserve_cap,
-                    "usable_capacity": student_rows * cols,
-                    "total_usable_seats": room["capacity"],
-                    "seated": seated,
-                    "utilisation_pct": round(util, 1),
-                    "utilisation_flag": "LOW" if util < 70 else ("OK" if util >= 85 else "FAIR"),
-                    "grid": grid,
-                    "column_papers": col_paper,
-                    "column_teachers": col_teacher,
-                    "adjacent_rule_pass": check_adjacent_columns(grid, rows, cols),
-                    "single_paper": False,
-                    "has_buffer_row": use_buffer_row,
-                    "buffer_row_index": (rows - 1) if use_buffer_row else None,
-                }
-                room_out["seating_sheet"] = build_seating_sheet(room_out, course_instructor_map, student_by_roll=active_sbr)
-                rooms_out.append(room_out)
-
-            overall_seated = sum(r["seated"] for r in rooms_out)
-            total_usable_cap = sum(r["usable_capacity"] for r in rooms_out)
-            overall_util = (overall_seated / total_usable_cap * 100) if total_usable_cap else 0
-            all_pass = all(r["adjacent_rule_pass"] for r in rooms_out)
-            return {
-                "rooms": rooms_out,
-                "total_students": overall_seated,
-                "total_capacity": total_usable_cap,
-                "physical_capacity": sum(r["capacity"] for r in rooms_out),
-                "utilisation_pct": round(overall_util, 1),
-                "adjacent_rule_pass": all_pass,
-                "extra_empty_chairs": 0,
-                "empty_chairs_rule_pass": True,
-            }
-
-    pairs = _partition_course_pairs(non_empty_courses, active_sbr)
-    expected_groups: Dict[Tuple[str, str], int] = {}
-    for pair in pairs:
-        for p in pair:
-            for g in p["groups"]:
-                expected_groups[(p["code"], g["teacher"])] = len(g["rolls"])
-
-    remaining_rooms = list(all_rooms)
-    rooms_out = []
-
-    for pair in pairs:
-        pair_total = sum(len(p["rolls"]) for p in pair)
-        chosen = best_fit_rooms(pair, pair_total, rooms=remaining_rooms, student_by_roll=active_sbr)
-        for r in chosen:
-            if r in remaining_rooms:
-                remaining_rooms.remove(r)
-
-        packed = (
-            _pack_pair_into_rooms(pair, chosen, active_sbr, extra_empty=EXTRA_EMPTY_CHAIRS, allow_mix_teachers=False)
-            or _pack_pair_into_rooms(pair, chosen, active_sbr, extra_empty=0, allow_mix_teachers=False)
-            or _pack_pair_into_rooms(pair, chosen, active_sbr, extra_empty=0, allow_mix_teachers=True)
-            or {}
-        )
-
-        if not packed:
-            # High-capacity stream allocation for alternating columns
-            rooms_to_use = chosen if sum(r["capacity"] for r in chosen) >= pair_total else list(chosen) + [r for r in remaining_rooms if r not in chosen]
-            pair_groups = []
-            for p in pair:
-                for g in p.get("groups", []):
-                    if g.get("rolls"):
-                        pair_groups.append({
-                            "code": p["code"],
-                            "instructor": g.get("teacher", ""),
-                            "rolls": list(g["rolls"]),
-                        })
-                if not p.get("groups") and p.get("rolls"):
-                    pair_groups.append({
-                        "code": p["code"],
-                        "instructor": p.get("instructor", ""),
-                        "rolls": list(p["rolls"]),
-                    })
-            pair_has_repeaters = any(
-                bool(p.get("back_roll_numbers"))
-                or any(enrolment_type(r, p["code"]) == "back" for r in p.get("student_roll_numbers", []))
-                for p in pair
-            )
-
-            def _room_pair_usable_rows(rm: Dict[str, Any]) -> int:
-                is_lg = (rm.get("capacity", 0) >= 50 and rm.get("room_type") != "lab")
-                if is_lg and pair_has_repeaters:
-                    return max(1, rm["rows"] - 1)
-                return rm["rows"]
-
-            even_cap = sum(_room_pair_usable_rows(r) * ((r["columns"] + 1) // 2) for r in rooms_to_use)
-            odd_cap = sum(_room_pair_usable_rows(r) * (r["columns"] // 2) for r in rooms_to_use)
-            s0, s1 = _partition_stream_strictly(pair_groups, even_cap, odd_cap)
-            s0_queue = _paper_ordered_queue(s0)
-            s1_queue = _paper_ordered_queue(s1)
-            s0_idx = 0
-            s1_idx = 0
-            for room in rooms_to_use:
-                rows, cols = room["rows"], room["columns"]
-                is_lg = (room.get("capacity", 0) >= 50 and room.get("room_type") != "lab")
-                use_buffer_row = is_lg and pair_has_repeaters
-                student_rows = (rows - 1) if use_buffer_row else rows
-
-                grid = [[None] * cols for _ in range(rows)]
-                col_paper = [None] * cols
-                col_teacher = [None] * cols
-                seated = 0
-                for c in range(cols):
-                    if c % 2 == 0:
-                        if s0_idx < len(s0_queue):
-                            cd, tc, _ = s0_queue[s0_idx]
-                            col_paper[c] = cd
-                            col_teacher[c] = tc
-                            for r in range(student_rows):
-                                if s0_idx < len(s0_queue):
-                                    c_code, teacher, roll = s0_queue[s0_idx]
-                                    grid[r][c] = {
-                                        "roll_no": roll,
-                                        "name": active_sbr.get(roll, {}).get("name", roll),
-                                        "course_code": c_code,
-                                        "instructor": teacher,
-                                        "seat": f"Row {r + 1}, Col {c + 1}",
-                                    }
-                                    s0_idx += 1
-                                    seated += 1
-                    else:
-                        if s1_idx < len(s1_queue):
-                            cd, tc, _ = s1_queue[s1_idx]
-                            col_paper[c] = cd
-                            col_teacher[c] = tc
-                            for r in range(student_rows):
-                                if s1_idx < len(s1_queue):
-                                    c_code, teacher, roll = s1_queue[s1_idx]
-                                    grid[r][c] = {
-                                        "roll_no": roll,
-                                        "name": active_sbr.get(roll, {}).get("name", roll),
-                                        "course_code": c_code,
-                                        "instructor": teacher,
-                                        "seat": f"Row {r + 1}, Col {c + 1}",
-                                    }
-                                    s1_idx += 1
-                                    seated += 1
-                if seated <= 0:
-                    continue
-
-                if use_buffer_row:
-                    for c in range(cols):
-                        grid[rows - 1][c] = {
-                            "roll_no": "Buffer",
-                            "name": "Buffer Seat",
-                            "course_code": col_paper[c] or "",
-                            "instructor": col_teacher[c] or "",
-                            "seat": f"Row {rows}, Col {c + 1} (Buffer)",
-                            "is_buffer": True,
-                        }
-
-                reserve_cap = cols if use_buffer_row else 0
-                util = (seated / (student_rows * cols) * 100) if (student_rows and cols) else 0
-                room_out = {
-                    "room_id": room["id"],
-                    "room_name": room["name"],
-                    "rows": rows,
-                    "columns": cols,
-                    "capacity": room["capacity"],
-                    "reserve_capacity": reserve_cap,
-                    "usable_capacity": student_rows * cols,
-                    "total_usable_seats": room["capacity"],
-                    "seated": seated,
-                    "utilisation_pct": round(util, 1),
-                    "utilisation_flag": "LOW" if util < 70 else ("OK" if util >= 85 else "FAIR"),
-                    "grid": grid,
-                    "column_papers": col_paper,
-                    "column_teachers": col_teacher,
-                    "adjacent_rule_pass": check_adjacent_columns(grid, rows, cols),
-                    "single_paper": False,
-                    "has_buffer_row": use_buffer_row,
-                    "buffer_row_index": (rows - 1) if use_buffer_row else None,
-                }
-                room_out["seating_sheet"] = build_seating_sheet(room_out, course_instructor_map, student_by_roll=active_sbr)
-                rooms_out.append(room_out)
-            continue
-
-        # Build per-room allocation lookup: (r_idx, c_idx) -> (code, teacher, rolls)
-        cell_alloc: Dict[Tuple[int, int], Tuple[str, str, List[str]]] = {}
-        for code, allocs in packed.items():
-            for alloc in allocs:
-                cell_alloc[(alloc["room_idx"], alloc["col_idx"])] = (
-                    code,
-                    alloc["teacher"],
-                    alloc["rolls"],
-                )
-
-        for r_idx, room in enumerate(chosen):
-            rows, cols = room["rows"], room["columns"]
-            grid = [[None] * cols for _ in range(rows)]
-            col_paper: List[Optional[str]] = [None] * cols
-            col_teacher: List[Optional[str]] = [None] * cols
-            r_usable = sum(paper_column_capacity(room, pair).values())
-            seated = 0
-
-            for c in range(cols):
-                alloc_entry = cell_alloc.get((r_idx, c))
-                if not alloc_entry:
-                    continue
-                code, teacher, rolls_slice = alloc_entry
-                col_paper[c] = code
-                col_teacher[c] = teacher
-                for r, roll in enumerate(rolls_slice):
-                    student = active_sbr.get(roll, {"name": roll})
-                    grid[r][c] = {
-                        "roll_no": roll,
-                        "name": student.get("name", roll),
-                        "course_code": code,
-                        "instructor": teacher,
-                        "seat": f"Row {r + 1}, Col {c + 1}",
-                    }
-                    seated += 1
-
-            if seated <= 0:
-                continue
-            util = (seated / r_usable * 100) if r_usable else 0
-            reserve_cap = _compute_active_reserve_capacity(room, grid, col_paper, active_sbr)
-            use_buffer_row = reserve_cap > 0
             if use_buffer_row:
                 for c in range(cols):
                     grid[rows - 1][c] = {
@@ -1230,14 +1505,113 @@ def _build_hall_seating_plan(
                         "seat": f"Row {rows}, Col {c + 1} (Buffer)",
                         "is_buffer": True,
                     }
+
+            reserve_cap = cols if use_buffer_row else 0
+            util = (seated / (student_rows * cols) * 100) if (student_rows and cols) else 0
             room_out = {
                 "room_id": room["id"],
                 "room_name": room["name"],
+                "name": room["name"],
                 "rows": rows,
                 "columns": cols,
                 "capacity": room["capacity"],
                 "reserve_capacity": reserve_cap,
-                "usable_capacity": r_usable,
+                "usable_capacity": student_rows * cols,
+                "total_usable_seats": room["capacity"],
+                "seated": seated,
+                "utilisation_pct": round(util, 1),
+                "utilisation_flag": "LOW" if util < 70 else ("OK" if util >= 85 else "FAIR"),
+                "grid": grid,
+                "column_papers": col_paper,
+                "column_teachers": col_teacher,
+                "adjacent_rule_pass": True if is_lab else check_adjacent_columns(grid, rows, cols),
+                "single_paper": is_lab,
+                "has_buffer_row": use_buffer_row,
+                "buffer_row_index": (rows - 1) if use_buffer_row else None,
+            }
+            room_out["seating_sheet"] = build_seating_sheet(room_out, course_instructor_map, student_by_roll=active_sbr)
+            rooms_out.append(room_out)
+
+        overall_seated = sum(r["seated"] for r in rooms_out)
+        total_usable_cap = sum(r["usable_capacity"] for r in rooms_out)
+        overall_util = (overall_seated / total_usable_cap * 100) if total_usable_cap else 0
+        all_pass = all(r["adjacent_rule_pass"] for r in rooms_out)
+        return {
+            "rooms": rooms_out,
+            "total_students": overall_seated,
+            "total_capacity": total_usable_cap,
+            "physical_capacity": sum(r["capacity"] for r in rooms_out),
+            "utilisation_pct": round(overall_util, 1),
+            "adjacent_rule_pass": all_pass,
+            "extra_empty_chairs": 0,
+            "empty_chairs_rule_pass": True,
+        }
+    else:
+        # Single paper in slot: seat even columns, odd columns vacant
+        g = slot_groups[0] if slot_groups else None
+        s0_queue = [(g["code"], g["instructor"], r) for r in g["rolls"]] if g else []
+        even_cap = sum(_room_student_rows(r) * ((r["columns"] + 1) // 2) for r in chosen)
+        while len(s0_queue) > even_cap and len(chosen) < len(all_rooms):
+            for r in all_rooms:
+                if r not in chosen:
+                    chosen.append(r)
+                    even_cap += _room_student_rows(r) * ((r["columns"] + 1) // 2)
+                    break
+
+        s0_idx = 0
+        rooms_out = []
+        for room in chosen:
+            rows, cols = room["rows"], room["columns"]
+            is_lg = (room.get("capacity", 0) >= 50 and room.get("room_type") != "lab")
+            use_buffer_row = is_lg and slot_has_repeaters
+            student_rows = (rows - 1) if use_buffer_row else rows
+
+            grid = [[None] * cols for _ in range(rows)]
+            col_paper = [None] * cols
+            col_teacher = [None] * cols
+            seated = 0
+            for c in range(cols):
+                if c % 2 == 0 and s0_idx < len(s0_queue):
+                    cd, tc, _ = s0_queue[s0_idx]
+                    col_paper[c] = cd
+                    col_teacher[c] = tc
+                    for r in range(student_rows):
+                        if s0_idx < len(s0_queue):
+                            c_code, teacher, roll = s0_queue[s0_idx]
+                            grid[r][c] = {
+                                "roll_no": roll,
+                                "name": active_sbr.get(roll, {}).get("name", roll),
+                                "course_code": c_code,
+                                "instructor": teacher,
+                                "seat": f"Row {r + 1}, Col {c + 1}",
+                            }
+                            s0_idx += 1
+                            seated += 1
+            if seated <= 0:
+                continue
+
+            if use_buffer_row:
+                for c in range(cols):
+                    grid[rows - 1][c] = {
+                        "roll_no": "Buffer",
+                        "name": "Buffer Seat",
+                        "course_code": col_paper[c] or "",
+                        "instructor": col_teacher[c] or "",
+                        "seat": f"Row {rows}, Col {c + 1} (Buffer)",
+                        "is_buffer": True,
+                    }
+
+            reserve_cap = cols if use_buffer_row else 0
+            util = (seated / (student_rows * ((cols + 1) // 2)) * 100) if (student_rows and cols) else 0
+            room_out = {
+                "room_id": room["id"],
+                "room_name": room["name"],
+                "name": room["name"],
+                "rows": rows,
+                "columns": cols,
+                "capacity": room["capacity"],
+                "reserve_capacity": reserve_cap,
+                "usable_capacity": student_rows * cols,
                 "total_usable_seats": room["capacity"],
                 "seated": seated,
                 "utilisation_pct": round(util, 1),
@@ -1246,29 +1620,27 @@ def _build_hall_seating_plan(
                 "column_papers": col_paper,
                 "column_teachers": col_teacher,
                 "adjacent_rule_pass": check_adjacent_columns(grid, rows, cols),
-                "single_paper": len(pair) < 2,
+                "single_paper": True,
                 "has_buffer_row": use_buffer_row,
                 "buffer_row_index": (rows - 1) if use_buffer_row else None,
             }
             room_out["seating_sheet"] = build_seating_sheet(room_out, course_instructor_map, student_by_roll=active_sbr)
             rooms_out.append(room_out)
 
-    overall_seated = sum(r["seated"] for r in rooms_out)
-    total_usable_cap = sum(r["usable_capacity"] for r in rooms_out)
-    overall_util = (overall_seated / total_usable_cap * 100) if total_usable_cap else 0
-    all_pass = all(r["adjacent_rule_pass"] for r in rooms_out)
-    empty_pass = _verify_empty_chairs_rule(rooms_out, expected_groups, EXTRA_EMPTY_CHAIRS)
-
-    return {
-        "rooms": rooms_out,
-        "total_students": overall_seated,
-        "total_capacity": total_usable_cap,
-        "physical_capacity": sum(r["capacity"] for r in rooms_out),
-        "utilisation_pct": round(overall_util, 1),
-        "adjacent_rule_pass": all_pass,
-        "extra_empty_chairs": EXTRA_EMPTY_CHAIRS,
-        "empty_chairs_rule_pass": empty_pass,
-    }
+        overall_seated = sum(r["seated"] for r in rooms_out)
+        total_usable_cap = sum(r["usable_capacity"] for r in rooms_out)
+        overall_util = (overall_seated / total_usable_cap * 100) if total_usable_cap else 0
+        all_pass = all(r["adjacent_rule_pass"] for r in rooms_out)
+        return {
+            "rooms": rooms_out,
+            "total_students": overall_seated,
+            "total_capacity": total_usable_cap,
+            "physical_capacity": sum(r["capacity"] for r in rooms_out),
+            "utilisation_pct": round(overall_util, 1),
+            "adjacent_rule_pass": all_pass,
+            "extra_empty_chairs": 0,
+            "empty_chairs_rule_pass": True,
+        }
 
 
 def build_seating_plan(
@@ -1293,8 +1665,19 @@ def build_seating_plan(
         halls = [r for r in active_rooms if r.get("room_type", "hall") != "lab"]
         labs = [r for r in active_rooms if r.get("room_type") == "lab"]
 
+        # 1. Allocate written/theory courses in examination halls first
         sp_written = _build_hall_seating_plan(written_courses, halls, active_sbr) if written_courses else {"rooms": []}
-        sp_labs = _build_lab_seating_plan(lab_courses, labs, active_sbr) if lab_courses else {"rooms": []}
+        # 2. If open active halls still have vacant alternating columns, seat lab students there first
+        lab_groups = _extract_lab_groups(lab_courses, active_sbr) if lab_courses else []
+        if lab_groups and sp_written.get("rooms"):
+            lab_cap = max((r.get("capacity", 0) or (r.get("rows", 0) * r.get("columns", 0)) for r in labs), default=40)
+            _seat_labs_in_open_hall_vacancies(
+                sp_written["rooms"], lab_groups, slot_courses, active_sbr, lab_capacity=lab_cap
+            )
+        # 3. Remaining lab students go contiguously into the computer labs
+        sp_labs = _build_lab_seating_plan(
+            lab_courses, labs, active_sbr, prebuilt_groups=lab_groups
+        ) if lab_courses else {"rooms": []}
 
         merged_rooms = sp_written.get("rooms", []) + sp_labs.get("rooms", [])
         overall_seated = sum(r["seated"] for r in merged_rooms)

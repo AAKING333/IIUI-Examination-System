@@ -15,6 +15,17 @@ from app.state import datesheet_state, seating_cache
 logger = logging.getLogger("exam_portal.seating_service")
 
 
+def _strip_section_suffix(paper_raw: str) -> str:
+    """Strip section/program/teacher suffix tags like -T1, -BSCSA, -MISCA, -SecA."""
+    cleaned = re.sub(
+        r"-(T\d+|BSCS[AB]?|BSIT[AB]?|BSSE[AB]?|MISC[A-Z0-9]*|Sec[A-Z]|CS|IT|S\d+)$",
+        "",
+        str(paper_raw or "").strip(),
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s*\(Sec\s+[^)]+\)$", "", cleaned).strip()
+
+
 def sync_datesheet_rooms(state: dict) -> None:
     """Enriches datesheet entries in real-time from active seating plan allocations."""
     if not state or not state.get("datesheet"):
@@ -38,29 +49,34 @@ def sync_datesheet_rooms(state: dict) -> None:
             r_name = r.get("room_name") or r.get("name") or str(r.get("room_id"))
             r_source = store.get_room(r.get("room_id")) or {}
             is_lab_room = r_source.get("room_type") == "lab" or "lab" in r_name.lower()
-            col_papers = [re.sub(r"-T\d+$", "", p) for p in (r.get("column_papers") or []) if p]
+            col_papers = [_strip_section_suffix(p) for p in (r.get("column_papers") or []) if p]
             col_teachers = [t for t in (r.get("column_teachers") or []) if t]
 
             seated_rolls_by_course = defaultdict(set)
             for row in r.get("grid", []):
                 for seat in row:
                     if seat and seat.get("roll_no") and seat.get("course_code"):
-                        code_clean = re.sub(r"-T\d+$", "", seat["course_code"])
+                        code_clean = _strip_section_suffix(seat["course_code"])
                         seated_rolls_by_course[code_clean].add(seat["roll_no"])
 
             sheet = r.get("seating_sheet")
             if sheet and sheet.get("columns"):
                 for col in sheet["columns"]:
                     paper_raw = col.get("paper") or ""
-                    code_clean = re.sub(r"-T\d+$", "", paper_raw.strip())
-                    for roll in col.get("roll_nos", []):
-                        if roll and str(roll).strip():
-                            seated_rolls_by_course[code_clean].add(str(roll).strip())
+                    cell_papers = col.get("cell_papers") or []
+                    for r_idx, roll in enumerate(col.get("roll_nos", [])):
+                        r_str = str(roll or "").strip()
+                        if not r_str or r_str.lower() == "buffer":
+                            continue
+                        cell_p = (cell_papers[r_idx] if r_idx < len(cell_papers) and cell_papers[r_idx] else paper_raw).strip()
+                        code_clean = _strip_section_suffix(cell_p)
+                        seated_rolls_by_course[code_clean].add(r_str)
 
             for e in s_entries:
                 e_is_lab = bool(e.get("is_lab"))
-                # STRICT CONSTRAINT: Lab papers only get Lab rooms; Written papers only get Hall rooms!
-                if e_is_lab != is_lab_room:
+                # Written papers use halls (never labs); lab courses primarily use labs
+                # but may also sit in vacant alternating columns of already-open halls.
+                if not e_is_lab and is_lab_room:
                     continue
 
                 e_code = e.get("course_code", "")
@@ -72,7 +88,7 @@ def sync_datesheet_rooms(state: dict) -> None:
                 course_seated_rolls = seated_rolls_by_course.get(e_code, set())
                 if e_rolls and course_seated_rolls and (e_rolls & course_seated_rolls):
                     matched = True
-                elif e_code in col_papers:
+                elif e_code in col_papers or bool(course_seated_rolls):
                     if not e_inst or e_inst in col_teachers or len(col_teachers) == 0:
                         matched = True
 
@@ -91,22 +107,41 @@ def _mark_repeater_seats(plan: dict) -> None:
                 if not seat or seat.get("is_buffer"):
                     continue
                 roll = str(seat.get("roll_no") or "").strip()
-                code = re.sub(r"-T\d+$", "", str(seat.get("course_code") or ""))
+                code = re.sub(r"-(T\d+|BSCS[AB]?|BSIT[AB]?|Sec[A-Z]|CS|IT)$", "", str(seat.get("course_code") or ""))
+                code = re.sub(r"\s*\(Sec\s+[^)]+\)$", "", code).strip()
                 seat["is_back"] = bool(roll and code and enrolment_type(roll, code) == "back")
         sheet = room.get("seating_sheet") or {}
         for col in sheet.get("columns") or []:
-            code = re.sub(r"-T\d+$", "", str(col.get("paper") or ""))
+            fallback_code = re.sub(r"-(T\d+|BSCS[AB]?|BSIT[AB]?|Sec[A-Z]|CS|IT)$", "", str(col.get("paper") or ""))
+            fallback_code = re.sub(r"\s*\(Sec\s+[^)]+\)$", "", fallback_code).strip()
+            cell_papers = col.get("cell_papers") or []
             back_rolls = []
-            if code:
-                for roll in col.get("roll_nos") or []:
-                    roll_text = str(roll or "").strip()
-                    if roll_text and roll_text.lower() != "buffer" and enrolment_type(roll_text, code) == "back":
-                        back_rolls.append(roll_text)
+            for r_idx, roll in enumerate(col.get("roll_nos") or []):
+                roll_text = str(roll or "").strip()
+                if not roll_text or roll_text.lower() == "buffer":
+                    continue
+                cell_p = cell_papers[r_idx] if r_idx < len(cell_papers) and cell_papers[r_idx] else ""
+                code = _strip_section_suffix(cell_p or fallback_code)
+                if code and enrolment_type(roll_text, code) == "back":
+                    back_rolls.append(roll_text)
             col["repeater_rolls"] = back_rolls
+
+
+def _sort_rooms_courses_first(rooms: list) -> list:
+    """Keep written/theory course halls first and practical/lab rooms after."""
+    def _is_lab_room(rm: dict) -> int:
+        r_name = str(rm.get("room_name") or rm.get("name") or "").lower()
+        r_type = str(rm.get("room_type") or "").lower()
+        if rm.get("is_theory_in_lab"):
+            return 0
+        return 1 if (r_type == "lab" or "lab" in r_name) else 0
+    return sorted(rooms or [], key=_is_lab_room)
 
 
 def _attach_invigilators(plan: dict, slot_id: str) -> dict:
     """Attach current invigilation assignments to each room in a seating plan."""
+    if plan.get("rooms"):
+        plan["rooms"] = _sort_rooms_courses_first(plan["rooms"])
     _mark_repeater_seats(plan)
     duties = database.get_invigilation_duties(slot_id=slot_id)
     by_room = defaultdict(list)
@@ -133,6 +168,12 @@ def _attach_invigilators(plan: dict, slot_id: str) -> dict:
         ]
 
     unique = sorted({d.get("instructor") for d in duties if d.get("instructor")})
+    # [RULE SP-4.1.4] Link ECR Incharge to the active Invigilator Duty roster if an ECR duty is assigned
+    ecr_duty = next((d for d in duties if d.get("duty_type") == "ecr_rotation" and d.get("instructor")), None)
+    if ecr_duty:
+        plan["ecr_slot_incharge"] = ecr_duty["instructor"]
+        plan["ecr_incharge"] = ecr_duty["instructor"]
+
     plan["invigilators"] = unique
     plan["invigilator_count"] = len(unique)
     plan["invigilation_duty_count"] = len(duties)
@@ -143,9 +184,13 @@ def _attach_invigilators(plan: dict, slot_id: str) -> dict:
 
 def _roll_belongs_to_entry(roll: str, code: str, entry: dict) -> bool:
     """Matches a student to a datesheet paper, honouring repeater paper sections."""
+    if entry.get("student_rolls") and roll in entry["student_rolls"]:
+        return True
     student = store.student_by_roll.get(roll)
     if not student:
         return False
+    if entry.get("batch") == "RPT" or entry.get("program") == "MISC":
+        return enrolment_type(roll, code) == "back"
     paper = store.get_paper_section(roll, code)
     if paper:
         return (
@@ -161,6 +206,9 @@ def _roll_belongs_to_entry(roll: str, code: str, entry: dict) -> bool:
 
 
 def _paper_teacher(entry: dict, code: str) -> str:
+    inst = (entry.get("instructor") or "").strip()
+    if inst and inst.lower() not in ("unassigned", "tbd", "n/a", "none"):
+        return inst
     sections = entry.get("sections") or [entry.get("section", "")]
     return store.get_instructor_for_paper(
         entry.get("program", ""), entry.get("batch", ""), sections[0] if sections else "", code,
@@ -234,6 +282,7 @@ def resolve_seating_plan(slot_id: str):
             continue
 
         teacher_rolls = defaultdict(list)
+        entry_rolls = []
         for e in e_list:
             teacher = _paper_teacher(e, code)
             group_rolls = [
@@ -245,57 +294,160 @@ def resolve_seating_plan(slot_id: str):
             group_rolls.sort(key=lambda r: (0 if enrolment_type(r, code) == "regular" else 1, r))
             inst = e.get("instructor") or course.get("instructor", "")
             teacher_rolls[inst].extend(group_rolls)
+            sec = e.get("section") or ""
+            prog = e.get("program") or ""
+            if group_rolls:
+                entry_rolls.append((prog, sec, inst, group_rolls))
 
-        # Repeaters must sit after every regular student of the paper, across
-        # all sections/turn groups that share the same teacher.
-        for inst in teacher_rolls:
-            teacher_rolls[inst].sort(
-                key=lambda roll: (0 if enrolment_type(roll, code) == "regular" else 1, roll)
-            )
-
-        if len(teacher_rolls) >= 2:
-            for t_idx, (inst, rolls) in enumerate(teacher_rolls.items(), start=1):
+        for t_idx, (inst, _) in enumerate(teacher_rolls.items(), start=1):
+            inst_entries = [e for e in entry_rolls if e[2] == inst]
+            if len(inst_entries) >= 2:
+                for sec_idx, (prog, sec, _, rolls) in enumerate(inst_entries, start=1):
+                    rolls.sort(key=lambda roll: (0 if enrolment_type(roll, code) == "regular" else 1, roll))
+                    if rolls:
+                        prog_tag = prog.strip() if prog else ""
+                        sec_tag = sec.strip() if sec else ""
+                        tag = f"{prog_tag}{sec_tag}" if (prog_tag or sec_tag) else f"S{sec_idx}"
+                        label = f"{prog_tag} {sec_tag}".strip()
+                        written_papers.append({
+                            "code": f"{code}-{tag}",
+                            "title": f"{course['title']} ({label})" if label else course["title"],
+                            "instructor": inst,
+                            "student_roll_numbers": rolls,
+                        })
+            else:
+                rolls = [r for e in inst_entries for r in e[3]]
+                rolls.sort(key=lambda roll: (0 if enrolment_type(roll, code) == "regular" else 1, roll))
                 if rolls:
+                    code_tag = f"{code}-T{t_idx}" if len(teacher_rolls) >= 2 else code
                     written_papers.append({
-                        "code": f"{code}-T{t_idx}",
+                        "code": code_tag,
                         "title": course["title"],
                         "instructor": inst,
                         "student_roll_numbers": rolls,
                     })
-        else:
-            all_rolls = [r for rolls in teacher_rolls.values() for r in rolls]
-            inst = next(iter(teacher_rolls.keys()), course.get("instructor", ""))
-            written_papers.append({
-                "code": code,
-                "title": course["title"],
-                "instructor": inst,
-                "student_roll_numbers": all_rolls,
-            })
 
     lab_courses = [c for c in slot_courses if c.get("is_lab")]
     hall_rooms = [r for r in store.get_rooms() if r.get("room_type", "hall") != "lab" and r.get("capacity", 0) > 0]
     lab_rooms = [r for r in store.get_rooms() if r.get("room_type") == "lab" and r.get("capacity", 0) > 0]
 
     rooms_out = []
+    lab_plan_rooms = []
+    written_plan_rooms = []
+    used_rolls = set()
+
+    # 1. Allocate written/theory papers into examination halls first
     if written_papers:
         sp_written = build_seating_plan(written_papers, hall_rooms, store.student_by_roll)
-        rooms_out.extend(sp_written.get("rooms", []))
-    if lab_courses:
-        sp_labs = build_seating_plan(lab_courses, lab_rooms, store.student_by_roll)
-        rooms_out.extend(sp_labs.get("rooms", []))
+        written_plan_rooms = sp_written.get("rooms", [])
+        for r in written_plan_rooms:
+            for row in r.get("grid", []):
+                for seat in row:
+                    if seat and seat.get("roll_no") and not seat.get("is_buffer"):
+                        used_rolls.add(str(seat["roll_no"]).strip())
 
-    rooms_out = [r for r in rooms_out if r.get("seated", 0) > 0]
+    # 2. Deduplicate lab rolls against written papers, place lab students into vacant
+    #    alternating columns of already-open halls first, and put remaining lab students into labs.
+    if lab_courses:
+        from seating import _extract_lab_groups, _seat_labs_in_open_hall_vacancies, _build_lab_seating_plan
+
+        cleaned_lab_courses = []
+        for lc in lab_courses:
+            lc_c = copy.deepcopy(lc)
+            lc_c["student_roll_numbers"] = [
+                r for r in lc_c.get("student_roll_numbers", [])
+                if str(r).strip() not in used_rolls
+            ]
+            if lc_c["student_roll_numbers"]:
+                cleaned_lab_courses.append(lc_c)
+
+        lab_groups = _extract_lab_groups(cleaned_lab_courses, store.student_by_roll)
+        if lab_groups and written_plan_rooms:
+            lab_cap = max((r.get("capacity", 0) or (r.get("rows", 0) * r.get("columns", 0)) for r in lab_rooms), default=40)
+            _seat_labs_in_open_hall_vacancies(
+                written_plan_rooms,
+                lab_groups,
+                written_papers + cleaned_lab_courses,
+                store.student_by_roll,
+                lab_capacity=lab_cap,
+            )
+
+        remaining_groups = [g for g in lab_groups if g.get("rolls")]
+        if remaining_groups and lab_rooms:
+            used_lab_ids = {r.get("room_id") for r in written_plan_rooms if r.get("seated", 0) > 0}
+            free_labs = [r for r in lab_rooms if r.get("id") not in used_lab_ids]
+            sp_labs = _build_lab_seating_plan(
+                cleaned_lab_courses, free_labs, store.student_by_roll, prebuilt_groups=remaining_groups
+            )
+            lab_plan_rooms = sp_labs.get("rooms", [])
+
+    # Show written/course rooms first, followed by practical/lab rooms
+    rooms_out = [r for r in (written_plan_rooms + lab_plan_rooms) if r.get("seated", 0) > 0]
     total_seated = sum(r["seated"] for r in rooms_out)
     total_usable = sum(r["usable_capacity"] for r in rooms_out)
     total_physical = sum(r["capacity"] for r in rooms_out)
     util_pct = round((total_seated / total_usable * 100), 1) if total_usable else 0.0
 
-    # NR-08 & Sir Imran Discussion: Assign and display ECR Slot Incharge
-    ECR_MEMBERS = ["Dr. Tariq Sadad", "Mr. Jibran Mir", "Mr. Musharraf"]
-    busy_teachers = {t.lower() for c in slot_courses for t in (c.get("instructors") or [c.get("instructor")]) if t}
-    free_ecrs = [m for m in ECR_MEMBERS if not any(part in m.lower() for part in busy_teachers)]
-    slot_num = int(re.sub(r"\D", "", slot_id) or 0)
-    ecr_slot_incharge = free_ecrs[slot_num % len(free_ecrs)] if free_ecrs else ECR_MEMBERS[0]
+    # [RULE SP-4.1.2] Single Desk Allocation Guard: A student roll number can occupy exactly ONE seat desk in any given timeslot
+    slot_seen_rolls = set()
+    duplicate_allocations = []
+    for r in rooms_out:
+        sheet = r.get("seating_sheet")
+        if sheet and sheet.get("columns"):
+            for col in sheet["columns"]:
+                for roll in col.get("roll_nos", []):
+                    roll_str = str(roll or "").strip()
+                    if roll_str and roll_str.lower() != "buffer":
+                        if roll_str in slot_seen_rolls:
+                            duplicate_allocations.append(roll_str)
+                        slot_seen_rolls.add(roll_str)
+    if duplicate_allocations:
+        logger.warning(
+            "[RULE SP-4.1.2] Duplicate allocation detected across courses in slot %s: %s",
+            slot_id, duplicate_allocations
+        )
+
+    # [RULE SP-4.1.4 (NR-08)] Deterministic shift round-robin cycles among available ECR members
+    from app.services.invigilation_service import _compute_ecr_schedule
+    slot_shift = "morning" if int(slot.get("start_time", "08:00").split(":")[0]) < 13 else "evening"
+    sched = _compute_ecr_schedule()
+    sched_row = next((r for r in sched if r.get("date") == slot.get("date")), None)
+    if sched_row:
+        ecr_slot_incharge = sched_row["morning_ecr"] if slot_shift == "morning" else sched_row["evening_ecr"]
+        if not ecr_slot_incharge or ecr_slot_incharge == "—":
+            ecr_slot_incharge = "Dr. Tariq Sadad"
+    else:
+        ecr_slot_incharge = "Dr. Tariq Sadad"
+
+    # Detection of theory/written exams placed in labs due to hall capacity overflow
+    lab_overflow_warnings = []
+    for r in rooms_out:
+        is_lab_room = (r.get("room_type") == "lab" or "lab" in (r.get("name") or "").lower())
+        if is_lab_room:
+            papers = [p for p in r.get("column_papers", []) if p]
+            theory_papers = []
+            for p in papers:
+                clean_p = _strip_section_suffix(p)
+                course_obj = store.get_course(clean_p)
+                is_lab_paper = False
+                if course_obj and course_obj.get("is_lab"):
+                    is_lab_paper = True
+                elif clean_p.endswith(" L") or clean_p.endswith(" LAB") or "lab" in clean_p.lower() or " L " in clean_p:
+                    is_lab_paper = True
+                if not is_lab_paper:
+                    theory_papers.append(p)
+            if theory_papers:
+                r["is_theory_in_lab"] = True
+                unique_theory = sorted(list(set(_strip_section_suffix(p) for p in theory_papers)))
+                warn = {
+                    "room_name": r.get("name"),
+                    "room_id": r.get("room_id"),
+                    "seated": r.get("seated", 0),
+                    "courses": unique_theory,
+                    "message": f"Theory exam ({', '.join(unique_theory)}) seated in {r.get('name')} due to examination halls reaching maximum capacity."
+                }
+                r["theory_in_lab_alert"] = warn["message"]
+                lab_overflow_warnings.append(warn)
 
     plan = {
         "rooms": rooms_out,
@@ -304,8 +456,12 @@ def resolve_seating_plan(slot_id: str):
         "physical_capacity": total_physical,
         "utilisation_pct": util_pct,
         "adjacent_rule_pass": all(r.get("adjacent_rule_pass", True) for r in rooms_out),
+        "single_desk_guard_pass": len(duplicate_allocations) == 0,
+        "duplicate_rolls": duplicate_allocations,
         "extra_empty_chairs": 0,
         "empty_chairs_rule_pass": True,
+        "lab_overflow_warnings": lab_overflow_warnings,
+        "has_theory_in_lab": bool(lab_overflow_warnings),
         "slot_id": slot_id,
         "date": slot["date"],
         "start_time": slot["start_time"],
@@ -351,11 +507,40 @@ def save_custom_seating_plan(payload: dict) -> dict:
                     if roll in seen_rolls:
                         raise HTTPException(
                             status_code=400,
-                            detail=f"Validation Error: Student '{roll}' is allocated to multiple desks in time slot '{slot_id}'.",
+                            detail=f"Validation Error: [RULE SP-4.1.2] Student '{roll}' is allocated to multiple desks in time slot '{slot_id}'.",
                         )
                     seen_rolls.add(roll)
                 count += len(col_rolls)
             r["seated"] = count
+
+            # [RULE SP-4.1.1] Strict Alternating Course Columns Guard in Examination Halls (Checkerboard Isolation)
+            is_lab_room = r.get("room_type") == "lab" or "lab" in r_name.lower()
+            if not is_lab_room:
+                for c_idx in range(len(sheet["columns"]) - 1):
+                    col_a = sheet["columns"][c_idx]
+                    col_b = sheet["columns"][c_idx + 1]
+                    pa = (col_a.get("paper") or "").strip()
+                    pb = (col_b.get("paper") or "").strip()
+                    r_a = [str(x).strip() for x in col_a.get("roll_nos", []) if x and str(x).strip() and str(x).lower() != "buffer"]
+                    r_b = [str(x).strip() for x in col_b.get("roll_nos", []) if x and str(x).strip() and str(x).lower() != "buffer"]
+                    if r_a and r_b and pa and pb:
+                        code_a = re.sub(r"-(T\d+|BSCS[AB]?|BSIT[AB]?|Sec[A-Z]|CS|IT)$", "", pa).strip()
+                        code_b = re.sub(r"-(T\d+|BSCS[AB]?|BSIT[AB]?|Sec[A-Z]|CS|IT)$", "", pb).strip()
+                        inst_a = (col_a.get("instructor") or "").strip().lower()
+                        inst_b = (col_b.get("instructor") or "").strip().lower()
+                        if code_a == code_b and (not inst_a or not inst_b or inst_a == inst_b):
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Validation Error: [RULE SP-4.1.1] Room '{r_name}' adjacent columns {c_idx + 1} and {c_idx + 2} cannot host candidates of the same course '{code_a}'."
+                            )
+
+            # [RULE SP-4.1.3] Room Capacity & Usable Ceiling Guard
+            r_usable = r.get("usable_capacity") or r.get("capacity") or 165
+            if count > r_usable:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Validation Error: [RULE SP-4.1.3] Room '{r_name}' seating count ({count}) exceeds usable capacity ceiling of {r_usable} seats.",
+                )
             if count > 165:
                 raise HTTPException(
                     status_code=400,

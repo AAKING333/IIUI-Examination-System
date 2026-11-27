@@ -44,8 +44,9 @@ VERSION_FONT = Font(name="Times New Roman", size=11, bold=True, color="333333")
 HEADER_FILL = PatternFill("solid", fgColor="0B3B2C")  # IIUI Deep University Green
 HEADER_FONT = Font(name="Times New Roman", size=11, bold=True, color="FFFFFF")
 
-DATE_BANNER_FILL = PatternFill("solid", fgColor="EBF3EE")  # Elegant pale green banner
-DATE_BANNER_FONT = Font(name="Times New Roman", size=12, bold=True, color="0B3B2C")
+DATE_BANNER_FILL = PatternFill("solid", fgColor="14532D")  # Dark Forest Green for crisp Day separation
+DATE_BANNER_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
+SLOT_SEP_FILL = PatternFill("solid", fgColor="E2EFE8")  # Light soft mint/slate tint for slot separation
 
 DATA_FONT = Font(name="Times New Roman", size=10, bold=False, color="111827")
 DATA_BOLD_FONT = Font(name="Times New Roman", size=10, bold=True, color="111827")
@@ -165,6 +166,16 @@ TOTAL_COHORT_SECTIONS = {
 def _format_course_cohorts(centries):
     if not centries:
         return "—"
+    is_misc_rpt = any(
+        (e.get("batch") or "").upper() == "RPT" or
+        (e.get("program") or "").upper() in ("MISC", "ALL") or
+        "RPT" in (e.get("batches") or "").upper() or
+        "MISC" in (e.get("batches") or "").upper() or
+        (e.get("course_code") or "").upper() in ("CS 214", "CS 324", "SE 346", "CS 314", "CS214", "CS324", "SE346", "CS314", "ECOM")
+        for e in centries
+    )
+    if is_misc_rpt:
+        return "Misc / RPT"
     cohort_map = defaultdict(set)
     for e in centries:
         prog = (e.get("program") or "").strip()
@@ -210,8 +221,12 @@ def _format_course_cohorts(centries):
 
 
 def _get_entry_cohort(e):
-    p = (e.get("program") or "").strip()
-    b = (e.get("batch") or "").strip()
+    p = (e.get("program") or "").strip().upper()
+    b = (e.get("batch") or "").strip().upper()
+    c = (e.get("course_code") or "").strip().upper()
+    batches = (e.get("batches") or "").strip().upper()
+    if b == "RPT" or p in ("MISC", "ALL") or "RPT" in batches or "MISC" in batches or c in ("CS 214", "CS 324", "SE 346", "CS 314", "CS214", "CS324", "SE346", "CS314", "ECOM"):
+        return "Misc / RPT"
     if p and b:
         return f"{p} {b}".strip()
     batches = e.get("batches") or ""
@@ -263,7 +278,7 @@ def _clean_pdf_text(text):
 
 
 # ---------------------------------------------------------------- datesheet
-def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2"):
+def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalterm=None):
     """datesheet_entries: list from datesheet_state['datesheet'].
     seating_by_slot: {slot_id: seating plan dict} for Room No. column.
     Formats exactly to match the official IIUI reference datesheet layout."""
@@ -271,6 +286,12 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2"):
     ws = wb.active
     ws.title = "Datesheet"
     ws.views.sheetView[0].showGridLines = True
+
+    if is_finalterm is None:
+        is_final = len({e.get("date") for e in datesheet_entries if e.get("date")}) >= 10
+    else:
+        is_final = bool(is_finalterm)
+    term_heading = "FINAL TERM EXAMS DATESHEET (MALE) - FALL 2026" if is_final else "MIDTERM EXAMS DATESHEET (MALE) - FALL 2026"
 
     headers = [
         "Date  (Day)",
@@ -287,7 +308,7 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2"):
     titles = [
         ("INTERNATIONAL ISLAMIC UNIVERSITY", TITLE_FONT, 24),
         ("DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", SUB_FONT, 22),
-        ("MIDTERM EXAMS DATESHEET (MALE) - FALL 2026", SUB_FONT, 22),
+        (term_heading, SUB_FONT, 22),
         (f"Version {version}", VERSION_FONT, 18),
     ]
     for row_idx, (text, font, height) in enumerate(titles, start=1):
@@ -323,14 +344,30 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2"):
     curr_row = 7
 
     for date_str, day_entries in entries_by_date.items():
-        # Date section banner
+        total_day_students = sum(e.get("students", 0) for e in day_entries)
+
+        # Dark Date section banner with Date (Day) on left & Total Day Candidates on right
         ws.row_dimensions[curr_row].height = 26
-        ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols)
+        ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols - 2)
+        ws.merge_cells(start_row=curr_row, start_column=ncols - 1, end_row=curr_row, end_column=ncols)
+
         banner_cell = ws.cell(row=curr_row, column=1, value=_fmt_date(date_str))
         banner_cell.font = DATE_BANNER_FONT
         banner_cell.fill = DATE_BANNER_FILL
         banner_cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
-        _apply_border_range(ws, curr_row, 1, curr_row, ncols, CELL_BORDER)
+
+        total_banner_cell = ws.cell(
+            row=curr_row, column=ncols - 1,
+            value=f"Total Day Candidates: {total_day_students} students",
+        )
+        total_banner_cell.font = Font(name="Times New Roman", size=11, bold=True, color="FFFFFF")
+        total_banner_cell.fill = DATE_BANNER_FILL
+        total_banner_cell.alignment = Alignment(horizontal="right", vertical="center")
+
+        for col_i in range(1, ncols + 1):
+            cell_obj = ws.cell(row=curr_row, column=col_i)
+            cell_obj.fill = DATE_BANNER_FILL
+            cell_obj.border = CELL_BORDER
         curr_row += 1
 
         # Group by slot within this day
@@ -339,7 +376,8 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2"):
             key = (e.get("slot_id", ""), e.get("start_time", ""), e.get("end_time", ""))
             slots_in_day.setdefault(key, []).append(e)
 
-        for (slot_id, start_time, end_time), slot_entries in slots_in_day.items():
+        num_slots_in_day = len(slots_in_day)
+        for slot_idx, ((slot_id, start_time, end_time), slot_entries) in enumerate(slots_in_day.items()):
             time_str = _format_time_range_12(start_time, end_time)
             total_students_session = sum(e.get("students", 0) for e in slot_entries)
 
@@ -444,9 +482,15 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2"):
 
             curr_row += k
 
-            # Blank separator row between sessions (height 9.6 matching reference)
-            ws.row_dimensions[curr_row].height = 9.6
-            curr_row += 1
+            # Light separator row between time slots of the same day
+            if slot_idx < num_slots_in_day - 1:
+                ws.row_dimensions[curr_row].height = 10
+                ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols)
+                for col_i in range(1, ncols + 1):
+                    sep_c = ws.cell(row=curr_row, column=col_i)
+                    sep_c.fill = SLOT_SEP_FILL
+                    sep_c.border = CELL_BORDER
+                curr_row += 1
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -454,10 +498,16 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2"):
     return buf
 
 
-def datesheet_pdf(datesheet_entries, seating_by_slot, version="1.2"):
+def datesheet_pdf(datesheet_entries, seating_by_slot, version="1.2", is_finalterm=None):
     """Landscape A4 PDF export matching the official IIUI reference datesheet."""
     from fpdf import FPDF
     from fpdf.fonts import FontFace
+
+    if is_finalterm is None:
+        is_final = len({e.get("date") for e in datesheet_entries if e.get("date")}) >= 10
+    else:
+        is_final = bool(is_finalterm)
+    term_heading = "FINAL TERM EXAMS DATESHEET (MALE) - FALL 2026" if is_final else "MIDTERM EXAMS DATESHEET (MALE) - FALL 2026"
 
     pdf = FPDF(orientation="L", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=10)
@@ -470,7 +520,7 @@ def datesheet_pdf(datesheet_entries, seating_by_slot, version="1.2"):
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 5, "DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "B", 10)
-    pdf.cell(0, 5, "MIDTERM EXAMS DATESHEET (MALE) - FALL 2026", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 5, term_heading, align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "I", 9)
     pdf.cell(0, 5, f"Version {version}", align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
@@ -501,8 +551,12 @@ def datesheet_pdf(datesheet_entries, seating_by_slot, version="1.2"):
             hrow.cell(h)
 
         for date_str, day_entries in entries_by_date.items():
+            total_day_students = sum(e.get("students", 0) for e in day_entries)
             brow = table.row(style=banner_style)
-            brow.cell(_clean_pdf_text(_fmt_date(date_str)), colspan=7)
+            brow.cell(
+                _clean_pdf_text(f"{_fmt_date(date_str)}   |   Total Day Candidates: {total_day_students} students"),
+                colspan=7,
+            )
 
             slots_in_day = {}
             for e in day_entries:
@@ -569,64 +623,265 @@ def datesheet_pdf(datesheet_entries, seating_by_slot, version="1.2"):
 
 
 # ------------------------------------------------------------------ seating
-def seating_xlsx(plan):
-    """One worksheet per room, official seating-sheet layout."""
+def seating_xlsx(plans):
+    """One worksheet per room, official seating-sheet layout (supports single plan or list of plans)."""
+    plan_list = plans if isinstance(plans, list) else [plans]
+    is_multi = len(plan_list) > 1
     wb = Workbook()
     wb.remove(wb.active)
-    for room in plan["rooms"]:
-        ws = wb.create_sheet(title=room["room_name"][:31])
-        sheet = room["seating_sheet"]
-        ncols = room["columns"]
-        ecr_str = f"ECR Slot Incharge: {plan.get('ecr_slot_incharge') or plan.get('ecr_incharge') or 'ECR Relief Team'}"
-        for i, text in enumerate([
-                "INTERNATIONAL ISLAMIC UNIVERSITY",
-                "DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY",
-                "SEATING ARRANGEMENT",
-                f"Date: {_fmt_date(plan['date'])}",
-                f"Time Slot: {_format_time_range_12(plan.get('start_time', ''), plan.get('end_time', ''))}",
-                f"Room No.: {room['room_name']}",
-                ecr_str], start=1):
-            ws.merge_cells(start_row=i, start_column=1, end_row=i, end_column=ncols)
-            c = ws.cell(row=i, column=1, value=text)
-            c.font = TITLE_FONT if i <= 3 else Font(name="Times New Roman", bold=True, size=11)
-            c.alignment = CENTER_ALIGN
-        # Head row: Column 01, Column 02, ...
-        ws.row_dimensions[8].height = 24
-        for j, col in enumerate(sheet["columns"], start=1):
-            c = ws.cell(row=8, column=j, value=f"Column {col['column_no']:02d}")
-            c.font = HEADER_FONT
-            c.fill = HEADER_FILL
-            c.alignment = CENTER_ALIGN
-            c.border = CELL_BORDER
-        # Sub-head row: CS 201 - [teachername]
-        ws.row_dimensions[9].height = 28
-        for j, col in enumerate(sheet["columns"], start=1):
-            val = col.get("paper_header") or col.get("paper", "")
-            c = ws.cell(row=9, column=j, value=val)
-            c.font = Font(name="Times New Roman", bold=True, size=10)
-            c.alignment = CENTER_ALIGN
-            c.border = CELL_BORDER
-        # Roll numbers, Row 1 down each column (keeping full room rows so empty chairs show cleanly).
-        max_rows = max([room.get("rows", 0)] + [len(c["roll_nos"]) for c in sheet["columns"]], default=0)
-        for r in range(max_rows):
-            ws.row_dimensions[10 + r].height = 20
+    used_titles = set()
+
+    for plan in plan_list:
+        if not plan or not plan.get("rooms"):
+            continue
+        sid = plan.get("slot_id") or ""
+        for room in plan["rooms"]:
+            if (room.get("seated") or 0) <= 0 and is_multi:
+                continue
+            raw_title = f"{sid} {room['room_name']}" if (is_multi and sid) else room["room_name"]
+            base_title = re.sub(r"[\\/*?:\[\]]", "-", raw_title)[:28]
+            title = base_title
+            cnt = 2
+            while title in used_titles:
+                title = f"{base_title[:27]}_{cnt}"
+                cnt += 1
+            used_titles.add(title)
+
+            ws = wb.create_sheet(title=title[:31])
+            sheet = room["seating_sheet"]
+            ncols = room["columns"]
+            ecr_str = f"ECR Slot Incharge: {plan.get('ecr_slot_incharge') or plan.get('ecr_incharge') or 'ECR Relief Team'}"
+            for i, text in enumerate([
+                    "INTERNATIONAL ISLAMIC UNIVERSITY",
+                    "DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY",
+                    "SEATING ARRANGEMENT",
+                    f"Date: {_fmt_date(plan['date'])}",
+                    f"Time Slot: {_format_time_range_12(plan.get('start_time', ''), plan.get('end_time', ''))}",
+                    f"Room No.: {room['room_name']}",
+                    ecr_str], start=1):
+                ws.merge_cells(start_row=i, start_column=1, end_row=i, end_column=ncols)
+                c = ws.cell(row=i, column=1, value=text)
+                c.font = TITLE_FONT if i <= 3 else Font(name="Times New Roman", bold=True, size=11)
+                c.alignment = CENTER_ALIGN
+            # Head row: Column 01, Column 02, ...
+            ws.row_dimensions[8].height = 24
             for j, col in enumerate(sheet["columns"], start=1):
-                v = col["roll_nos"][r] if r < len(col["roll_nos"]) else ""
-                c = ws.cell(row=10 + r, column=j, value=v)
+                c = ws.cell(row=8, column=j, value=f"Column {col['column_no']:02d}")
+                c.font = HEADER_FONT
+                c.fill = HEADER_FILL
                 c.alignment = CENTER_ALIGN
                 c.border = CELL_BORDER
-                if str(v).strip().lower() == "buffer":
-                    c.value = "Buffer"
-                    c.font = Font(name="Times New Roman", bold=True, size=10, color="92400E")
-                    c.fill = PatternFill("solid", fgColor="FEF3C7")
-                else:
-                    c.font = DATA_FONT
-        for j in range(1, ncols + 1):
-            ws.column_dimensions[get_column_letter(j)].width = 20
+            # Sub-head row: CS 201 - [teachername]
+            ws.row_dimensions[9].height = 28
+            for j, col in enumerate(sheet["columns"], start=1):
+                val = col.get("paper_header") or col.get("paper", "")
+                c = ws.cell(row=9, column=j, value=val)
+                c.font = Font(name="Times New Roman", bold=True, size=10)
+                c.alignment = CENTER_ALIGN
+                c.border = CELL_BORDER
+            # Roll numbers, Row 1 down each column (keeping full room rows so empty chairs show cleanly).
+            max_rows = max([room.get("rows", 0)] + [len(c["roll_nos"]) for c in sheet["columns"]], default=0)
+            for r in range(max_rows):
+                ws.row_dimensions[10 + r].height = 20
+                for j, col in enumerate(sheet["columns"], start=1):
+                    v = col["roll_nos"][r] if r < len(col["roll_nos"]) else ""
+                    c = ws.cell(row=10 + r, column=j, value=v)
+                    c.alignment = CENTER_ALIGN
+                    c.border = CELL_BORDER
+                    if str(v).strip().lower() == "buffer":
+                        c.value = "Buffer"
+                        c.font = Font(name="Times New Roman", bold=True, size=10, color="92400E")
+                        c.fill = PatternFill("solid", fgColor="FEF3C7")
+                    else:
+                        c.font = DATA_FONT
+            for j in range(1, ncols + 1):
+                ws.column_dimensions[get_column_letter(j)].width = 20
+
+    if not wb.sheetnames:
+        ws = wb.create_sheet(title="Seating")
+        ws.cell(row=1, column=1, value="No seating plans available.")
+
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
     return buf
+
+
+def seating_pdf(plans):
+    """Official Landscape A4 PDF seating arrangement sheets (one room per page),
+    matching the web seating table with session-consistent pastel colors, repeaters, and Buffer row.
+    """
+    from fpdf.fonts import FontFace
+
+    plan_list = plans if isinstance(plans, list) else [plans]
+    pdf = _new_official_pdf(orientation="L", footer_label="IIUI DCS&IT - Official Seating Arrangement")
+
+    pastel_palette = [
+        ((239, 246, 255), (30, 64, 175)),   # Soft Cobalt
+        ((240, 253, 244), (22, 101, 52)),   # Mint Emerald
+        ((253, 244, 255), (134, 25, 143)),  # Soft Fuchsia
+        ((255, 247, 237), (154, 52, 18)),   # Pastel Peach
+        ((240, 253, 250), (17, 94, 89)),    # Aqua Teal
+        ((245, 243, 255), (91, 33, 182)),   # Electric Lavender
+        ((255, 241, 242), (159, 18, 57)),   # Rose Petal
+        ((236, 254, 255), (21, 94, 117)),   # Sky Cyan
+        ((253, 242, 248), (157, 23, 77)),   # Soft Raspberry
+        ((247, 254, 231), (63, 98, 18)),    # Lime Sorbet
+        ((224, 231, 255), (55, 48, 163)),   # Periwinkle
+        ((224, 242, 254), (7, 89, 133)),    # Ocean Mist
+    ]
+
+    for plan in plan_list:
+        if not plan or not plan.get("rooms"):
+            continue
+        active_rooms = [rm for rm in plan["rooms"] if (rm.get("seated") or 0) > 0]
+        if not active_rooms:
+            continue
+
+        # Session-wide course/section order for consistent colors across rooms
+        session_courses = []
+        for rm in active_rooms:
+            sheet = rm.get("seating_sheet") or {}
+            for col in sheet.get("columns") or []:
+                cps = list(col.get("papers") or [])
+                if not cps:
+                    p = (col.get("paper") or "").strip()
+                    if p and p != "—" and "Vacant" not in p:
+                        cps = [p]
+                for cp in cps:
+                    if cp and cp != "Buffer" and cp not in session_courses:
+                        session_courses.append(cp)
+
+        def _palette_for(code):
+            if not code or code == "—" or "Vacant" in str(code) or code == "Buffer":
+                return None
+            if code in session_courses:
+                idx = session_courses.index(code)
+                return pastel_palette[idx % len(pastel_palette)]
+            return pastel_palette[sum(ord(ch) for ch in str(code)) % len(pastel_palette)]
+
+        date_str = _fmt_date(plan.get("date", ""))
+        time_str = _format_time_range_12(plan.get("start_time", ""), plan.get("end_time", ""))
+        ecr_name = plan.get("ecr_slot_incharge") or plan.get("ecr_incharge") or "-"
+
+        for room in active_rooms:
+            sheet = room.get("seating_sheet") or {}
+            cols = sheet.get("columns") or []
+            ncols = len(cols) or int(room.get("columns") or 0)
+            if ncols <= 0:
+                continue
+
+            pdf.add_page()
+            # Top Header matching official IIUI Seating Arrangement format
+            pdf.set_text_color(0, 0, 0)
+            pdf.set_font("Times", "B", 13.5)
+            pdf.cell(0, 5.2, "INTERNATIONAL ISLAMIC UNIVERSITY", align="C", new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("Times", "B", 12.0)
+            pdf.cell(0, 4.8, "DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", align="C", new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("Times", "B", 11.0)
+            pdf.cell(0, 4.4, "SEATING ARRANGEMENT", align="C", new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("Times", "B", 9.6)
+            pdf.cell(0, 4.1, _clean_pdf_text(f"Date: {date_str}"), align="C", new_x="LMARGIN", new_y="NEXT")
+            pdf.cell(0, 4.1, _clean_pdf_text(f"Time Slot: {time_str}"), align="C", new_x="LMARGIN", new_y="NEXT")
+            pdf.cell(0, 4.1, _clean_pdf_text(f"Room No.: {room.get('room_name', '')}"), align="C", new_x="LMARGIN", new_y="NEXT")
+            pdf.cell(0, 4.1, _clean_pdf_text(f"ECR Slot Incharge: {ecr_name}"), align="C", new_x="LMARGIN", new_y="NEXT")
+            pdf.ln(1.6)
+
+            max_rows = max([int(room.get("rows") or 0)] + [len(c.get("roll_nos") or []) for c in cols], default=0)
+            col_w = 277.0 / ncols
+            col_widths = tuple([col_w] * ncols)
+
+            vacant_style = FontFace(color=(100, 116, 139), fill_color=(248, 250, 252))
+            vacant_body_style = FontFace(color=(148, 163, 184), fill_color=(250, 250, 250))
+            repeater_style = FontFace(emphasis="BOLD", color=(120, 53, 15), fill_color=(253, 230, 138))
+            buffer_style = FontFace(emphasis="BOLD", color=(51, 65, 85), fill_color=(226, 232, 240))
+
+            lh = 4.5 if max_rows <= 9 else (4.0 if max_rows <= 11 else 3.5)
+            font_sz = 7.8 if ncols <= 7 else (7.0 if ncols <= 9 else 6.4)
+            pdf.set_font("Helvetica", "", font_sz)
+
+            # Part 1: Column 01..N + Teacher Header rows with slightly thicker dark borders
+            pdf.set_draw_color(15, 23, 42)
+            pdf.set_line_width(0.45)
+            with pdf.table(
+                col_widths=col_widths,
+                first_row_as_headings=False,
+                text_align="CENTER",
+                line_height=lh,
+                padding=(1.2, 1.0, 1.2, 1.0),
+                outer_border_width=0.5,
+            ) as htable:
+                r1 = htable.row()
+                for col in cols:
+                    p0 = (col.get("papers") or [col.get("paper")])[0]
+                    pal = _palette_for(p0)
+                    st = FontFace(emphasis="BOLD", color=pal[1], fill_color=pal[0]) if pal else FontFace(emphasis="BOLD", color=(100, 116, 139), fill_color=(248, 250, 252))
+                    r1.cell(f"Column {col['column_no']:02d}", style=st)
+
+                r2 = htable.row()
+                for col in cols:
+                    p0 = (col.get("papers") or [col.get("paper")])[0]
+                    is_vac = not p0 or p0 == "—" or "Vacant" in str(p0)
+                    if is_vac:
+                        r2.cell("- (Vacant)", style=vacant_style)
+                    else:
+                        raw_hdr = col.get("paper_header") or col.get("paper") or ""
+                        clean_hdr = re.sub(r"\s*\((?:BSCS|BSIT|BSSE|BS|Sec|MISC)[^)]*\)", "", raw_hdr, flags=re.IGNORECASE)
+                        clean_hdr = re.sub(r"\s{2,}", " ", clean_hdr).strip()
+                        pal = _palette_for(p0)
+                        st = FontFace(emphasis="BOLD", color=pal[1], fill_color=pal[0]) if pal else FontFace(emphasis="BOLD", color=(15, 23, 42), fill_color=(241, 245, 249))
+                        r2.cell(_clean_pdf_text(clean_hdr), style=st)
+
+            # Part 2: Student Roll Rows with lighter row borders, plus crisp thicker column dividers
+            body_y_start = pdf.get_y()
+            pdf.set_draw_color(148, 163, 184)
+            pdf.set_line_width(0.16)
+            with pdf.table(
+                col_widths=col_widths,
+                first_row_as_headings=False,
+                text_align="CENTER",
+                line_height=lh,
+                padding=(1.0, 1.0, 1.0, 1.0),
+            ) as table:
+                for r_idx in range(max_rows):
+                    dr = table.row()
+                    for col in cols:
+                        rlist = col.get("roll_nos") or []
+                        roll_val = str(rlist[r_idx]).strip() if r_idx < len(rlist) and rlist[r_idx] else ""
+                        cps = col.get("cell_papers") or []
+                        rep_rolls = set(str(x).strip() for x in (col.get("repeater_rolls") or []))
+
+                        if roll_val.lower() == "buffer" or (cps and r_idx < len(cps) and str(cps[r_idx]).lower() == "buffer"):
+                            dr.cell("Buffer", style=buffer_style)
+                        elif not roll_val:
+                            dr.cell("", style=vacant_body_style)
+                        elif roll_val in rep_rolls:
+                            dr.cell(_clean_pdf_text(f"{roll_val} (R)"), style=repeater_style)
+                        else:
+                            cell_p = (cps[r_idx] if r_idx < len(cps) and cps[r_idx] else col.get("paper") or "").strip()
+                            pal = _palette_for(cell_p)
+                            st = FontFace(emphasis="BOLD", color=pal[1], fill_color=pal[0]) if pal else None
+                            dr.cell(_clean_pdf_text(roll_val), style=st)
+
+            body_y_end = pdf.get_y()
+            # Overlay slightly thicker dark column dividers & top/bottom framing to separate columns clearly
+            pdf.set_draw_color(15, 23, 42)
+            pdf.set_line_width(0.42)
+            pdf.line(10, body_y_start, 287, body_y_start)
+            pdf.line(10, body_y_end, 287, body_y_end)
+            for j in range(ncols + 1):
+                vx = 10 + j * col_w
+                pdf.line(vx, body_y_start, vx, body_y_end)
+            pdf.set_draw_color(0, 0, 0)
+            pdf.set_line_width(0.2)
+
+    if pdf.page == 0:
+        pdf.add_page()
+        pdf.set_font("Helvetica", "", 11)
+        pdf.cell(0, 10, "No active seating arrangements available to export.", align="C")
+
+    return io.BytesIO(pdf.output())
+
 
 
 # ---------------------------------------------------------------- roll slips
@@ -643,6 +898,10 @@ NOTES = [
 def _slip_pdf(pdf, slip):
     from fpdf import FPDF  # local import so the module loads without fpdf2
 
+    is_final = bool(slip.get("is_finalterm"))
+    roll_term_title = "ROLL NO SLIP FOR FINAL TERM EXAMINATION" if is_final else "ROLL NO SLIP FOR MIDTERM EXAMINATION"
+    exam_held_text = "Final Term Examination Fall-2026" if is_final else "Midterm Examination Fall-2026"
+
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 14)
     pdf.cell(0, 7, "INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", align="C", new_x="LMARGIN", new_y="NEXT")
@@ -650,7 +909,7 @@ def _slip_pdf(pdf, slip):
     pdf.cell(0, 6, "(EXAMINATION BRANCH)", align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3)
     pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 7, "ROLL NO SLIP FOR MIDTERM EXAMINATION", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 7, roll_term_title, align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.cell(0, 7, "(FALL-2026) SEMESTER", align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
     pdf.set_font("Helvetica", "", 11)
@@ -660,7 +919,7 @@ def _slip_pdf(pdf, slip):
         ("Son/Daughter of:", slip.get("father_name", "")),
         ("Faculty/Institute/School:", slip.get("faculty", "Computing and Information Technology")),
         ("Degree Program:", f"{slip.get('program', '')} {slip['batch']}"),
-        ("Examination to be held in:", "Midterm Examination Fall-2026"),
+        ("Examination to be held in:", exam_held_text),
         ("Datesheet Version:", f"Version {slip.get('datesheet_version', '—')}"),
         ("Slip Status:", slip.get("datesheet_status", "PUBLISHED")),
         ("Issue Date:", slip.get("issue_date", "")),
@@ -726,64 +985,1154 @@ def roll_slips_pdf(slips):
 
 
 def umc_report_pdf(report):
-    from fpdf import FPDF
+    import base64
+    from fpdf.fonts import FontFace
 
-    pdf = FPDF()
-    pdf.set_auto_page_break(auto=True, margin=15)
+    def _safe_wrap(txt, max_run=65):
+        s = _clean_pdf_text(str(txt or ""))
+        out_words = []
+        for token in s.split(" "):
+            if len(token) > max_run:
+                out_words.extend(token[i:i + max_run] for i in range(0, len(token), max_run))
+            else:
+                out_words.append(token)
+        return " ".join(out_words)
+
+    def _decode_data_url(data_url):
+        if not isinstance(data_url, str) or not data_url.startswith("data:image/"):
+            return None
+        try:
+            header, b64 = data_url.split(",", 1)
+            raw = base64.b64decode(b64)
+            return io.BytesIO(raw) if raw else None
+        except Exception:
+            return None
+
+    pdf = _new_official_pdf(orientation="P", footer_label="IIUI DCS&IT - Official UMC Disciplinary Dossier")
     pdf.add_page()
-    pdf.set_font("Helvetica", "B", 15)
-    pdf.cell(0, 9, "IIUI UNFAIR MEANS CASE (UMC) REPORT", align="C", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", "", 10)
-    pdf.cell(0, 7, "Department of Computer Science & Information Technology", align="C", new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(0, 7, f"Case #{report['id']}  |  Status: {report['status'].replace('_', ' ').upper()}",
-             align="C", new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(4)
+
+    # Executive University Header
+    pdf.set_font("Helvetica", "B", 13.5)
+    pdf.set_text_color(11, 59, 44)
+    pdf.cell(0, 5.8, "INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 9.6)
+    pdf.set_text_color(30, 41, 59)
+    pdf.cell(0, 4.6, "DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 10.2)
+    pdf.set_text_color(11, 59, 44)
+    pdf.cell(0, 4.8, "OFFICIAL UNFAIR MEANS CASE (UMC) DOSSIER", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+
+    rule_y = pdf.get_y() + 1.0
+    pdf.set_draw_color(11, 59, 44)
+    pdf.set_line_width(0.55)
+    pdf.line(10, rule_y, 200, rule_y)
+    pdf.set_y(rule_y + 2.0)
 
     reported_val = str(report.get("created_at", ""))
     try:
         dt = datetime.datetime.fromisoformat(reported_val.replace("Z", "+00:00"))
-        reported_val = dt.strftime("%b %d, %Y %I:%M %p")
+        reported_val = dt.strftime("%d-%b-%Y %I:%M %p")
     except Exception:
         pass
 
-    fields = [
-        ("Student Roll No.", report["roll_no"]),
-        ("Course", report["course_code"]),
-        ("Slot ID", report["slot_id"]),
-        ("Room ID", report["room_id"]),
-        ("Reporting Invigilator", report["invigilator"]),
-        ("Reported", reported_val),
-    ]
-    for label, value in fields:
-        pdf.set_font("Helvetica", "B", 10)
-        pdf.cell(0, 7, label, new_x="LMARGIN", new_y="NEXT")
-        pdf.set_font("Helvetica", "", 10)
-        pdf.multi_cell(pdf.epw, 7, str(value))
+    status_label = str(report.get("status", "")).replace("_", " ").upper() or "REPORTED"
 
+    # Metadata Strip (190mm)
+    pdf.set_fill_color(241, 245, 249)
+    pdf.set_draw_color(148, 163, 184)
+    pdf.set_line_width(0.25)
+    pdf.set_font("Helvetica", "B", 8.5)
+    pdf.set_text_color(15, 23, 42)
+    for w, txt in (
+        (42, f"Case No.: #{report.get('id', '')}"),
+        (68, f"Status: {status_label}"),
+        (80, f"Reported On: {reported_val}"),
+    ):
+        pdf.cell(w, 6.4, _clean_pdf_text(txt), border=1, align="C", fill=True)
+    pdf.ln(8.4)
+
+    # Section 1: Case Summary Grid
+    student_disp = report.get("roll_no", "")
+    if report.get("student_name") and report.get("student_name") != "Unknown":
+        student_disp = f"{student_disp} - {report['student_name']}"
+    cohort_parts = [p for p in (report.get("student_program"), report.get("student_batch")) if p]
+    cohort_disp = " ".join(cohort_parts)
+    if report.get("student_section"):
+        cohort_disp = f"{cohort_disp} (Sec {report['student_section']})".strip()
+    if not cohort_disp:
+        cohort_disp = "-"
+
+    course_disp = report.get("course_code", "")
+    if report.get("course_title"):
+        course_disp = f"{course_disp} - {report['course_title']}"
+
+    slot_disp = report.get("slot_label") or report.get("slot_id", "-")
+    room_disp = report.get("room_name") or report.get("room_id", "-")
+
+    lbl_face = FontFace(emphasis="BOLD", color=(30, 41, 59), fill_color=(248, 250, 252))
+    val_face = FontFace(color=(15, 23, 42), fill_color=(255, 255, 255))
+    pdf.set_draw_color(203, 213, 225)
+    pdf.set_line_width(0.22)
+    pdf.set_font("Helvetica", "", 8.6)
+    with pdf.table(
+        col_widths=(36, 62, 34, 58),
+        first_row_as_headings=False,
+        line_height=4.8,
+        padding=(1.6, 2.0, 1.6, 2.0),
+    ) as summary_tbl:
+        for l1, v1, l2, v2 in (
+            ("Student", student_disp, "Program / Batch", cohort_disp),
+            ("Course Paper", course_disp, "Examination Room", room_disp),
+            ("Exam Session", slot_disp, "Reporting Invigilator", report.get("invigilator", "-")),
+        ):
+            row = summary_tbl.row()
+            row.cell(_clean_pdf_text(l1), style=lbl_face)
+            row.cell(_safe_wrap(v1), style=val_face)
+            row.cell(_clean_pdf_text(l2), style=lbl_face)
+            row.cell(_safe_wrap(v2), style=val_face)
+
+    pdf.ln(3.5)
+
+    # Section 2: Incident Details & Disciplinary Statements
+    sec_hdr_face = FontFace(emphasis="BOLD", color=(11, 59, 44), fill_color=(239, 246, 255))
+    sec_body_face = FontFace(color=(15, 23, 42), fill_color=(255, 255, 255))
     sections = [
-        ("Incident Details", report["details"]),
-        ("Student Statement", report.get("student_statement") or "Not recorded"),
-        ("Invigilator Remarks", report.get("invigilator_remarks") or "Not recorded"),
-        ("Instructor Review", report.get("instructor_comments") or "Not reviewed"),
+        ("1. Allegation / Incident Details", report.get("details") or "Not provided"),
+        ("2. Student Examinee Statement", report.get("student_statement") or "Not recorded"),
+        ("3. Invigilator Remarks", report.get("invigilator_remarks") or "Not recorded"),
+        ("4. Course Instructor Review & Comments", report.get("instructor_comments") or "Not reviewed"),
     ]
     for label, value in sections:
-        pdf.ln(2)
-        pdf.set_font("Helvetica", "B", 11)
-        pdf.multi_cell(pdf.epw, 7, label)
-        pdf.set_font("Helvetica", "", 10)
-        pdf.multi_cell(pdf.epw, 6, str(value))
+        pdf.set_draw_color(203, 213, 225)
+        pdf.set_line_width(0.22)
+        pdf.set_font("Helvetica", "", 8.8)
+        with pdf.table(
+            col_widths=(190,),
+            first_row_as_headings=False,
+            line_height=4.8,
+            padding=(1.5, 2.5, 1.5, 2.5),
+        ) as sec_tbl:
+            r_hdr = sec_tbl.row()
+            r_hdr.cell(_clean_pdf_text(label), style=sec_hdr_face)
+            r_body = sec_tbl.row()
+            r_body.cell(_safe_wrap(value), style=sec_body_face)
+        pdf.ln(2.5)
 
-    pdf.ln(2)
-    pdf.set_font("Helvetica", "B", 10)
-    pdf.cell(0, 7, "Evidence references", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", "", 9)
-    for item in report.get("evidence", []):
-        value = "Captured evidence image (attached to digital case)" if str(item).startswith("data:image/") else str(item)
-        pdf.multi_cell(pdf.epw, 5, value)
-    pdf.ln(2)
-    pdf.set_font("Helvetica", "I", 9)
-    pdf.cell(0, 6, "Digital signature captured with the incident report.",
-             new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(0, 6, f"Generated {datetime.datetime.now().strftime('%b-%d-%Y %I:%M:%S %p')}",
-             new_x="LMARGIN", new_y="NEXT")
+    # Section 3: Physical Evidence Photos
+    evidence_items = report.get("evidence") or []
+    if pdf.get_y() > 220:
+        pdf.add_page()
+    pdf.set_fill_color(241, 245, 249)
+    pdf.set_draw_color(203, 213, 225)
+    pdf.set_line_width(0.22)
+    pdf.set_font("Helvetica", "B", 9.0)
+    pdf.set_text_color(11, 59, 44)
+    pdf.cell(190, 6.4, f"5. Physical Evidence ({len(evidence_items)})", border=1, fill=True, new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(2.0)
+
+    if not evidence_items:
+        pdf.set_font("Helvetica", "I", 8.5)
+        pdf.set_text_color(100, 116, 139)
+        pdf.cell(190, 6.0, "No physical evidence attachments recorded.", new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(2.0)
+    else:
+        col_x = [10, 107]
+        box_w, box_h = 91, 54
+        idx_img = 0
+        row_start_y = pdf.get_y()
+        for idx, item in enumerate(evidence_items, start=1):
+            img_stream = _decode_data_url(item)
+            if img_stream is None:
+                if idx_img % 2 == 1:
+                    pdf.set_y(row_start_y + box_h + 7)
+                    idx_img += 1
+                pdf.set_font("Helvetica", "", 8.5)
+                pdf.set_text_color(15, 23, 42)
+                pdf.multi_cell(190, 5.2, _safe_wrap(f"- Evidence {idx}: {item}"), new_x="LMARGIN", new_y="NEXT")
+                row_start_y = pdf.get_y()
+                continue
+
+            if idx_img % 2 == 0:
+                if pdf.get_y() + box_h + 10 > 275:
+                    pdf.add_page()
+                row_start_y = pdf.get_y()
+
+            x_pos = col_x[idx_img % 2]
+            pdf.set_draw_color(203, 213, 225)
+            pdf.set_fill_color(248, 250, 252)
+            pdf.rect(x_pos, row_start_y, box_w, box_h, style="DF")
+            try:
+                from PIL import Image as PILImage
+                with PILImage.open(img_stream) as pil_im:
+                    iw, ih = pil_im.size
+                img_stream.seek(0)
+                pad = 2.0
+                avail_w = box_w - 2 * pad
+                avail_h = box_h - 2 * pad
+                scale = min(avail_w / max(1, iw), avail_h / max(1, ih))
+                dw, dh = iw * scale, ih * scale
+                ix = x_pos + (box_w - dw) / 2
+                iy = row_start_y + (box_h - dh) / 2
+                pdf.image(img_stream, x=ix, y=iy, w=dw, h=dh)
+            except Exception:
+                pdf.set_xy(x_pos + 3, row_start_y + box_h / 2 - 3)
+                pdf.set_font("Helvetica", "I", 8.0)
+                pdf.set_text_color(100, 116, 139)
+                pdf.cell(box_w - 6, 5, f"Evidence Image #{idx} (digital attachment)", align="C")
+
+            pdf.set_xy(x_pos, row_start_y + box_h + 0.8)
+            pdf.set_font("Helvetica", "B", 7.8)
+            pdf.set_text_color(71, 85, 105)
+            pdf.cell(box_w, 4.2, f"Evidence Photo #{idx}", align="C")
+
+            idx_img += 1
+            if idx_img % 2 == 0:
+                pdf.set_y(row_start_y + box_h + 7.5)
+                row_start_y = pdf.get_y()
+
+        if idx_img % 2 == 1:
+            pdf.set_y(row_start_y + box_h + 7.5)
+
+    # Section 4: Digital Signature & Approval Block
+    if pdf.get_y() + 36 > 275:
+        pdf.add_page()
+    pdf.ln(2.0)
+    sig_y = pdf.get_y()
+    pdf.set_draw_color(203, 213, 225)
+    pdf.set_fill_color(255, 255, 255)
+    pdf.rect(10, sig_y, 91, 28, style="D")
+    pdf.rect(107, sig_y, 93, 28, style="D")
+
+    sig_stream = _decode_data_url(report.get("signature_data"))
+    if sig_stream is not None:
+        try:
+            from PIL import Image as PILImage
+            with PILImage.open(sig_stream) as pil_sig:
+                sw, sh = pil_sig.size
+            sig_stream.seek(0)
+            scale = min(81.0 / max(1, sw), 16.0 / max(1, sh))
+            dw, dh = sw * scale, sh * scale
+            pdf.image(sig_stream, x=10 + (91 - dw) / 2, y=sig_y + 2.0, w=dw, h=dh)
+        except Exception:
+            pass
+
+    pdf.set_xy(10, sig_y + 19)
+    pdf.set_font("Helvetica", "B", 8.0)
+    pdf.set_text_color(15, 23, 42)
+    pdf.cell(91, 4.0, _clean_pdf_text(report.get("invigilator", "")), align="C")
+    pdf.set_xy(10, sig_y + 23)
+    pdf.set_font("Helvetica", "", 7.5)
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(91, 4.0, "Reporting Invigilator Digital Signature", align="C")
+
+    pdf.set_xy(107, sig_y + 19)
+    pdf.set_font("Helvetica", "B", 8.0)
+    pdf.set_text_color(15, 23, 42)
+    pdf.cell(93, 4.0, "Chairman / Disciplinary Committee Approval", align="C")
+    pdf.set_xy(107, sig_y + 23)
+    pdf.set_font("Helvetica", "", 7.5)
+    pdf.set_text_color(21, 128, 61)
+    pdf.cell(93, 4.0, _clean_pdf_text(f"Verified Status: {status_label}"), align="C")
+    pdf.set_text_color(0, 0, 0)
+
     return io.BytesIO(pdf.output())
+
+
+# ------------------------------------------------------------ invigilation PDFs
+def _new_official_pdf(orientation="P", footer_label="IIUI DCS&IT Examination System"):
+    from fpdf import FPDF
+
+    class _OfficialPDF(FPDF):
+        def footer(self):
+            self.set_y(-10)
+            self.set_font("Helvetica", "I", 7.5)
+            self.set_text_color(100, 116, 139)
+            ts = datetime.datetime.now().strftime("%d-%b-%Y %I:%M %p")
+            self.cell(0, 5, _clean_pdf_text(f"{footer_label} | Generated: {ts}"), align="L")
+            self.set_x(self.l_margin)
+            self.cell(0, 5, f"Page {self.page_no()}/{{nb}}", align="R")
+            self.set_text_color(0, 0, 0)
+
+    pdf = _OfficialPDF(orientation=orientation, unit="mm", format="A4")
+    pdf.alias_nb_pages()
+    pdf.set_margins(10, 10, 10)
+    pdf.set_auto_page_break(auto=True, margin=13)
+    return pdf
+
+
+def daily_exam_summary_pdf(daily_days, is_finalterm=None):
+    """Landscape A4 PDF showing complete day-by-day summary:
+    Date, Time Slot, Shift ECR Incharge, Active Rooms/Labs, Papers/Courses, and Assigned Invigilators.
+    """
+    from fpdf.fonts import FontFace
+
+    if is_finalterm is None:
+        is_final = len(daily_days or []) >= 10
+    else:
+        is_final = bool(is_finalterm)
+    term_title = (
+        "FINAL TERM EXAMINATION DAILY DUTY & ROOM SUMMARY (MALE) - FALL 2026"
+        if is_final
+        else "MIDTERM EXAMINATION DAILY DUTY & ROOM SUMMARY (MALE) - FALL 2026"
+    )
+
+    pdf = _new_official_pdf(orientation="L", footer_label="IIUI DCS&IT - Daily Exam & Invigilation Summary")
+    pdf.add_page()
+
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.cell(0, 6, "INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.cell(0, 5, "DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.set_text_color(11, 59, 44)
+    pdf.cell(0, 5, term_title, align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(2)
+
+    if not daily_days:
+        pdf.set_font("Helvetica", "", 10)
+        pdf.cell(0, 10, "No active exam schedule or invigilation duties found.", align="C", new_x="LMARGIN", new_y="NEXT")
+        return io.BytesIO(pdf.output())
+
+    headings_style = FontFace(emphasis="BOLD", color=255, fill_color=(11, 59, 44))
+    banner_style = FontFace(emphasis="BOLD", color=(11, 59, 44), fill_color=(235, 243, 238))
+    sub_style = FontFace(emphasis="BOLD", color=(30, 41, 59), fill_color=(248, 250, 252))
+
+    # Usable Landscape A4 width = 297 - 20 = 277 mm
+    col_widths = (45, 33, 107, 92)
+    headers = ["Time Slot & Shift ECR", "Room / Lab", "Paper(s) / Course(s) Seated", "Invigilators on Duty"]
+
+    pdf.set_font("Helvetica", "", 8)
+    with pdf.table(
+        col_widths=col_widths,
+        headings_style=headings_style,
+        text_align=("C", "C", "L", "L"),
+        line_height=4.4,
+        padding=(1.6, 2.0, 1.6, 2.0),
+    ) as table:
+        hrow = table.row()
+        for h in headers:
+            hrow.cell(h)
+
+        for day in daily_days:
+            date_lbl = _fmt_date(day.get("date", ""))
+            m_ecr = day.get("morning_ecr") or "-"
+            e_ecr = day.get("evening_ecr") or "-"
+            day_slots = day.get("slots") or []
+            total_rooms = sum(len(s.get("rooms") or []) for s in day_slots)
+            total_duties = sum(
+                len(rm.get("invigilators") or [])
+                for s in day_slots
+                for rm in (s.get("rooms") or [])
+            )
+
+            brow = table.row(style=banner_style)
+            brow.cell(
+                _clean_pdf_text(
+                    f"{date_lbl}   |   Morning ECR: {m_ecr}   |   Evening ECR: {e_ecr}   "
+                    f"|   {len(day_slots)} Slots, {total_rooms} Room Sessions, {total_duties} Duties"
+                ),
+                colspan=4,
+            )
+
+            if not day_slots:
+                erow = table.row()
+                erow.cell("No slots scheduled for this date.", colspan=4)
+                continue
+
+            for slot in day_slots:
+                time_range = _format_time_range_12(slot.get("start_time", ""), slot.get("end_time", ""))
+                shift_lbl = "Morning" if slot.get("is_morning") else "Evening"
+                ecr_name = slot.get("ecr_incharge") or "-"
+                slot_cell_text = _clean_pdf_text(
+                    f"{time_range}\n({shift_lbl})\nECR: {ecr_name}"
+                )
+                rooms = slot.get("rooms") or []
+                if not rooms:
+                    r = table.row()
+                    r.cell(slot_cell_text)
+                    r.cell("-", colspan=3)
+                    continue
+
+                k = len(rooms)
+                for idx, rm in enumerate(rooms):
+                    r = table.row()
+                    if idx == 0:
+                        r.cell(slot_cell_text, rowspan=k, style=sub_style)
+                    cap_str = f"\n({rm['seated']}/{rm['capacity']})" if rm.get("capacity") else ""
+                    r.cell(_clean_pdf_text(f"{rm.get('room_name', '')}{cap_str}"))
+                    r.cell(_clean_pdf_text(rm.get("papers_text") or "-"))
+                    inv_list = rm.get("invigilators") or []
+                    inv_text = ", ".join(inv_list) if inv_list else "Unassigned"
+                    r.cell(_clean_pdf_text(inv_text))
+
+    return io.BytesIO(pdf.output())
+
+
+def workload_and_ecr_pdf(faculty_rows, ecr_schedule, stats=None, is_finalterm=None):
+    """Portrait A4 PDF combining complete ECR Shift Rotation Schedule and Faculty Workload Summary."""
+    from fpdf.fonts import FontFace
+
+    if is_finalterm is None:
+        is_final = len(ecr_schedule or []) >= 10
+    else:
+        is_final = bool(is_finalterm)
+    term_title = (
+        "FINAL TERM ECR ROTATION & FACULTY INVIGILATION WORKLOAD (FALL 2026)"
+        if is_final
+        else "MIDTERM ECR ROTATION & FACULTY INVIGILATION WORKLOAD (FALL 2026)"
+    )
+
+    role_labels = {
+        "regular": "Regular",
+        "ecr": "ECR Relief",
+        "ecl": "ECL (Own Only)",
+        "chairman": "Chairman/HOD",
+        "senior": "Most Senior",
+        "visiting": "Visiting",
+        "no_duty": "No Duty",
+    }
+
+    pdf = _new_official_pdf(orientation="P", footer_label="IIUI DCS&IT - Faculty Workload & ECR Rotation")
+    pdf.add_page()
+
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.cell(0, 6, "INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.cell(0, 5, "DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.set_text_color(11, 59, 44)
+    pdf.cell(0, 5, term_title, align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(3)
+
+    headings_style = FontFace(emphasis="BOLD", color=255, fill_color=(11, 59, 44))
+    total_style = FontFace(emphasis="BOLD", color=(11, 59, 44), fill_color=(235, 243, 238))
+
+    # Section 1: ECR Shift Rotation Schedule
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(11, 59, 44)
+    pdf.cell(0, 6, f"1. ECR Shift Rotation Schedule ({len(ecr_schedule or [])} Exam Days)", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(1)
+
+    if ecr_schedule:
+        pdf.set_font("Helvetica", "", 8)
+        # Portrait usable width = 210 - 20 = 190 mm
+        ecr_widths = (38, 65, 65, 22)
+        with pdf.table(
+            col_widths=ecr_widths,
+            headings_style=headings_style,
+            text_align=("L", "L", "L", "C"),
+            line_height=4.3,
+            padding=(1.5, 2.0, 1.5, 2.0),
+        ) as table:
+            hr = table.row()
+            for h in ("Date & Day", "Morning Shift ECR & Slots", "Evening Shift ECR & Slots", "Station"):
+                hr.cell(h)
+
+            for day in ecr_schedule:
+                m_slots = [_format_time_range_12(s.split("(", 1)[-1].rstrip(")")) if "(" in s else s for s in (day.get("morning_slots") or [])]
+                e_slots = [_format_time_range_12(s.split("(", 1)[-1].rstrip(")")) if "(" in s else s for s in (day.get("evening_slots") or [])]
+                m_str = f"{day.get('morning_ecr') or '-'}\nSlots: {', '.join(m_slots) if m_slots else 'None'}"
+                e_str = f"{day.get('evening_ecr') or '-'}\nSlots: {', '.join(e_slots) if e_slots else 'None'}"
+                row = table.row()
+                row.cell(_clean_pdf_text(_fmt_date(day.get("date", ""))))
+                row.cell(_clean_pdf_text(m_str))
+                row.cell(_clean_pdf_text(e_str))
+                row.cell(_clean_pdf_text(day.get("relief_room") or "Room 26"))
+    else:
+        pdf.set_font("Helvetica", "I", 8.5)
+        pdf.cell(0, 6, "No ECR rotation schedule generated yet.", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.ln(6)
+
+    # Section 2: Faculty Invigilation Workload Summary
+    sorted_faculty = sorted(
+        faculty_rows or [],
+        key=lambda m: (
+            1 if m.get("is_no_duty") else 0,
+            -(m.get("total_duties") or 0),
+            (m.get("name") or "").lower(),
+        ),
+    )
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(11, 59, 44)
+    pdf.cell(0, 6, f"2. Complete Faculty Invigilation Workload ({len(sorted_faculty)} Faculty Members)", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+    if stats:
+        pdf.set_font("Helvetica", "", 8)
+        pdf.set_text_color(71, 85, 105)
+        pdf.cell(
+            0, 5,
+            _clean_pdf_text(
+                f"Total Assignments: {stats.get('total_duties', 0)}   |   "
+                f"Own Subject: {stats.get('own_subject_count', 0)}   |   "
+                f"Extra Duties: {stats.get('extra_count', 0)}   |   "
+                f"ECR Rotation Duties: {stats.get('ecr_rotation_count', 0)}   |   "
+                f"Active Rooms Covered: {stats.get('staffed_rooms', 0)}/{stats.get('required_rooms', 0)}"
+            ),
+            new_x="LMARGIN", new_y="NEXT",
+        )
+        pdf.set_text_color(0, 0, 0)
+    pdf.ln(1)
+
+    if sorted_faculty:
+        pdf.set_font("Helvetica", "", 7.8)
+        # Total = 190 mm
+        wl_widths = (8, 44, 24, 62, 13, 13, 13, 13)
+        with pdf.table(
+            col_widths=wl_widths,
+            headings_style=headings_style,
+            text_align=("C", "L", "L", "L", "C", "C", "C", "C"),
+            line_height=4.2,
+            padding=(1.3, 1.5, 1.3, 1.5),
+        ) as table:
+            hr = table.row()
+            for h in ("#", "Faculty Member", "Role", "Assigned Courses", "Extra", "Own", "ECR", "Total"):
+                hr.cell(h)
+
+            sum_extra = sum(m.get("extra_duties") or 0 for m in sorted_faculty)
+            sum_own = sum(m.get("own_subject_duties") or 0 for m in sorted_faculty)
+            sum_ecr = sum(m.get("ecr_rotation_duties") or 0 for m in sorted_faculty)
+            sum_total = sum(m.get("total_duties") or 0 for m in sorted_faculty)
+
+            for idx, m in enumerate(sorted_faculty, start=1):
+                role_txt = role_labels.get(m.get("faculty_role", "regular"), m.get("faculty_role", "Regular"))
+                courses_txt = ", ".join(m.get("courses") or []) or "-"
+                r = table.row()
+                r.cell(str(idx))
+                r.cell(_clean_pdf_text(m.get("name", "")))
+                r.cell(_clean_pdf_text(role_txt))
+                r.cell(_clean_pdf_text(courses_txt))
+                r.cell(str(m.get("extra_duties") or 0))
+                r.cell(str(m.get("own_subject_duties") or 0))
+                r.cell(str(m.get("ecr_rotation_duties") or 0))
+                r.cell(str(m.get("total_duties") or 0))
+
+            tot_row = table.row(style=total_style)
+            tot_row.cell("TOTAL", colspan=4)
+            tot_row.cell(str(sum_extra))
+            tot_row.cell(str(sum_own))
+            tot_row.cell(str(sum_ecr))
+            tot_row.cell(str(sum_total))
+
+    return io.BytesIO(pdf.output())
+
+
+def faculty_schedules_pdf(faculty_rows, duties, ecr_schedule, room_papers_map=None, is_finalterm=None):
+    """Portrait A4 multi-page PDF with one self-contained bordered schedule block per faculty member,
+    showing every duty date, day, time slot, room/lab, duty type, and papers for easy faculty group sharing.
+    """
+    from fpdf.fonts import FontFace
+
+    if is_finalterm is None:
+        is_final = len(ecr_schedule or []) >= 10
+    else:
+        is_final = bool(is_finalterm)
+    term_title = (
+        "FINAL TERM INDIVIDUAL FACULTY INVIGILATION SCHEDULES (FALL 2026)"
+        if is_final
+        else "MIDTERM INDIVIDUAL FACULTY INVIGILATION SCHEDULES (FALL 2026)"
+    )
+
+    role_labels = {
+        "regular": "Regular Faculty",
+        "ecr": "ECR Relief Staff",
+        "ecl": "ECL (Own Exams Only)",
+        "chairman": "Chairman / HOD",
+        "senior": "Most Senior Faculty",
+        "visiting": "Visiting Faculty",
+        "no_duty": "No-Duty Role",
+    }
+    duty_type_labels = {
+        "own_subject": "Own Subject",
+        "extra": "Extra Duty",
+        "ecr_rotation": "ECR Relief",
+        "ecr_shift": "ECR Incharge",
+    }
+
+    pdf = _new_official_pdf(orientation="P", footer_label="IIUI DCS&IT - Faculty Invigilation Schedule")
+    pdf.add_page()
+
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.cell(0, 6, "INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.cell(0, 5, "DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.set_text_color(11, 59, 44)
+    pdf.cell(0, 5, term_title, align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(3)
+
+    # Group room duties by normalized instructor name
+    duties_by_teacher = defaultdict(list)
+    for d in duties or []:
+        key = re.sub(r"\s+", " ", (d.get("instructor") or "").strip()).lower()
+        if key:
+            duties_by_teacher[key].append(d)
+
+    # Also track ECR shift incharge entries from ecr_schedule so ECR teachers see their full shift schedule
+    ecr_shifts_by_teacher = defaultdict(list)
+    for day in ecr_schedule or []:
+        date_str = day.get("date", "")
+        if day.get("morning_ecr") and day["morning_ecr"] != "-":
+            key = re.sub(r"\s+", " ", day["morning_ecr"].strip()).lower()
+            ecr_shifts_by_teacher[key].append({
+                "date": date_str,
+                "shift": "Morning Shift",
+                "slots": day.get("morning_slots") or [],
+                "station": day.get("relief_room") or "Room 26",
+            })
+        if day.get("evening_ecr") and day["evening_ecr"] != "-":
+            key = re.sub(r"\s+", " ", day["evening_ecr"].strip()).lower()
+            ecr_shifts_by_teacher[key].append({
+                "date": date_str,
+                "shift": "Evening Shift",
+                "slots": day.get("evening_slots") or [],
+                "station": day.get("relief_room") or "Room 26",
+            })
+
+    card_banner_style = FontFace(emphasis="BOLD", color=255, fill_color=(11, 59, 44))
+    card_sub_style = FontFace(emphasis="ITALICS", color=(11, 59, 44), fill_color=(235, 243, 238))
+    card_col_style = FontFace(emphasis="BOLD", color=(30, 41, 59), fill_color=(241, 245, 249))
+
+    # Sort all faculty alphabetically so anyone can locate their block immediately
+    sorted_faculty = sorted(faculty_rows or [], key=lambda m: (m.get("name") or "").lower())
+    col_widths = (38, 38, 25, 25, 64)  # Total = 190 mm
+
+    for member in sorted_faculty:
+        name = member.get("name", "")
+        norm_key = re.sub(r"\s+", " ", name.strip()).lower()
+        t_duties = sorted(
+            duties_by_teacher.get(norm_key, []),
+            key=lambda d: (d.get("slot_date", ""), d.get("slot_start_time", ""), d.get("room_name", "")),
+        )
+        t_ecr_shifts = sorted(
+            ecr_shifts_by_teacher.get(norm_key, []),
+            key=lambda s: (s.get("date", ""), 0 if "Morning" in s.get("shift", "") else 1),
+        )
+
+        # Build unified chronological rows for this faculty block
+        rows_data = []
+        covered_ecr_shifts = set()
+        for d in t_duties:
+            s_date = d.get("slot_date", "")
+            s_start = d.get("slot_start_time", "")
+            s_end = d.get("slot_end_time", "")
+            is_m = d.get("slot_is_morning", True)
+            dtype = d.get("duty_type", "extra")
+            if dtype == "ecr_rotation":
+                covered_ecr_shifts.add((s_date, "Morning Shift" if is_m else "Evening Shift"))
+
+            papers_txt = "-"
+            if room_papers_map is not None:
+                papers_txt = room_papers_map.get((d.get("slot_id", ""), d.get("room_id", ""))) or "-"
+
+            rows_data.append({
+                "sort_key": (s_date, s_start, d.get("room_name", "")),
+                "date_lbl": _fmt_date(s_date),
+                "time_lbl": _format_time_range_12(s_start, s_end) or "-",
+                "room_lbl": d.get("room_name") or d.get("room_id") or "-",
+                "type_lbl": duty_type_labels.get(dtype, dtype.replace("_", " ").title()),
+                "detail_lbl": papers_txt,
+            })
+
+        # Add ECR shift-incharge entries for any shift assigned in ecr_schedule
+        for es in t_ecr_shifts:
+            shift_slots = [
+                _format_time_range_12(s.split("(", 1)[-1].rstrip(")")) if "(" in s else s
+                for s in (es.get("slots") or [])
+            ]
+            rows_data.append({
+                "sort_key": (es["date"], "00:00" if "Morning" in es["shift"] else "12:00", "ECR"),
+                "date_lbl": _fmt_date(es["date"]),
+                "time_lbl": f"{es['shift']}\n({', '.join(shift_slots) if shift_slots else '-'})",
+                "room_lbl": f"ECR ({es.get('station', 'Room 26')})",
+                "type_lbl": "ECR Incharge",
+                "detail_lbl": "Exam Control Room Shift Incharge (Covers relief & shift supervision)",
+            })
+
+        rows_data.sort(key=lambda item: item["sort_key"])
+
+        # Estimate block height carefully to keep each teacher's card intact on one page
+        extra_lines = sum(
+            max(0, len(r["detail_lbl"]) // 42) + (1 if "\n" in r["time_lbl"] else 0)
+            for r in rows_data
+        )
+        courses_str = ", ".join(member.get("courses") or [])
+        has_courses = bool(courses_str)
+        est_height = 14 + (6 if has_courses else 0) + max(1, len(rows_data)) * 6.5 + extra_lines * 3.8 + 6
+        if pdf.get_y() + est_height > (pdf.h - pdf.b_margin) and pdf.get_y() > 35:
+            pdf.add_page()
+
+        role_lbl = role_labels.get(member.get("faculty_role", "regular"), "Faculty")
+        own_cnt = member.get("own_subject_duties") or 0
+        extra_cnt = member.get("extra_duties") or 0
+        ecr_cnt = member.get("ecr_rotation_duties") or 0
+        tot_cnt = member.get("total_duties") or 0
+        shift_note = f", {len(t_ecr_shifts)} ECR Shifts" if t_ecr_shifts else ""
+        summary_str = (
+            f"Duties: {tot_cnt} (Own: {own_cnt}, Extra: {extra_cnt}"
+            + (f", Relief: {ecr_cnt}" if ecr_cnt else "")
+            + f"{shift_note})"
+        )
+
+        pdf.set_font("Helvetica", "", 7.8)
+        with pdf.table(
+            col_widths=col_widths,
+            first_row_as_headings=False,
+            text_align=("L", "C", "C", "C", "L"),
+            line_height=4.2,
+            padding=(1.4, 1.8, 1.4, 1.8),
+        ) as table:
+            # Block Title Bar (Faculty Name + Role + Duty Count Summary)
+            top_row = table.row(style=card_banner_style)
+            top_row.cell(_clean_pdf_text(f"{name}  [{role_lbl}]"), colspan=3)
+            top_row.cell(_clean_pdf_text(summary_str), colspan=2)
+
+            if has_courses:
+                sub_row = table.row(style=card_sub_style)
+                sub_row.cell(_clean_pdf_text(f"Assigned Courses: {courses_str}"), colspan=5)
+
+            if rows_data:
+                ch = table.row(style=card_col_style)
+                for h in ("Date & Day", "Time Slot", "Room / Lab", "Duty Type", "Paper(s) / Details"):
+                    ch.cell(h)
+                for rd in rows_data:
+                    dr = table.row()
+                    dr.cell(_clean_pdf_text(rd["date_lbl"]))
+                    dr.cell(_clean_pdf_text(rd["time_lbl"]))
+                    dr.cell(_clean_pdf_text(rd["room_lbl"]))
+                    dr.cell(_clean_pdf_text(rd["type_lbl"]))
+                    dr.cell(_clean_pdf_text(rd["detail_lbl"]))
+            else:
+                empty_r = table.row()
+                empty_r.cell("No invigilation duties assigned.", colspan=5)
+
+        pdf.ln(3.5)
+
+    return io.BytesIO(pdf.output())
+
+
+# ----------------------------------------------------------- invigilation XLSX
+def daily_exam_summary_xlsx(daily_days, is_finalterm=None):
+    """Excel workbook containing the complete day-by-day summary:
+    Date & ECR, Time Slot, Room/Lab (Seated/Cap), Papers Seated, and Invigilators on Duty.
+    """
+    is_final = len(daily_days or []) >= 10 if is_finalterm is None else bool(is_finalterm)
+    term_title = (
+        "FINAL TERM EXAMINATION DAILY DUTY & ROOM SUMMARY (MALE) - FALL 2026"
+        if is_final
+        else "MIDTERM EXAMINATION DAILY DUTY & ROOM SUMMARY (MALE) - FALL 2026"
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Daily Exam Summary"
+    ncols = 4
+
+    for idx, (text, font, height) in enumerate([
+        ("INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", TITLE_FONT, 24),
+        ("DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", SUB_FONT, 20),
+        (term_title, VERSION_FONT, 18),
+    ], start=1):
+        ws.row_dimensions[idx].height = height
+        ws.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=ncols)
+        c = ws.cell(row=idx, column=1, value=text)
+        c.font = font
+        c.alignment = CENTER_ALIGN
+
+    headers = ["Time Slot & Shift ECR", "Room / Lab (Seated/Cap)", "Paper(s) / Course(s) Seated", "Invigilators on Duty"]
+    ws.row_dimensions[4].height = 28
+    for j, h in enumerate(headers, start=1):
+        c = ws.cell(row=4, column=j, value=h)
+        c.font = HEADER_FONT
+        c.fill = HEADER_FILL
+        c.alignment = CENTER_ALIGN
+        c.border = CELL_BORDER
+
+    for j, w in enumerate([32, 22, 60, 44], start=1):
+        ws.column_dimensions[get_column_letter(j)].width = w
+
+    curr_row = 5
+    for day in daily_days or []:
+        date_lbl = _fmt_date(day.get("date", ""))
+        m_ecr = day.get("morning_ecr") or "-"
+        e_ecr = day.get("evening_ecr") or "-"
+        day_slots = day.get("slots") or []
+        total_rooms = sum(len(s.get("rooms") or []) for s in day_slots)
+        total_duties = sum(len(rm.get("invigilators") or []) for s in day_slots for rm in (s.get("rooms") or []))
+
+        ws.row_dimensions[curr_row].height = 24
+        ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols)
+        bc = ws.cell(
+            row=curr_row, column=1,
+            value=f"{date_lbl}   |   Morning ECR: {m_ecr}   |   Evening ECR: {e_ecr}   |   {len(day_slots)} Slots, {total_rooms} Rooms, {total_duties} Duties",
+        )
+        bc.font = DATE_BANNER_FONT
+        bc.fill = DATE_BANNER_FILL
+        bc.alignment = LEFT_ALIGN
+        _apply_border_range(ws, curr_row, 1, curr_row, ncols, CELL_BORDER)
+        curr_row += 1
+
+        for s_idx, slot in enumerate(day_slots):
+            time_range = _format_time_range_12(slot.get("start_time", ""), slot.get("end_time", ""))
+            shift_lbl = "Morning" if slot.get("is_morning") else "Evening"
+            ecr_name = slot.get("ecr_incharge") or "-"
+            slot_txt = f"{time_range} ({shift_lbl})\nECR: {ecr_name}"
+            rooms = slot.get("rooms") or []
+            if not rooms:
+                ws.row_dimensions[curr_row].height = 24
+                ws.cell(row=curr_row, column=1, value=slot_txt).alignment = CENTER_ALIGN
+                ws.cell(row=curr_row, column=2, value="-").alignment = CENTER_ALIGN
+                _apply_border_range(ws, curr_row, 1, curr_row, ncols, CELL_BORDER)
+                curr_row += 1
+                continue
+
+            slot_start = curr_row
+            for idx, rm in enumerate(rooms):
+                r = curr_row + idx
+                ws.row_dimensions[r].height = 26
+                cap_str = f" ({rm['seated']}/{rm['capacity']})" if rm.get("capacity") else ""
+                inv_txt = ", ".join(rm.get("invigilators") or []) or "Unassigned"
+                vals = [
+                    slot_txt if idx == 0 else "",
+                    f"{rm.get('room_name', '')}{cap_str}",
+                    rm.get("papers_text") or "-",
+                    inv_txt,
+                ]
+                for col_i, val in enumerate(vals, start=1):
+                    cell = ws.cell(row=r, column=col_i, value=val)
+                    cell.font = DATA_BOLD_FONT if col_i in (1, 2) else DATA_FONT
+                    cell.alignment = CENTER_ALIGN if col_i in (1, 2) else LEFT_ALIGN
+                    cell.border = CELL_BORDER
+            if len(rooms) > 1:
+                ws.merge_cells(start_row=slot_start, start_column=1, end_row=slot_start + len(rooms) - 1, end_column=1)
+                _apply_border_range(ws, slot_start, 1, slot_start + len(rooms) - 1, 1)
+            curr_row += len(rooms)
+
+            if s_idx < len(day_slots) - 1:
+                ws.row_dimensions[curr_row].height = 8
+                ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols)
+                for ci in range(1, ncols + 1):
+                    sc = ws.cell(row=curr_row, column=ci)
+                    sc.fill = SLOT_SEP_FILL
+                    sc.border = CELL_BORDER
+                curr_row += 1
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def workload_and_ecr_xlsx(faculty_rows, ecr_schedule, stats=None, is_finalterm=None):
+    """Excel workbook with 2 tabs: ECR Shift Rotation Schedule & Faculty Workload Summary."""
+    is_final = len(ecr_schedule or []) >= 10 if is_finalterm is None else bool(is_finalterm)
+    term_lbl = "FINAL TERM" if is_final else "MIDTERM"
+    role_labels = {
+        "regular": "Regular",
+        "ecr": "ECR Relief",
+        "ecl": "ECL (Own Only)",
+        "chairman": "Chairman/HOD",
+        "senior": "Most Senior",
+        "visiting": "Visiting",
+        "no_duty": "No Duty",
+    }
+
+    wb = Workbook()
+
+    # Sheet 1: Faculty Workload
+    ws_wl = wb.active
+    ws_wl.title = "Faculty Workload"
+    ncols_wl = 8
+    for idx, (text, font, h) in enumerate([
+        ("INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", TITLE_FONT, 24),
+        ("DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", SUB_FONT, 20),
+        (f"{term_lbl} FACULTY INVIGILATION WORKLOAD SUMMARY (FALL 2026)", VERSION_FONT, 18),
+    ], start=1):
+        ws_wl.row_dimensions[idx].height = h
+        ws_wl.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=ncols_wl)
+        c = ws_wl.cell(row=idx, column=1, value=text)
+        c.font = font
+        c.alignment = CENTER_ALIGN
+
+    wl_headers = ["#", "Faculty Member", "Role", "Assigned Courses", "Extra Duties", "Own Subject", "ECR Rot.", "Total"]
+    ws_wl.row_dimensions[4].height = 28
+    for j, hdr in enumerate(wl_headers, start=1):
+        c = ws_wl.cell(row=4, column=j, value=hdr)
+        c.font = HEADER_FONT
+        c.fill = HEADER_FILL
+        c.alignment = CENTER_ALIGN
+        c.border = CELL_BORDER
+    for j, w in enumerate([6, 30, 18, 44, 14, 14, 12, 12], start=1):
+        ws_wl.column_dimensions[get_column_letter(j)].width = w
+
+    sorted_faculty = sorted(
+        faculty_rows or [],
+        key=lambda m: (
+            1 if m.get("is_no_duty") else 0,
+            -(m.get("total_duties") or 0),
+            (m.get("name") or "").lower(),
+        ),
+    )
+    curr = 5
+    for idx, m in enumerate(sorted_faculty, start=1):
+        ws_wl.row_dimensions[curr].height = 22
+        vals = [
+            idx,
+            m.get("name", ""),
+            role_labels.get(m.get("faculty_role", "regular"), m.get("faculty_role", "Regular")),
+            ", ".join(m.get("courses") or []) or "-",
+            m.get("extra_duties") or 0,
+            m.get("own_subject_duties") or 0,
+            m.get("ecr_rotation_duties") or 0,
+            m.get("total_duties") or 0,
+        ]
+        for ci, val in enumerate(vals, start=1):
+            cell = ws_wl.cell(row=curr, column=ci, value=val)
+            cell.font = DATA_BOLD_FONT if ci in (2, 8) else DATA_FONT
+            cell.alignment = LEFT_ALIGN if ci in (2, 3, 4) else CENTER_ALIGN
+            cell.border = CELL_BORDER
+        curr += 1
+
+    # Totals row
+    ws_wl.row_dimensions[curr].height = 24
+    ws_wl.merge_cells(start_row=curr, start_column=1, end_row=curr, end_column=4)
+    tc = ws_wl.cell(row=curr, column=1, value="TOTAL")
+    tc.font = DATE_BANNER_FONT
+    tc.fill = DATE_BANNER_FILL
+    tc.alignment = CENTER_ALIGN
+    for ci, tot_val in zip(
+        [5, 6, 7, 8],
+        [
+            sum(m.get("extra_duties") or 0 for m in sorted_faculty),
+            sum(m.get("own_subject_duties") or 0 for m in sorted_faculty),
+            sum(m.get("ecr_rotation_duties") or 0 for m in sorted_faculty),
+            sum(m.get("total_duties") or 0 for m in sorted_faculty),
+        ],
+    ):
+        cell = ws_wl.cell(row=curr, column=ci, value=tot_val)
+        cell.font = DATE_BANNER_FONT
+        cell.fill = DATE_BANNER_FILL
+        cell.alignment = CENTER_ALIGN
+    _apply_border_range(ws_wl, curr, 1, curr, ncols_wl, CELL_BORDER)
+
+    # Sheet 2: ECR Shift Rotation
+    ws_ecr = wb.create_sheet(title="ECR Rotation")
+    ncols_ecr = 4
+    for idx, (text, font, h) in enumerate([
+        ("INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", TITLE_FONT, 24),
+        ("DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", SUB_FONT, 20),
+        (f"{term_lbl} ECR SHIFT ROTATION SCHEDULE (FALL 2026)", VERSION_FONT, 18),
+    ], start=1):
+        ws_ecr.row_dimensions[idx].height = h
+        ws_ecr.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=ncols_ecr)
+        c = ws_ecr.cell(row=idx, column=1, value=text)
+        c.font = font
+        c.alignment = CENTER_ALIGN
+
+    ecr_headers = ["Date & Day", "Morning Shift ECR & Slots", "Evening Shift ECR & Slots", "Station"]
+    ws_ecr.row_dimensions[4].height = 28
+    for j, hdr in enumerate(ecr_headers, start=1):
+        c = ws_ecr.cell(row=4, column=j, value=hdr)
+        c.font = HEADER_FONT
+        c.fill = HEADER_FILL
+        c.alignment = CENTER_ALIGN
+        c.border = CELL_BORDER
+    for j, w in enumerate([26, 48, 48, 16], start=1):
+        ws_ecr.column_dimensions[get_column_letter(j)].width = w
+
+    erow = 5
+    for day in ecr_schedule or []:
+        ws_ecr.row_dimensions[erow].height = 30
+        m_slots = [_format_time_range_12(s.split("(", 1)[-1].rstrip(")")) if "(" in s else s for s in (day.get("morning_slots") or [])]
+        e_slots = [_format_time_range_12(s.split("(", 1)[-1].rstrip(")")) if "(" in s else s for s in (day.get("evening_slots") or [])]
+        m_str = f"{day.get('morning_ecr') or '-'}\nSlots: {', '.join(m_slots) if m_slots else 'None'}"
+        e_str = f"{day.get('evening_ecr') or '-'}\nSlots: {', '.join(e_slots) if e_slots else 'None'}"
+        for ci, val in enumerate([_fmt_date(day.get("date", "")), m_str, e_str, day.get("relief_room") or "Room 26"], start=1):
+            c = ws_ecr.cell(row=erow, column=ci, value=val)
+            c.font = DATA_BOLD_FONT if ci == 1 else DATA_FONT
+            c.alignment = LEFT_ALIGN if ci in (1, 2, 3) else CENTER_ALIGN
+            c.border = CELL_BORDER
+        erow += 1
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def faculty_schedules_xlsx(faculty_rows, duties, ecr_schedule, room_papers_map=None, is_finalterm=None):
+    """Excel workbook containing individual schedule blocks for every faculty member."""
+    is_final = len(ecr_schedule or []) >= 10 if is_finalterm is None else bool(is_finalterm)
+    term_lbl = "FINAL TERM" if is_final else "MIDTERM"
+    role_labels = {
+        "regular": "Regular Faculty",
+        "ecr": "ECR Relief Staff",
+        "ecl": "ECL (Own Exams Only)",
+        "chairman": "Chairman / HOD",
+        "senior": "Most Senior Faculty",
+        "visiting": "Visiting Faculty",
+        "no_duty": "No-Duty Role",
+    }
+    duty_type_labels = {
+        "own_subject": "Own Subject",
+        "extra": "Extra Duty",
+        "ecr_rotation": "ECR Relief",
+    }
+
+    duties_by_teacher = defaultdict(list)
+    for d in duties or []:
+        key = re.sub(r"\s+", " ", (d.get("instructor") or "").strip()).lower()
+        if key:
+            duties_by_teacher[key].append(d)
+
+    ecr_shifts_by_teacher = defaultdict(list)
+    for day in ecr_schedule or []:
+        date_str = day.get("date", "")
+        if day.get("morning_ecr") and day["morning_ecr"] != "-":
+            key = re.sub(r"\s+", " ", day["morning_ecr"].strip()).lower()
+            ecr_shifts_by_teacher[key].append({
+                "date": date_str, "shift": "Morning Shift",
+                "slots": day.get("morning_slots") or [], "station": day.get("relief_room") or "Room 26",
+            })
+        if day.get("evening_ecr") and day["evening_ecr"] != "-":
+            key = re.sub(r"\s+", " ", day["evening_ecr"].strip()).lower()
+            ecr_shifts_by_teacher[key].append({
+                "date": date_str, "shift": "Evening Shift",
+                "slots": day.get("evening_slots") or [], "station": day.get("relief_room") or "Room 26",
+            })
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Faculty Duty Schedules"
+    ncols = 5
+
+    for idx, (text, font, h) in enumerate([
+        ("INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", TITLE_FONT, 24),
+        ("DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", SUB_FONT, 20),
+        (f"{term_lbl} INDIVIDUAL FACULTY INVIGILATION SCHEDULES (FALL 2026)", VERSION_FONT, 18),
+    ], start=1):
+        ws.row_dimensions[idx].height = h
+        ws.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=ncols)
+        c = ws.cell(row=idx, column=1, value=text)
+        c.font = font
+        c.alignment = CENTER_ALIGN
+
+    for j, w in enumerate([26, 28, 18, 18, 52], start=1):
+        ws.column_dimensions[get_column_letter(j)].width = w
+
+    curr = 5
+    sorted_faculty = sorted(faculty_rows or [], key=lambda m: (m.get("name") or "").lower())
+    for member in sorted_faculty:
+        name = member.get("name", "")
+        norm_key = re.sub(r"\s+", " ", name.strip()).lower()
+        t_duties = sorted(
+            duties_by_teacher.get(norm_key, []),
+            key=lambda d: (d.get("slot_date", ""), d.get("slot_start_time", ""), d.get("room_name", "")),
+        )
+        t_ecr_shifts = sorted(
+            ecr_shifts_by_teacher.get(norm_key, []),
+            key=lambda s: (s.get("date", ""), 0 if "Morning" in s.get("shift", "") else 1),
+        )
+        role_lbl = role_labels.get(member.get("faculty_role", "regular"), "Faculty")
+        own_cnt = member.get("own_subject_duties") or 0
+        extra_cnt = member.get("extra_duties") or 0
+        ecr_cnt = member.get("ecr_rotation_duties") or 0
+        tot_cnt = member.get("total_duties") or 0
+        shift_note = f", {len(t_ecr_shifts)} ECR Shifts" if t_ecr_shifts else ""
+        summary_str = f"Duties: {tot_cnt} (Own: {own_cnt}, Extra: {extra_cnt}" + (f", Relief: {ecr_cnt}" if ecr_cnt else "") + f"{shift_note})"
+
+        # Dark faculty block header banner
+        ws.row_dimensions[curr].height = 24
+        ws.merge_cells(start_row=curr, start_column=1, end_row=curr, end_column=3)
+        ws.merge_cells(start_row=curr, start_column=4, end_row=curr, end_column=5)
+        hc1 = ws.cell(row=curr, column=1, value=f"{name} [{role_lbl}]")
+        hc1.font = DATE_BANNER_FONT
+        hc1.fill = DATE_BANNER_FILL
+        hc1.alignment = LEFT_ALIGN
+        hc2 = ws.cell(row=curr, column=4, value=summary_str)
+        hc2.font = DATE_BANNER_FONT
+        hc2.fill = DATE_BANNER_FILL
+        hc2.alignment = RIGHT_ALIGN
+        for ci in range(1, ncols + 1):
+            ws.cell(row=curr, column=ci).fill = DATE_BANNER_FILL
+            ws.cell(row=curr, column=ci).border = CELL_BORDER
+        curr += 1
+
+        courses_str = ", ".join(member.get("courses") or [])
+        if courses_str:
+            ws.row_dimensions[curr].height = 20
+            ws.merge_cells(start_row=curr, start_column=1, end_row=curr, end_column=ncols)
+            sc = ws.cell(row=curr, column=1, value=f"Assigned Courses: {courses_str}")
+            sc.font = Font(name="Times New Roman", size=9.5, italic=True, color="0B3B2C")
+            sc.fill = SLOT_SEP_FILL
+            sc.alignment = LEFT_ALIGN
+            _apply_border_range(ws, curr, 1, curr, ncols, CELL_BORDER)
+            curr += 1
+
+        rows_data = []
+        for d in t_duties:
+            s_date = d.get("slot_date", "")
+            s_start = d.get("slot_start_time", "")
+            s_end = d.get("slot_end_time", "")
+            dtype = d.get("duty_type", "extra")
+            papers_txt = room_papers_map.get((d.get("slot_id", ""), d.get("room_id", "")), "-") if room_papers_map else "-"
+            rows_data.append({
+                "sort_key": (s_date, s_start, d.get("room_name", "")),
+                "date": _fmt_date(s_date),
+                "time": _format_time_range_12(s_start, s_end) or "-",
+                "room": d.get("room_name") or d.get("room_id") or "-",
+                "type": duty_type_labels.get(dtype, dtype.replace("_", " ").title()),
+                "detail": papers_txt or "-",
+            })
+        for es in t_ecr_shifts:
+            shift_slots = [_format_time_range_12(s.split("(", 1)[-1].rstrip(")")) if "(" in s else s for s in (es.get("slots") or [])]
+            rows_data.append({
+                "sort_key": (es["date"], "00:00" if "Morning" in es["shift"] else "12:00", "ECR"),
+                "date": _fmt_date(es["date"]),
+                "time": f"{es['shift']} ({', '.join(shift_slots) if shift_slots else '-'})",
+                "room": f"ECR ({es.get('station', 'Room 26')})",
+                "type": "ECR Incharge",
+                "detail": "Exam Control Room Shift Incharge",
+            })
+        rows_data.sort(key=lambda x: x["sort_key"])
+
+        if rows_data:
+            ws.row_dimensions[curr].height = 20
+            for ci, hdr in enumerate(["Date & Day", "Time Slot", "Room / Lab", "Duty Type", "Paper(s) / Details"], start=1):
+                c = ws.cell(row=curr, column=ci, value=hdr)
+                c.font = DATA_BOLD_FONT
+                c.fill = PatternFill("solid", fgColor="F1F5F9")
+                c.alignment = CENTER_ALIGN
+                c.border = CELL_BORDER
+            curr += 1
+            for rd in rows_data:
+                ws.row_dimensions[curr].height = 22
+                for ci, val in enumerate([rd["date"], rd["time"], rd["room"], rd["type"], rd["detail"]], start=1):
+                    c = ws.cell(row=curr, column=ci, value=val)
+                    c.font = DATA_FONT
+                    c.alignment = LEFT_ALIGN if ci in (1, 5) else CENTER_ALIGN
+                    c.border = CELL_BORDER
+                curr += 1
+        else:
+            ws.row_dimensions[curr].height = 20
+            ws.merge_cells(start_row=curr, start_column=1, end_row=curr, end_column=ncols)
+            ec = ws.cell(row=curr, column=1, value="No invigilation duties assigned.")
+            ec.font = DATA_FONT
+            ec.alignment = CENTER_ALIGN
+            _apply_border_range(ws, curr, 1, curr, ncols, CELL_BORDER)
+            curr += 1
+
+        ws.row_dimensions[curr].height = 10
+        curr += 1
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+

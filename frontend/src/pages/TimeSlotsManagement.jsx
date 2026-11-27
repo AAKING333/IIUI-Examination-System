@@ -14,8 +14,6 @@ import {
   toISODate,
 } from '../utils/date.js';
 
-const EXPECTED_DAILY_SESSIONS = { midterm: 4, terminal: 2 };
-const MORNING_SESSIONS = { midterm: 2, terminal: 1 };
 const LONG_BREAK_OPTIONS = [30, 45, 60, 75, 90, 105, 120];
 const DURATION_OPTIONS = [
   { minutes: 60, label: '1 hour' },
@@ -39,10 +37,51 @@ const timeFromMinutes = (value) => {
   return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
 };
 
-/** Keep the morning sessions fixed and re-time the afternoon sessions so the long break matches. */
-const applyLongBreak = (sessions, breakMinutes, presetKey) => {
-  const split = MORNING_SESSIONS[presetKey];
-  if (!split || sessions.length <= split) return sessions;
+/**
+ * Morning slot: 8:00 AM (08:00) to 1:00 PM (13:00)
+ * Evening slot: 2:00 PM (14:00) to 7:00 PM (19:00), or start >= 13:00
+ */
+export const getSlotPeriod = (timeStr) => {
+  const mins = minutesFromTime(timeStr);
+  return mins < 13 * 60 ? 'morning' : 'evening';
+};
+
+/** Automatically labels sessions as Morning 1, Morning 2, Evening 1, Evening 2 based on start times */
+export const autoLabelSessions = (sessions) => {
+  const morningList = [];
+  const eveningList = [];
+  sessions.forEach((s) => {
+    if (getSlotPeriod(s.start_time) === 'morning') {
+      morningList.push(s);
+    } else {
+      eveningList.push(s);
+    }
+  });
+
+  let mIdx = 0;
+  let eIdx = 0;
+  return sessions.map((s) => {
+    const period = getSlotPeriod(s.start_time);
+    if (period === 'morning') {
+      mIdx++;
+      const label = morningList.length > 1 ? `Morning ${mIdx}` : 'Morning';
+      return { ...s, label };
+    } else {
+      eIdx++;
+      const label = eveningList.length > 1 ? `Evening ${eIdx}` : 'Evening';
+      return { ...s, label };
+    }
+  });
+};
+
+const findFirstEveningIndex = (sessions) => {
+  return (sessions || []).findIndex((s) => getSlotPeriod(s.start_time) === 'evening');
+};
+
+/** Keep the morning sessions fixed and re-time the evening sessions so the long break matches. */
+const applyLongBreak = (sessions, breakMinutes) => {
+  const split = findFirstEveningIndex(sessions);
+  if (split <= 0 || !sessions || sessions.length <= split) return sessions;
   const gap = minutesFromTime(sessions[split].start_time) - minutesFromTime(sessions[split - 1].end_time);
   const delta = Number(breakMinutes) - gap;
   if (!delta) return sessions;
@@ -65,10 +104,10 @@ const longBreakLabel = (minutes) => {
   return `${rest} min`;
 };
 
-const presetBreakSummary = (template, presetKey) => {
+const presetBreakSummary = (template) => {
   const sessions = template?.sessions || [];
-  const split = MORNING_SESSIONS[presetKey];
-  if (!split || !sessions[split] || !sessions[split - 1]) return null;
+  const split = findFirstEveningIndex(sessions);
+  if (split <= 0 || !sessions[split] || !sessions[split - 1]) return null;
   const minutes = Number(template?.long_break_minutes) || 0;
   return `${longBreakLabel(minutes)} · ${formatTime12(sessions[split - 1].end_time)} – ${formatTime12(sessions[split].start_time)}`;
 };
@@ -109,6 +148,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
   const [studyHolidays, setStudyHolidays] = useState('');
   const [selectedPreset, setSelectedPreset] = useState('midterm'); // 'midterm' | 'terminal'
   const [labMode, setLabMode] = useState('separate_days'); // 'separate_days' | 'concurrent'
+  const [fixLabDays, setFixLabDays] = useState(true);
+  const [labDaysCount, setLabDaysCount] = useState(2);
 
   // Editable Preset Templates
   const [presetTemplates, setPresetTemplates] = useState({
@@ -119,8 +160,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       sessions: [
         { start_time: '08:45', end_time: '10:15', label: 'Morning 1', slot_type: 'written' },
         { start_time: '10:30', end_time: '12:00', label: 'Morning 2', slot_type: 'written' },
-        { start_time: '14:00', end_time: '15:30', label: 'Afternoon 1', slot_type: 'written' },
-        { start_time: '15:45', end_time: '17:15', label: 'Afternoon 2', slot_type: 'written' },
+        { start_time: '14:00', end_time: '15:30', label: 'Evening 1', slot_type: 'written' },
+        { start_time: '15:45', end_time: '17:15', label: 'Evening 2', slot_type: 'written' },
       ],
     },
     terminal: {
@@ -129,7 +170,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       long_break_minutes: 120,
       sessions: [
         { start_time: '08:45', end_time: '11:45', label: 'Morning', slot_type: 'written' },
-        { start_time: '13:45', end_time: '16:45', label: 'Afternoon', slot_type: 'written' },
+        { start_time: '14:00', end_time: '17:00', label: 'Evening', slot_type: 'written' },
       ],
     },
   });
@@ -143,16 +184,13 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
         if (data && data.midterm && data.terminal) {
           const normalize = (key) => {
             const tpl = data[key];
-            const expected = EXPECTED_DAILY_SESSIONS[key];
             const storedBreak = Number(tpl?.long_break_minutes);
             const breakMinutes = LONG_BREAK_OPTIONS.includes(storedBreak) ? storedBreak : 120;
-            const sessions = (tpl?.sessions || [])
-              .slice(0, expected)
-              .map((session) => ({ ...session }));
+            const sessions = (tpl?.sessions || []).map((session) => ({ ...session }));
             return {
               ...tpl,
               long_break_minutes: breakMinutes,
-              sessions: applyLongBreak(sessions, breakMinutes, key),
+              sessions: applyLongBreak(sessions, breakMinutes),
             };
           };
           setPresetTemplates({ midterm: normalize('midterm'), terminal: normalize('terminal') });
@@ -165,7 +203,13 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
     fetch('/api/time-slots/lab-mode')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data?.lab_mode) setLabMode(data.lab_mode);
+        if (data?.lab_mode) {
+          setLabMode(data.lab_mode);
+          setFixLabDays(data.lab_mode === 'separate_days');
+        }
+        if (data?.lab_days_count) {
+          setLabDaysCount(Math.min(3, Math.max(1, Number(data.lab_days_count) || 2)));
+        }
       })
       .catch(() => {});
   }, []);
@@ -190,8 +234,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       showBanner?.('Validation Error: Total days must be a positive integer.', 'danger');
       return;
     }
-    if (editingPresetKey === 'midterm' && (days < 7 || days > 10)) {
-      showBanner?.(`Validation Error: Midterm exam days threshold must be between 7 and 10 days. (Provided: ${days} days)`, 'danger');
+    if (editingPresetKey === 'midterm' && (days < 6 || days > 9)) {
+      showBanner?.(`Validation Error: Midterm exam days threshold must be between 6 and 9 days. (Provided: ${days} days)`, 'danger');
       return;
     }
     if (editingPresetKey === 'terminal' && (days < 7 || days > 18)) {
@@ -202,12 +246,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       showBanner?.(`Validation Error: Exam duration cannot exceed the maximum threshold of 18 days. (Provided: ${days} days)`, 'danger');
       return;
     }
-    const expectedSessions = EXPECTED_DAILY_SESSIONS[editingPresetKey];
-    if (presetEditForm.sessions.length !== expectedSessions) {
-      showBanner?.(
-        `Validation Error: ${editingPresetKey === 'midterm' ? 'Midterms' : 'Terminal exams'} must have exactly ${expectedSessions} daily sessions.`,
-        'danger',
-      );
+    if (!presetEditForm.sessions || presetEditForm.sessions.length === 0) {
+      showBanner?.('Validation Error: At least one daily examination session is required.', 'danger');
       return;
     }
     const breakMinutes = Number(presetEditForm.long_break_minutes);
@@ -216,11 +256,24 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       return;
     }
     let previousEnd = -1;
-    for (const session of presetEditForm.sessions) {
+    for (let idx = 0; idx < presetEditForm.sessions.length; idx++) {
+      const session = presetEditForm.sessions[idx];
       const start = minutesFromTime(session.start_time);
       const end = minutesFromTime(session.end_time);
-      if (!session.start_time || !session.end_time || end <= start || start < previousEnd) {
-        showBanner?.('Validation Error: Session times must be in order and must not overlap.', 'danger');
+      if (!session.start_time || !session.end_time || end <= start) {
+        showBanner?.(`Validation Error: Session ${idx + 1} end time must be after its start time.`, 'danger');
+        return;
+      }
+      if (start < previousEnd) {
+        showBanner?.(`Validation Error: Session ${idx + 1} (${session.start_time}) overlaps the session before it.`, 'danger');
+        return;
+      }
+      if (start < 8 * 60) {
+        showBanner?.(`Validation Error: Session ${idx + 1} (${session.start_time}) starts before 08:00 AM. Examination sessions must be within standard academic hours (08:00 AM – 07:00 PM).`, 'danger');
+        return;
+      }
+      if (end > 19 * 60) {
+        showBanner?.(`Validation Error: Session ${idx + 1} (${session.end_time}) ends after 07:00 PM. Examination sessions must end by 07:00 PM.`, 'danger');
         return;
       }
       previousEnd = end;
@@ -233,7 +286,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
         ...presetEditForm,
         days: days,
         long_break_minutes: breakMinutes,
-        sessions: applyLongBreak(presetEditForm.sessions, breakMinutes, editingPresetKey),
+        sessions: applyLongBreak(presetEditForm.sessions, breakMinutes),
       },
     };
     try {
@@ -346,10 +399,10 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       const sessionsPerDay = Number(autoForm.sessions_per_day) || 0;
       const longBreak = Number(autoForm.long_break_minutes) || 0;
 
-      if (![2, 4].includes(sessionsPerDay)) {
-        return { valid: false, error: 'Validation Error: Daily sessions must be 4 (midterms) or 2 (terminal exams).' };
+      if (sessionsPerDay < 1 || sessionsPerDay > 4) {
+        return { valid: false, error: 'Validation Error: Daily sessions must be between 1 and 4 (minimum 1, maximum 4).' };
       }
-      if (breakMin <= 0) {
+      if (sessionsPerDay > 1 && breakMin <= 0) {
         return {
           valid: false,
           error: 'Validation Error: Break duration cannot be zero. Break must be at least 15 minutes (options: 15, 30, 45, or 60 minutes).',
@@ -358,11 +411,11 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       if (duration <= 0) {
         return { valid: false, error: 'Validation Error: Paper duration must be greater than 0.' };
       }
-      if (longBreak < 30 || longBreak > 120) {
+      if (sessionsPerDay >= 2 && (longBreak < 30 || longBreak > 120)) {
         return { valid: false, error: 'Validation Error: The long break must be between 30 minutes and 2 hours.' };
       }
 
-      const morningCount = sessionsPerDay / 2;
+      const morningCount = Math.ceil(sessionsPerDay / 2);
       const daySlots = [];
       let curr = startMin;
 
@@ -375,8 +428,14 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
           return { valid: false, error: 'Validation Error: Daily sessions finish after midnight. Reduce the paper duration or a break.' };
         }
         let label = `Session ${index + 1}`;
-        if (sessionsPerDay === 2) {
+        if (sessionsPerDay === 1) {
+          label = curr < 13 * 60 ? 'Morning' : 'Evening';
+        } else if (sessionsPerDay === 2) {
           label = index === 0 ? 'Morning' : 'Afternoon';
+        } else if (sessionsPerDay === 3) {
+          if (index === 0) label = 'Morning 1';
+          else if (index === 1) label = 'Morning 2';
+          else label = 'Afternoon';
         } else if (index === 0) label = 'Morning 1';
         else if (index === 1) label = 'Morning 2';
         else if (index === 2) label = 'Afternoon 1';
@@ -427,6 +486,10 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       showBanner(previewCalculation.error || 'Invalid configuration.', 'danger');
       return;
     }
+    if (fixLabDays && Number(labDaysCount) > 3) {
+      showBanner('Validation Error: Maximum 3 days can be fixed for labs.', 'danger');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -444,7 +507,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
           long_break_minutes: Number(autoForm.long_break_minutes),
           skip_weekends: autoForm.skip_weekends,
           replace_existing: autoForm.replace_existing,
-          lab_mode: labMode,
+          lab_mode: fixLabDays ? 'separate_days' : 'concurrent',
+          lab_days_count: fixLabDays ? Number(labDaysCount) : undefined,
         }),
       });
 
@@ -529,8 +593,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
 
     const template = presetTemplates[preset];
     const days = Number(template?.days || (preset === 'midterm' ? 8 : 18));
-    if (preset === 'midterm' && (days < 7 || days > 10)) {
-      showBanner(`Validation Error: Midterm preset days must be between 7 and 10 days (currently configured: ${days} days).`, 'danger');
+    if (preset === 'midterm' && (days < 6 || days > 9)) {
+      showBanner(`Validation Error: Midterm preset days must be between 6 and 9 days (currently configured: ${days} days).`, 'danger');
       return;
     }
     if (preset === 'terminal' && (days < 7 || days > 18)) {
@@ -549,6 +613,10 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
   };
 
   const executePreset = async (preset) => {
+    if (fixLabDays && Number(labDaysCount) > 3) {
+      showBanner('Validation Error: Maximum 3 days can be fixed for labs.', 'danger');
+      return;
+    }
     setIsSubmitting(true);
     try {
       const template = presetTemplates[preset];
@@ -562,7 +630,9 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
           replace_existing: true,
           requested_days: template?.days,
           long_break_minutes: Number(template?.long_break_minutes) || 120,
-          lab_mode: labMode,
+          custom_sessions: template?.sessions,
+          lab_mode: fixLabDays ? 'separate_days' : 'concurrent',
+          lab_days_count: fixLabDays ? Number(labDaysCount) : undefined,
         }),
       });
       if (!res.ok) {
@@ -896,16 +966,58 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
           </button>
         </div>
 
-        <div className="form-group" style={{ marginBottom: '1.1rem' }}>
-          <label className="form-label" style={{ fontWeight: 600 }}>Lab Days</label>
-          <select
-            className="form-control"
-            value={labMode}
-            onChange={(e) => setLabMode(e.target.value)}
-          >
-            <option value="separate_days">Separate — last 2 exam days reserved for labs</option>
-            <option value="concurrent">Concurrent — labs on the same day as regular papers</option>
-          </select>
+        <div style={{ background: '#f8fafc', padding: '14px 16px', borderRadius: '8px', border: '1.5px solid #cbd5e1', marginBottom: '1.25rem' }}>
+          <div className="form-group" style={{ marginBottom: fixLabDays ? '0.85rem' : 0 }}>
+            <label className="form-label" style={{ fontWeight: 700, color: 'var(--iiui-navy)', marginBottom: '0.45rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span>Do you want to fix dedicated days for Practical Labs?</span>
+            </label>
+            <select
+              className="form-control"
+              value={fixLabDays ? 'yes' : 'no'}
+              onChange={(e) => {
+                const isYes = e.target.value === 'yes';
+                setFixLabDays(isYes);
+                setLabMode(isYes ? 'separate_days' : 'concurrent');
+              }}
+              style={{ fontWeight: 600, fontSize: '0.88rem' }}
+            >
+              <option value="yes">Yes &mdash; Fix dedicated days reserved for labs</option>
+              <option value="no">No &mdash; Concurrent (Labs run on regular exam days)</option>
+            </select>
+          </div>
+
+          {fixLabDays && (
+            <div className="form-group" style={{ marginBottom: 0, paddingTop: '0.65rem', borderTop: '1px dashed #cbd5e1' }}>
+              <label className="form-label" style={{ fontWeight: 700, fontSize: '0.84rem', color: '#1e293b', marginBottom: '0.35rem', display: 'block' }}>
+                How many days to fix for labs? (Maximum 3 days)
+              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <input
+                  type="number"
+                  min="1"
+                  max="3"
+                  className="form-control"
+                  style={{ width: '110px', fontWeight: 700, fontSize: '0.92rem' }}
+                  value={labDaysCount}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    const val = parseInt(raw, 10);
+                    if (val > 3) {
+                      showBanner('Validation Error: Maximum 3 days can be fixed for labs.', 'danger');
+                      setLabDaysCount(3);
+                    } else if (val < 1 || isNaN(val)) {
+                      setLabDaysCount(1);
+                    } else {
+                      setLabDaysCount(val);
+                    }
+                  }}
+                />
+                <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                  (The last <strong>{labDaysCount}</strong> exam {labDaysCount === 1 ? 'day' : 'days'} will be reserved exclusively for practical lab exams)
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
         {generateMode === 'preset' ? (
@@ -994,7 +1106,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
 
                   <div style={{ fontSize: '0.78rem', color: '#475569', lineHeight: 1.5, paddingLeft: '1.45rem' }}>
                     <div style={{ fontWeight: 600, marginBottom: '3px' }}>
-                      {presetTemplates.midterm?.sessions?.length || 4} daily sessions (90 mins each):
+                      {presetTemplates.midterm?.sessions?.length || 4} daily sessions:
                     </div>
                     {(presetTemplates.midterm?.sessions || []).map((sess, idx) => (
                       <div key={idx} style={{ color: '#475569', display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}>
@@ -1002,9 +1114,9 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
                         <strong style={{ color: 'var(--iiui-navy)' }}>{formatTimeRange12(sess.start_time, sess.end_time)}</strong>
                       </div>
                     ))}
-                    {presetBreakSummary(presetTemplates.midterm, 'midterm') && (
+                    {presetBreakSummary(presetTemplates.midterm) && (
                       <div style={{ marginTop: '4px', color: '#166534', fontWeight: 600 }}>
-                        Long break: {presetBreakSummary(presetTemplates.midterm, 'midterm')}
+                        Morning &rarr; Evening break: {presetBreakSummary(presetTemplates.midterm)}
                       </div>
                     )}
                   </div>
@@ -1066,7 +1178,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
 
                   <div style={{ fontSize: '0.78rem', color: '#475569', lineHeight: 1.5, paddingLeft: '1.45rem' }}>
                     <div style={{ fontWeight: 600, marginBottom: '3px' }}>
-                      {presetTemplates.terminal?.sessions?.length || 2} daily sessions (3 hrs each):
+                      {presetTemplates.terminal?.sessions?.length || 2} daily sessions:
                     </div>
                     {(presetTemplates.terminal?.sessions || []).map((sess, idx) => (
                       <div key={idx} style={{ color: '#475569', display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}>
@@ -1074,9 +1186,9 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
                         <strong style={{ color: 'var(--iiui-navy)' }}>{formatTimeRange12(sess.start_time, sess.end_time)}</strong>
                       </div>
                     ))}
-                    {presetBreakSummary(presetTemplates.terminal, 'terminal') && (
+                    {presetBreakSummary(presetTemplates.terminal) && (
                       <div style={{ marginTop: '4px', color: '#0369a1', fontWeight: 600 }}>
-                        Long break: {presetBreakSummary(presetTemplates.terminal, 'terminal')}
+                        Morning &rarr; Evening break: {presetBreakSummary(presetTemplates.terminal)}
                       </div>
                     )}
                   </div>
@@ -1137,8 +1249,10 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
                   value={autoForm.sessions_per_day}
                   onChange={(e) => setAutoForm({ ...autoForm, sessions_per_day: Number(e.target.value) })}
                 >
-                  <option value={4}>4 sessions (Midterms)</option>
+                  <option value={1}>1 session</option>
                   <option value={2}>2 sessions (Terminal)</option>
+                  <option value={3}>3 sessions</option>
+                  <option value={4}>4 sessions (Midterms)</option>
                 </select>
               </div>
             </div>
@@ -1157,7 +1271,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
                 </select>
               </div>
 
-              {Number(autoForm.sessions_per_day) === 4 && (
+              {Number(autoForm.sessions_per_day) >= 3 && (
                 <div className="form-group">
                   <label className="form-label">Break Between Sessions</label>
                   <select
@@ -1174,18 +1288,20 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
             </div>
 
             <div className="form-row">
-              <div className="form-group">
-                <label className="form-label">Long Break (Morning → Afternoon)</label>
-                <select
-                  className="form-control"
-                  value={autoForm.long_break_minutes}
-                  onChange={(e) => setAutoForm({ ...autoForm, long_break_minutes: Number(e.target.value) })}
-                >
-                  {LONG_BREAK_OPTIONS.map((minutes) => (
-                    <option key={minutes} value={minutes}>{longBreakLabel(minutes)}</option>
-                  ))}
-                </select>
-              </div>
+              {Number(autoForm.sessions_per_day) >= 2 && (
+                <div className="form-group">
+                  <label className="form-label">Long Break (Morning → Afternoon)</label>
+                  <select
+                    className="form-control"
+                    value={autoForm.long_break_minutes}
+                    onChange={(e) => setAutoForm({ ...autoForm, long_break_minutes: Number(e.target.value) })}
+                  >
+                    {LONG_BREAK_OPTIONS.map((minutes) => (
+                      <option key={minutes} value={minutes}>{longBreakLabel(minutes)}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="form-group">
                 <label className="form-label">Daily End Time (Auto-calculated)</label>
                 <div
@@ -1417,12 +1533,12 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
               </div>
               <div className="form-group" style={{ maxWidth: '170px' }}>
                 <label className="form-label" style={{ fontWeight: 600 }}>
-                  Total Days {editingPresetKey === 'midterm' ? '(7-10)' : '(7-18)'}
+                  Total Days {editingPresetKey === 'midterm' ? '(6-9)' : '(7-18)'}
                 </label>
                 <input
                   type="number"
-                  min={editingPresetKey === 'midterm' ? 7 : 7}
-                  max={editingPresetKey === 'midterm' ? 10 : 18}
+                  min={editingPresetKey === 'midterm' ? 6 : 7}
+                  max={editingPresetKey === 'midterm' ? 9 : 18}
                   className="form-control"
                   value={presetEditForm.days}
                   onChange={(e) => setPresetEditForm({ ...presetEditForm, days: parseInt(e.target.value, 10) || 1 })}
@@ -1434,89 +1550,192 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem', gap: '0.75rem', flexWrap: 'wrap' }}>
                 <label className="form-label" style={{ fontWeight: 600, margin: 0 }}>
-                  Daily Examination Sessions ({presetEditForm.sessions.length}) — fixed for {editingPresetKey === 'midterm' ? 'midterms' : 'terminal exams'}
+                  Daily Examination Sessions ({presetEditForm.sessions.length})
                 </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                  <label htmlFor="preset-long-break" style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--iiui-navy)' }}>
-                    Morning → Afternoon Break
-                  </label>
-                  <select
-                    id="preset-long-break"
-                    className="form-control"
-                    style={{ width: 'auto', fontSize: '0.78rem', padding: '4px 8px' }}
-                    value={presetEditForm.long_break_minutes}
-                    onChange={(e) => {
-                      const breakMinutes = Number(e.target.value);
-                      setPresetEditForm({
-                        ...presetEditForm,
-                        long_break_minutes: breakMinutes,
-                        sessions: applyLongBreak(presetEditForm.sessions, breakMinutes, editingPresetKey),
-                      });
-                    }}
-                  >
-                    {LONG_BREAK_OPTIONS.map((minutes) => (
-                      <option key={minutes} value={minutes}>{longBreakLabel(minutes)}</option>
-                    ))}
-                  </select>
-                </div>
+                {findFirstEveningIndex(presetEditForm.sessions) > 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <label htmlFor="preset-long-break" style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--iiui-navy)' }}>
+                      Morning &rarr; Evening Break
+                    </label>
+                    <select
+                      id="preset-long-break"
+                      className="form-control"
+                      style={{ width: 'auto', fontSize: '0.78rem', padding: '4px 8px' }}
+                      value={presetEditForm.long_break_minutes}
+                      onChange={(e) => {
+                        const breakMinutes = Number(e.target.value);
+                        setPresetEditForm({
+                          ...presetEditForm,
+                          long_break_minutes: breakMinutes,
+                          sessions: applyLongBreak(presetEditForm.sessions, breakMinutes),
+                        });
+                      }}
+                    >
+                      {LONG_BREAK_OPTIONS.map((minutes) => (
+                        <option key={minutes} value={minutes}>{longBreakLabel(minutes)}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {presetEditForm.sessions.map((sess, sIdx) => (
-                  <div
-                    key={sIdx}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.6rem',
-                      padding: '0.5rem 0.75rem',
-                      background: '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: '6px',
+                {presetEditForm.sessions.map((sess, sIdx) => {
+                  const period = getSlotPeriod(sess.start_time);
+                  const isMorning = period === 'morning';
+                  return (
+                    <div
+                      key={sIdx}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.6rem',
+                        padding: '0.5rem 0.75rem',
+                        background: isMorning ? '#f0fdf4' : '#f8fafc',
+                        border: `1px solid ${isMorning ? '#bbf7d0' : '#e2e8f0'}`,
+                        borderRadius: '6px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span
+                        style={{
+                          background: isMorning ? '#dcfce7' : '#e0e7ff',
+                          color: isMorning ? '#166534' : '#3730a3',
+                          border: `1px solid ${isMorning ? '#bbf7d0' : '#c7d2fe'}`,
+                          padding: '2px 8px',
+                          borderRadius: '4px',
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          minWidth: '70px',
+                          textAlign: 'center',
+                        }}
+                      >
+                        {isMorning ? 'Morning' : 'Evening'}
+                      </span>
+                      <input
+                        type="text"
+                        className="form-control"
+                        style={{ flex: '1 1 120px', minWidth: '100px', fontSize: '0.82rem' }}
+                        value={sess.label}
+                        placeholder="Session Label"
+                        onChange={(e) => {
+                          const copy = [...presetEditForm.sessions];
+                          copy[sIdx] = { ...copy[sIdx], label: e.target.value };
+                          setPresetEditForm({ ...presetEditForm, sessions: copy });
+                        }}
+                      />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <input
+                          type="time"
+                          className="form-control"
+                          style={{ width: '105px', fontSize: '0.82rem', padding: '4px 6px' }}
+                          value={sess.start_time}
+                          onChange={(e) => {
+                            const newStart = e.target.value;
+                            const copy = [...presetEditForm.sessions];
+                            const curDur = Math.max(30, minutesFromTime(sess.end_time) - minutesFromTime(sess.start_time)) || 90;
+                            const newEnd = timeFromMinutes(minutesFromTime(newStart) + curDur);
+                            const isDefaultLabel = !sess.label || /^(morning|evening|afternoon|session)\s*\d*$/i.test(sess.label.trim());
+                            copy[sIdx] = {
+                              ...copy[sIdx],
+                              start_time: newStart,
+                              end_time: sess.end_time && minutesFromTime(sess.end_time) > minutesFromTime(newStart) ? sess.end_time : newEnd,
+                            };
+                            if (isDefaultLabel) {
+                              setPresetEditForm({ ...presetEditForm, sessions: autoLabelSessions(copy) });
+                            } else {
+                              setPresetEditForm({ ...presetEditForm, sessions: copy });
+                            }
+                          }}
+                        />
+                        <span style={{ fontSize: '0.75rem', color: '#64748b' }}>to</span>
+                        <input
+                          type="time"
+                          className="form-control"
+                          style={{ width: '105px', fontSize: '0.82rem', padding: '4px 6px' }}
+                          value={sess.end_time}
+                          onChange={(e) => {
+                            const copy = [...presetEditForm.sessions];
+                            copy[sIdx] = { ...copy[sIdx], end_time: e.target.value };
+                            setPresetEditForm({ ...presetEditForm, sessions: copy });
+                          }}
+                        />
+                      </div>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--iiui-navy)', minWidth: '135px' }}>
+                        {formatTimeRange12(sess.start_time, sess.end_time)}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn--sm btn--danger"
+                        style={{ padding: '2px 8px', fontSize: '0.75rem', marginLeft: 'auto' }}
+                        onClick={() => {
+                          if (presetEditForm.sessions.length <= 1) {
+                            showBanner?.('Cannot delete: At least one examination session is required.', 'danger');
+                            return;
+                          }
+                          const copy = presetEditForm.sessions.filter((_, idx) => idx !== sIdx);
+                          setPresetEditForm({ ...presetEditForm, sessions: autoLabelSessions(copy) });
+                        }}
+                        disabled={presetEditForm.sessions.length <= 1}
+                        title="Delete session"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div style={{ fontSize: '0.76rem', color: 'var(--itms-text-muted)' }}>
+                  Auto Classification: <strong>Morning</strong> (8:00 AM &ndash; 1:00 PM) &bull; <strong>Evening</strong> (2:00 PM &ndash; 7:00 PM)
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--outline"
+                    style={{ fontSize: '0.78rem' }}
+                    onClick={() => {
+                      setPresetEditForm({
+                        ...presetEditForm,
+                        sessions: autoLabelSessions(presetEditForm.sessions),
+                      });
+                    }}
+                    title="Auto-label sessions as Morning 1, Morning 2, Evening 1, Evening 2 based on times"
+                  >
+                    Auto Morning/Evening Labels
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--primary"
+                    style={{ fontSize: '0.78rem' }}
+                    onClick={() => {
+                      const last = presetEditForm.sessions[presetEditForm.sessions.length - 1];
+                      let newStart = '14:00';
+                      let newEnd = '15:30';
+                      if (last) {
+                        const lastEnd = minutesFromTime(last.end_time);
+                        if (lastEnd < 13 * 60) {
+                          newStart = '14:00';
+                          newEnd = '15:30';
+                        } else {
+                          newStart = timeFromMinutes(lastEnd + 15);
+                          newEnd = timeFromMinutes(lastEnd + 105);
+                        }
+                      }
+                      const newSession = {
+                        start_time: newStart,
+                        end_time: newEnd,
+                        label: '',
+                        slot_type: 'written',
+                      };
+                      const updated = autoLabelSessions([...presetEditForm.sessions, newSession]);
+                      setPresetEditForm({ ...presetEditForm, sessions: updated });
                     }}
                   >
-                    <input
-                      type="text"
-                      className="form-control"
-                      style={{ flex: 1.2, fontSize: '0.82rem' }}
-                      value={sess.label}
-                      placeholder="Session Label"
-                      onChange={(e) => {
-                        const copy = [...presetEditForm.sessions];
-                        copy[sIdx].label = e.target.value;
-                        setPresetEditForm({ ...presetEditForm, sessions: copy });
-                      }}
-                    />
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <input
-                        type="time"
-                        className="form-control"
-                        style={{ width: '105px', fontSize: '0.82rem', padding: '4px 6px' }}
-                        value={sess.start_time}
-                        onChange={(e) => {
-                          const copy = [...presetEditForm.sessions];
-                          copy[sIdx].start_time = e.target.value;
-                          setPresetEditForm({ ...presetEditForm, sessions: copy });
-                        }}
-                      />
-                      <span style={{ fontSize: '0.75rem', color: '#64748b' }}>to</span>
-                      <input
-                        type="time"
-                        className="form-control"
-                        style={{ width: '105px', fontSize: '0.82rem', padding: '4px 6px' }}
-                        value={sess.end_time}
-                        onChange={(e) => {
-                          const copy = [...presetEditForm.sessions];
-                          copy[sIdx].end_time = e.target.value;
-                          setPresetEditForm({ ...presetEditForm, sessions: copy });
-                        }}
-                      />
-                    </div>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--iiui-navy)', minWidth: '135px' }}>
-                      {formatTimeRange12(sess.start_time, sess.end_time)}
-                    </span>
-                  </div>
-                ))}
+                    + Add Session
+                  </button>
+                </div>
               </div>
             </div>
           </div>

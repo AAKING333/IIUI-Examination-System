@@ -29,9 +29,9 @@ import time
 from data import store, enrolment_type
 
 # Courses allowed to share a day with another regular paper (NR-12 exception).
-_SECOND_REGULAR_CODES = ("ISLAMIC1", "GEC 103/GEC 104", "M101", "SE346")
+_SECOND_REGULAR_CODES = ("ISLAMIC1", "GEC 103/GEC 104", "GEC 103 / GEC 104", "M101", "SE346", "SE 346", "URC 302", "URC302")
 # Courses that also allow a third course in the same session.
-_THIRD_SLOT_CODES = ("M101", "SE346")
+_THIRD_SLOT_CODES = ("M101", "SE346", "SE 346", "URC 302", "URC302", "GEC 103/GEC 104", "GEC 103 / GEC 104")
 
 
 def get_course_teachers(course: Dict[str, Any]) -> List[str]:
@@ -88,8 +88,19 @@ def _expand_course_sections(courses: List[Dict[str, Any]]) -> List[Dict[str, Any
             unit["sections"] = sections
             unit["instructor"] = teacher or "Unassigned"
             unit["instructors"] = [teacher] if teacher else []
-            sec_label = f"Section {isolated_section}" if isolated_section else f"Section {'+'.join(sections)}"
-            unit["batches"] = f"{program} {batch} {sec_label}"
+            is_misc_rpt = (
+                batch == "RPT" or
+                program in ("MISC", "ALL") or
+                batch in ("MISC", "ALL") or
+                course["code"].strip().upper() in ("CS 214", "CS 324", "SE 346", "CS 314", "CS214", "CS324", "SE346", "CS314", "ECOM")
+            )
+            if is_misc_rpt:
+                unit["batches"] = "Misc / RPT"
+                unit["program"] = "MISC"
+                unit["batch"] = "RPT"
+            else:
+                sec_label = f"Section {isolated_section}" if isolated_section else f"Section {'+'.join(sections)}"
+                unit["batches"] = f"{program} {batch} {sec_label}"
             regular_rolls = sorted(r for r in rolls if enrolment_type(r, course["code"]) == "regular")
             back_rolls = sorted(r for r in rolls if enrolment_type(r, course["code"]) == "back")
             # Repeaters are listed after the regular students of the paper.
@@ -117,15 +128,12 @@ def generate_datesheet(
         False: [r for r in active_rooms if r.get("room_type", "hall") != "lab"],
         True: [r for r in active_rooms if r.get("room_type") == "lab"],
     }
-    total_capacity = max(
-        sum(room["capacity"] for room in room_groups[False]),
-        sum(room["capacity"] for room in room_groups[True]),
-    )
-    MAX_STUDENTS_PER_SLOT = 270  # PRD v3.0 NR-11 confirmed ceiling
+    total_capacity = sum(room["capacity"] for room in active_rooms)
+    MAX_STUDENTS_PER_SLOT = total_capacity  # Allow full room capacity ceiling
 
     def is_morning(s: Dict[str, Any]) -> bool:
         try:
-            return int(s.get("start_time", "08:00").split(":")[0]) < 12
+            return int((s.get("start_time") or "08:00").split(":")[0]) < 13
         except Exception:
             return True
 
@@ -163,7 +171,18 @@ def generate_datesheet(
     sorted_slots = sorted(active_slots, key=lambda s: (s["date"], s["start_time"]))
     distinct_dates = sorted(list(set(s["date"] for s in sorted_slots)))
     unique_dates_count = len(distinct_dates)
-    is_terminal_or_final = unique_dates_count >= 10
+    cfg_preset = ""
+    try:
+        import json
+        from pathlib import Path
+        p = Path(__file__).resolve().parent / "presets_config.json"
+        if p.exists():
+            with open(p, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+                cfg_preset = str(cfg.get("active_preset") or "").lower()
+    except Exception:
+        pass
+    is_terminal_or_final = (cfg_preset in ("terminal", "final", "finalterm")) or (unique_dates_count >= 10)
     
     # NR-04 Lab scheduling mode: dedicated lab days segregation.
     # Slots generated with "Separate" carry slot_type=lab on the reserved last days.
@@ -172,7 +191,21 @@ def generate_datesheet(
         if marked_lab_dates and len(marked_lab_dates) < len(distinct_dates):
             lab_dates = marked_lab_dates
         else:
-            lab_dates_count = 2 if len(distinct_dates) >= 7 else (1 if len(distinct_dates) >= 3 else 0)
+            saved_count = None
+            try:
+                import json
+                from pathlib import Path
+                p = Path(__file__).resolve().parent / "presets_config.json"
+                if p.exists():
+                    with open(p, "r", encoding="utf-8") as f:
+                        cfg = json.load(f)
+                        saved_count = cfg.get("lab_days_count")
+            except Exception:
+                pass
+            if saved_count and isinstance(saved_count, int) and 1 <= saved_count <= 3:
+                lab_dates_count = min(saved_count, len(distinct_dates))
+            else:
+                lab_dates_count = 2 if len(distinct_dates) >= 7 else (1 if len(distinct_dates) >= 3 else 0)
             lab_dates = set(distinct_dates[-lab_dates_count:]) if lab_dates_count else set()
         theory_dates = set(distinct_dates) - lab_dates
     else:
@@ -208,11 +241,16 @@ def generate_datesheet(
 
         current_units = [u for u in slot_courses_map[slot["id"]] if not u.get("is_lab")]
         current_rolls = sum(len(u["student_roll_numbers"]) for u in current_units)
-        if current_rolls + total_rolls > min(hall_cap, MAX_STUDENTS_PER_SLOT):
+        # Strict rule: Written/theory papers must never overflow into computer labs.
+        # Max written students in any slot must strictly fit in examination halls (hall_cap = 270).
+        if current_rolls + total_rolls > hall_cap:
             return False
 
         current_codes = set(u["code"] for u in current_units)
-        max_c = 3 if any(c in _THIRD_SLOT_CODES for c in current_codes) or code in _THIRD_SLOT_CODES else 2
+        if not is_terminal_or_final:
+            max_c = 4
+        else:
+            max_c = 3 if any(c in _THIRD_SLOT_CODES for c in current_codes) or code in _THIRD_SLOT_CODES else 2
         if len(current_codes) >= max_c and code not in current_codes:
             return False
 
@@ -262,13 +300,13 @@ def generate_datesheet(
                         allowed = (code in _SECOND_REGULAR_CODES) or any(p["code"] in _SECOND_REGULAR_CODES for p in day_regs)
                         if not allowed:
                             return False
-                    # NR-03: Evening-to-Morning Regular Paper Constraint
-                    for p in student_regular_papers.get(r, []):
-                        diff = (s_date - p["date"]).days
-                        if diff == 1 and s_is_mor and p["is_evening"]:
-                            return False
-                        if diff == -1 and s_is_eve and p["is_morning"]:
-                            return False
+                # NR-03: Evening-to-Morning Constraint (Theory & Lab, Regular & Repeaters)
+                for p in student_regular_papers.get(r, []):
+                    diff = (s_date - p["date"]).days
+                    if diff == 1 and s_is_mor and p["is_evening"]:
+                        return False
+                    if diff == -1 and s_is_eve and p["is_morning"]:
+                        return False
 
         return True
 
@@ -311,9 +349,9 @@ def generate_datesheet(
                     student_regular_days.setdefault(r, {}).setdefault(slot["date"], []).append({
                         "code": code, "is_lab": False,
                     })
-                    student_regular_papers[r].append({
-                        "code": code, "date": s_date, "is_evening": s_is_eve, "is_morning": s_is_mor, "slot_id": slot["id"],
-                    })
+                student_regular_papers[r].append({
+                    "code": code, "date": s_date, "is_evening": s_is_eve, "is_morning": s_is_mor, "slot_id": slot["id"],
+                })
         cohorts = {(u["program"], u["batch"]) for u in units if u.get("program") and u.get("batch")}
         for cohort in cohorts:
             batch_written_dates[cohort][slot["date"]] += 1
@@ -334,7 +372,7 @@ def generate_datesheet(
                 if enrolment_type(r, code) == "regular":
                     regs = student_regular_days.get(r, {}).get(slot["date"], [])
                     student_regular_days[r][slot["date"]] = [p for p in regs if p["code"] != code]
-                    student_regular_papers[r] = [p for p in student_regular_papers.get(r, []) if not (p["code"] == code and p["slot_id"] == slot["id"])]
+                student_regular_papers[r] = [p for p in student_regular_papers.get(r, []) if not (p["code"] == code and p["slot_id"] == slot["id"])]
         cohorts = {(u["program"], u["batch"]) for u in units if u.get("program") and u.get("batch")}
         for cohort in cohorts:
             if slot["date"] in batch_written_dates[cohort]:
@@ -365,16 +403,8 @@ def generate_datesheet(
                     penalty += 50
         return penalty
 
-    # Pre-pin IT332 with CS344 in Slot S1 (fills vacant space for Dr. Adeel and utilizes 90.7% of halls)
-    if "IT332" in written_groups and "CS344" in written_groups and sorted_slots:
-        s1 = sorted_slots[0]
-        if can_place_written_course("IT332", s1):
-            place_written_course("IT332", s1)
-        if can_place_written_course("CS344", s1):
-            place_written_course("CS344", s1)
-
     all_written_codes = sorted(
-        [c for c in written_groups.keys() if c not in set(u["code"] for u in slot_courses_map[sorted_slots[0]["id"]])],
+        list(written_groups.keys()),
         key=lambda c: sum(len(u["student_roll_numbers"]) for u in written_groups[c]),
         reverse=True,
     )
@@ -406,16 +436,22 @@ def generate_datesheet(
 
     def slot_priority(code: str, s: Dict[str, Any], rng: Optional[random.Random] = None):
         gap_pen = get_batch_gap_penalty(code, s) if is_terminal_or_final else 0
-        curr = sum(len(u["student_roll_numbers"]) for u in slot_courses_map[s["id"]] if not u.get("is_lab"))
+        current_written = [u for u in slot_courses_map[s["id"]] if not u.get("is_lab")]
+        curr = sum(len(u["student_roll_numbers"]) for u in current_written)
         tot = curr + course_weight[code]
         noise = rng.random() * 0.75 if rng else 0.0
-        if curr > 0:
-            return (gap_pen, 1, -tot, noise)
-        # On retries, spread courses over different empty days instead of
-        # always filling the earliest slot, which can strand a course whose
-        # students are blocked the day before a morning paper.
-        s_num = rng.randint(0, 1000) if rng else int(re.sub(r"\D", "", s["id"]) or 0)
-        return (gap_pen, 0, s_num, noise)
+        c_count = len(set(u["code"] for u in current_written))
+
+        # Preference: Pair courses from different classes/batches in the same slot
+        # so rooms alternate between 2 different classes (e.g. F23 PDC + F26/F22)
+        # and rooms are fully utilized (>=95% utilization without vacant columns).
+        if c_count == 1 and tot <= 255:
+            return (gap_pen, 0, -tot, noise)
+        elif c_count == 0:
+            s_num = rng.randint(0, 1000) if rng else int(re.sub(r"\D", "", s["id"]) or 0)
+            return (gap_pen, 1, s_num, noise)
+        else:
+            return (gap_pen, 2, -tot, noise)
 
     def _unplace_all(placed: List[tuple]) -> None:
         for code, slot in reversed(placed):
@@ -441,78 +477,21 @@ def generate_datesheet(
     def _order_for(attempt: int) -> List[str]:
         if attempt == 0:
             return base_order
-        # Perturb the placement order slightly to escape a dead end.
         order_rng = random.Random(20261119 + attempt)
-        return sorted(
-            all_written_codes,
-            key=lambda c: (
-                -course_weight[c] * (1 + order_rng.uniform(-0.35, 0.35)),
-                -conflict_degree[c],
-                c,
-            ),
-        )
-
-    best_attempt = None
-    best_count = 0
-    success = False
-    deadline = time.monotonic() + 4.0
-    for attempt in range(60):
-        ok, placed = _greedy_pass(
-            _order_for(attempt),
-            random.Random(7777 + attempt) if attempt else None,
-        )
-        if ok:
-            success = True
-            break
-        if len(placed) > best_count:
-            best_count = len(placed)
-            best_attempt = attempt
-        _unplace_all(placed)
-        if time.monotonic() > deadline:
-            break
-
-    if not success and best_attempt is not None:
-        # Rebuild the best partial layout, then fill the remaining courses.
-        _greedy_pass(
-            _order_for(best_attempt),
-            random.Random(7777 + best_attempt) if best_attempt else None,
-        )
-
-    if not success:
-        # Keep the best partial layout and fill the rest greedily.
-        already = {
-            u["code"]
-            for u_list in slot_courses_map.values()
-            for u in u_list
-            if not u.get("is_lab")
-        }
-        leftovers = sorted(
-            [c for c in all_written_codes if c not in already],
-            key=lambda c: (-course_weight[c], -conflict_degree[c], c),
-        )
-        for code in leftovers:
-            for slot in sorted(sorted_slots, key=lambda s: slot_priority(code, s)):
-                if can_place_written_course(code, slot):
-                    place_written_course(code, slot)
-                    break
-
-    for code in written_groups:
-        if not any(u["code"] == code for u_list in slot_courses_map.values() for u in u_list):
-            unplaced.append({
-                "course_code": code,
-                "course_title": written_groups[code][0]["title"] if written_groups[code] else code,
-                "students": sum(len(u["student_roll_numbers"]) for u in written_groups[code]),
-                "is_lab": False,
-                "reason": "Could not find conflict-free slot for all batches simultaneously.",
-            })
+        # Always place large courses first to guarantee their seats, perturb only smaller courses
+        def _sort_key(c):
+            w = course_weight[c]
+            is_large = 1 if w > 140 else 0
+            perturb = order_rng.uniform(-0.3, 0.3) if not is_large else 0.0
+            return (-is_large, -w * (1 + perturb), -conflict_degree[c], c)
+        return sorted(all_written_codes, key=_sort_key)
 
     # 2. Schedule Lab units (each dedicated to 1 teacher in an available lab)
     lab_rooms_pool = room_groups[True]
     total_lab_rooms = len(lab_rooms_pool)
 
     def needed_labs_count(u: Dict[str, Any]) -> int:
-        return max(1, math.ceil(len(u.get("student_roll_numbers", [])) / 25))
-
+        return max(1, math.ceil(len(u.get("student_roll_numbers", [])) / 40))
 
     def can_place_lab_unit(unit: Dict[str, Any], slot: Dict[str, Any]) -> bool:
         current_labs = [u for u in slot_courses_map[slot["id"]] if u.get("is_lab")]
@@ -527,7 +506,8 @@ def generate_datesheet(
 
         for t in get_course_teachers(unit):
             if slot["id"] in teacher_courses[t]:
-                return False
+                if teacher_courses[t][slot["id"]] != unit["code"]:
+                    return False
 
         # NR-13 ECR Member Availability Guard
         course_ecrs = {t for t in get_course_teachers(unit) if any(m in t.lower() for m in ("jibran", "musharraf", "tariq sadad"))}
@@ -549,13 +529,13 @@ def generate_datesheet(
                 day_labs = [p for p in student_regular_days.get(r, {}).get(slot["date"], []) if p["is_lab"]]
                 if day_labs:
                     return False
-                # NR-03 Evening-to-Morning
-                for p in student_regular_papers.get(r, []):
-                    diff = (s_date - p["date"]).days
-                    if diff == 1 and s_is_mor and p["is_evening"]:
-                        return False
-                    if diff == -1 and s_is_eve and p["is_morning"]:
-                        return False
+            # NR-03 Evening-to-Morning (Theory & Lab, Regular & Repeaters)
+            for p in student_regular_papers.get(r, []):
+                diff = (s_date - p["date"]).days
+                if diff == 1 and s_is_mor and p["is_evening"]:
+                    return False
+                if diff == -1 and s_is_eve and p["is_morning"]:
+                    return False
 
         return True
 
@@ -596,9 +576,9 @@ def generate_datesheet(
                 student_regular_days.setdefault(r, {}).setdefault(slot["date"], []).append({
                     "code": unit["code"], "is_lab": True,
                 })
-                student_regular_papers[r].append({
-                    "code": unit["code"], "date": s_date, "is_evening": s_is_eve, "is_morning": s_is_mor, "slot_id": slot["id"],
-                })
+            student_regular_papers[r].append({
+                "code": unit["code"], "date": s_date, "is_evening": s_is_eve, "is_morning": s_is_mor, "slot_id": slot["id"],
+            })
 
     # NR-04 Lab mode: prioritize dedicated lab dates first
     if lab_mode in ("separate_days", "separate_week"):
@@ -627,10 +607,10 @@ def generate_datesheet(
                 student_regular_days[r][slot["date"]] = [
                     p for p in regs if not (p["code"] == unit["code"] and p.get("is_lab"))
                 ]
-                student_regular_papers[r] = [
-                    p for p in student_regular_papers.get(r, [])
-                    if not (p["code"] == unit["code"] and p["slot_id"] == slot["id"])
-                ]
+            student_regular_papers[r] = [
+                p for p in student_regular_papers.get(r, [])
+                if not (p["code"] == unit["code"] and p["slot_id"] == slot["id"])
+            ]
 
     def _unplace_all_labs(placed: List[tuple]) -> None:
         for unit, slot in reversed(placed):
@@ -662,11 +642,9 @@ def generate_datesheet(
     def _theory_date_for_lab(unit: Dict[str, Any]) -> Optional[str]:
         """Date of the matching theory paper, when the lab code is <theory>L."""
         code = unit["code"]
-        if not code.endswith("L"):
-            return None
-        theory_code = code[:-1]
+        theory_code = re.sub(r"\s*L$", "", code).strip()
         for entry in datesheet:
-            if not entry.get("is_lab") and entry.get("course_code") == theory_code:
+            if not entry.get("is_lab") and (entry.get("course_code", "").strip() == theory_code or entry.get("code", "").strip() == theory_code):
                 return entry.get("date")
         return None
 
@@ -690,27 +668,41 @@ def generate_datesheet(
                 return False, placed
         return True, placed
 
-    lab_success = False
-    lab_best_attempt = None
-    lab_best_count = 0
-    lab_deadline = time.monotonic() + 4.0
-    for attempt in range(100):
-        ok, placed = _greedy_lab_pass(_lab_order_for(attempt), _lab_slot_order(attempt))
-        if ok:
-            lab_success = True
-            break
-        if len(placed) > lab_best_count:
-            lab_best_count = len(placed)
-            lab_best_attempt = attempt
-        _unplace_all_labs(placed)
-        if time.monotonic() > lab_deadline:
-            break
+    # --- Joint written & lab search loop ---
+    best_overall_unplaced = 999
+    best_overall_datesheet = None
+    best_overall_remaining_labs = list(lab_units)
+    remaining_labs = list(lab_units)
+    outer_deadline = time.monotonic() + 10.0
 
-    if lab_success:
-        remaining_labs = []
-    else:
-        if lab_best_attempt is not None:
+    for w_attempt in range(40):
+        ok, placed = _greedy_pass(
+            _order_for(w_attempt),
+            random.Random(7777 + w_attempt) if w_attempt else None,
+        )
+        if not ok:
+            _unplace_all(placed)
+            continue
+
+        lab_success = False
+        lab_best_attempt = None
+        lab_best_count = 0
+        lab_deadline = time.monotonic() + 2.0
+        for l_attempt in range(50):
+            l_ok, l_placed = _greedy_lab_pass(_lab_order_for(l_attempt), _lab_slot_order(l_attempt))
+            if l_ok:
+                lab_success = True
+                break
+            if len(l_placed) > lab_best_count:
+                lab_best_count = len(l_placed)
+                lab_best_attempt = l_attempt
+            _unplace_all_labs(l_placed)
+            if time.monotonic() > lab_deadline:
+                break
+
+        if not lab_success and lab_best_attempt is not None:
             _greedy_lab_pass(_lab_order_for(lab_best_attempt), _lab_slot_order(lab_best_attempt))
+
         already_labs = {
             u.get("unit_id")
             for u_list in slot_courses_map.values()
@@ -724,6 +716,51 @@ def generate_datesheet(
                     place_lab_unit(unit, slot)
                     remaining_labs.remove(unit)
                     break
+
+        unp_count = len(remaining_labs)
+        if unp_count < best_overall_unplaced:
+            best_overall_unplaced = unp_count
+            best_overall_datesheet = list(datesheet)
+            best_overall_remaining_labs = list(remaining_labs)
+
+        if unp_count == 0:
+            break
+
+        # Reset state for next attempt
+        datesheet = []
+        for s in sorted_slots:
+            slot_courses_map[s["id"]] = []
+        teacher_courses.clear()
+        student_slots.clear()
+        student_regular_days.clear()
+        student_regular_papers.clear()
+        student_day_count.clear()
+        batch_written_dates.clear()
+
+
+        if time.monotonic() > outer_deadline:
+            break
+
+    if best_overall_datesheet is not None:
+        datesheet = best_overall_datesheet
+        remaining_labs = best_overall_remaining_labs
+        # Rebuild slot_courses_map from datesheet so written courses are never falsely reported unplaced
+        for s in sorted_slots:
+            slot_courses_map[s["id"]] = []
+        for d in datesheet:
+            entry = dict(d)
+            entry["code"] = d.get("course_code") or d.get("code")
+            slot_courses_map[d["slot_id"]].append(entry)
+
+    for code in written_groups:
+        if not any(u["code"] == code for u_list in slot_courses_map.values() for u in u_list):
+            unplaced.append({
+                "course_code": code,
+                "course_title": written_groups[code][0]["title"] if written_groups[code] else code,
+                "students": sum(len(u["student_roll_numbers"]) for u in written_groups[code]),
+                "is_lab": False,
+                "reason": "Could not find conflict-free slot for all batches simultaneously.",
+            })
 
     for unit in remaining_labs:
         unplaced.append({

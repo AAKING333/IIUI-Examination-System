@@ -58,6 +58,16 @@ export function GraduationIcon(props) {
   );
 }
 
+export function TeacherIcon(props) {
+  return (
+    <Svg {...props}>
+      <circle cx="10" cy="7" r="4" />
+      <path d="M3 21v-2a5 5 0 0 1 10 0v2" />
+      <path d="M15 11l3 3 5-5" />
+    </Svg>
+  );
+}
+
 export function UsersIcon(props) {
   return (
     <Svg {...props}>

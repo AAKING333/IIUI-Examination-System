@@ -8,6 +8,7 @@ import Modal from './components/Modal.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import RoomsManagement from './pages/RoomsManagement.jsx';
 import CoursesManagement from './pages/CoursesManagement.jsx';
+import TeachersManagement from './pages/TeachersManagement.jsx';
 import StudentsManagement from './pages/StudentsManagement.jsx';
 import InstructorAssignmentsPage from './pages/InstructorAssignmentsPage.jsx';
 import TimeSlotsManagement from './pages/TimeSlotsManagement.jsx';
@@ -23,6 +24,8 @@ import './styles/admin.css';
 
 export default function App() {
   const [currentView, setCurrentView] = useState('slots');
+  const [invigilatorSubView, setInvigilatorSubView] = useState('assignments');
+  const [invigilatorIssueStats, setInvigilatorIssueStats] = useState({ total: 0, errors: 0 });
   const [isNavExpanded, setIsNavExpanded] = useState(true);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
@@ -30,6 +33,7 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [courses, setCourses] = useState([]);
+  const [teachers, setTeachers] = useState([]);
   const [instructorAssignments, setInstructorAssignments] = useState([]);
   const [students, setStudents] = useState([]);
   const [slots, setSlots] = useState([]);
@@ -39,6 +43,8 @@ export default function App() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+  const [unplacedModalData, setUnplacedModalData] = useState(null);
+  const [generationError, setGenerationError] = useState(null);
 
   const showBanner = useCallback((message, type = 'info', options = {}) => {
     const toastType = type === 'danger' ? 'error' : type;
@@ -50,7 +56,7 @@ export default function App() {
   // Load all foundational records
   const loadInitialData = useCallback(async () => {
     try {
-      const [hRes, rRes, cRes, sRes, slotRes, dRes, iaRes] = await Promise.all([
+      const [hRes, rRes, cRes, sRes, slotRes, dRes, iaRes, tRes] = await Promise.all([
         fetch('/api/health').then((r) => (r.ok ? r.json() : null)),
         fetch('/api/rooms').then((r) => (r.ok ? r.json() : [])),
         fetch('/api/courses').then((r) => (r.ok ? r.json() : [])),
@@ -58,6 +64,7 @@ export default function App() {
         fetch('/api/time-slots').then((r) => (r.ok ? r.json() : [])),
         fetch('/api/datesheet').then((r) => (r.ok ? r.json() : { datesheet: [], unplaced: [] })),
         fetch('/api/instructor-assignments').then((r) => (r.ok ? r.json() : [])),
+        fetch('/api/teachers').then((r) => (r.ok ? r.json() : [])),
       ]);
 
       setHealth(hRes);
@@ -67,6 +74,7 @@ export default function App() {
       setSlots(slotRes);
       setDatesheet(dRes);
       setInstructorAssignments(iaRes);
+      setTeachers(tRes);
     } catch (err) {
       showBanner(`System notice: Could not connect to API server (${err.message})`, 'danger');
     }
@@ -108,11 +116,67 @@ export default function App() {
     try {
       const res = await fetch('/api/datesheet/generate', { method: 'POST' });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(extractErrorMessage(err, 'Datesheet generation failed.'));
+        const errJson = await res.json().catch(() => ({}));
+        const errDetail = errJson.detail;
+        const unplacedList = (errDetail && typeof errDetail === 'object' && Array.isArray(errDetail.unplaced))
+          ? errDetail.unplaced
+          : null;
+        const rawMsg = extractErrorMessage(errJson, 'Datesheet generation failed.');
+        const cleanMsg = rawMsg
+          .replace(/^Datesheet generation error:\s*/i, '')
+          .replace(/^Critical Error:\s*/i, '');
+
+        if (unplacedList && unplacedList.length > 0) {
+          const errPayload = {
+            message: cleanMsg,
+            unplaced: unplacedList,
+            daysCount: errDetail?.exam_days || slots?.length || 7,
+          };
+          setGenerationError(errPayload);
+
+          const count = unplacedList.length;
+          showBanner(
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontWeight: 600, fontSize: '0.88rem', lineHeight: 1.4 }}>
+                {cleanMsg}
+              </div>
+              <div>
+                <button
+                  type="button"
+                  style={{
+                    background: '#dc2626',
+                    color: '#ffffff',
+                    border: '1px solid rgba(255,255,255,0.4)',
+                    borderRadius: '5px',
+                    padding: '5px 12px',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    boxShadow: '0 2px 4px rgba(0,0,0,0.15)',
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setUnplacedModalData(errPayload);
+                  }}
+                >
+                  🔍 View Unscheduled Details ({count} course{count === 1 ? '' : 's'})
+                </button>
+              </div>
+            </div>,
+            'danger',
+            { autoClose: 25000, closeOnClick: false }
+          );
+          return;
+        }
+
+        throw new Error(cleanMsg);
       }
       const data = await res.json();
       setDatesheet(data);
+      setGenerationError(null);
       showBanner(
         data.unplaced?.length
           ? `Datesheet generated with ${data.unplaced.length} unplaced course(s). Check diagnostic warnings.`
@@ -155,6 +219,9 @@ export default function App() {
 
   return (
     <div className="itms-portal-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <AdminTopbar
         health={health}
         mobileNavOpen={isMobileNavOpen}
@@ -242,8 +309,11 @@ export default function App() {
 
         <AdminSidebar
           active={currentView}
-          onNavigate={(viewId) => {
+          activeSubView={invigilatorSubView}
+          invigilatorIssueStats={invigilatorIssueStats}
+          onNavigate={(viewId, subViewId = null) => {
             setCurrentView(viewId);
+            if (subViewId) setInvigilatorSubView(subViewId);
             setIsMobileNavOpen(false);
           }}
           expanded={isNavExpanded}
@@ -251,7 +321,7 @@ export default function App() {
           mobileOpen={isMobileNavOpen}
         />
 
-        <main className="itms-portal-content">
+        <main id="main-content" tabIndex={-1} className="itms-portal-content">
           {/* Dashboard code is preserved in src/pages/Dashboard.jsx but excluded from active portal */}
           {false && currentView === 'dashboard' && (
             <Dashboard
@@ -293,10 +363,19 @@ export default function App() {
             />
           )}
 
+          {currentView === 'teachers' && (
+            <TeachersManagement
+              teachers={teachers}
+              onRefresh={loadInitialData}
+              showBanner={showBanner}
+            />
+          )}
+
           {currentView === 'instructors' && (
             <InstructorAssignmentsPage
               assignments={instructorAssignments}
               courses={courses}
+              teachers={teachers}
               onRefresh={loadInitialData}
               showBanner={showBanner}
             />
@@ -319,6 +398,8 @@ export default function App() {
               coursesCount={courses.length}
               studentsCount={students.length}
               roomsCount={rooms.length}
+              generationError={generationError}
+              onOpenUnplacedDetails={(payload) => setUnplacedModalData(payload)}
             />
           )}
 
@@ -339,6 +420,9 @@ export default function App() {
               students={students}
               datesheet={datesheet}
               showBanner={showBanner}
+              activeView={invigilatorSubView}
+              onChangeView={setInvigilatorSubView}
+              onIssuesSummaryChange={setInvigilatorIssueStats}
             />
           )}
 
@@ -346,6 +430,7 @@ export default function App() {
             <UMCPage
               slots={slots}
               rooms={rooms}
+              courses={courses}
               students={students}
               datesheet={datesheet}
               showBanner={showBanner}
@@ -392,6 +477,135 @@ export default function App() {
         <p style={{ marginTop: '0.5rem', fontSize: '0.82rem', color: 'var(--itms-danger)' }}>
           Any custom entries or adjustments will be erased and restored to factory seed defaults.
         </p>
+      </Modal>
+
+      {/* Unscheduled Course Diagnostic & Details Modal */}
+      <Modal
+        isOpen={Boolean(unplacedModalData)}
+        title="Unscheduled Course Diagnostic & Details"
+        onClose={() => setUnplacedModalData(null)}
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => {
+                setUnplacedModalData(null);
+                setCurrentView('slots');
+              }}
+            >
+              📅 Go to Exam Slots (+ Add More Dates)
+            </button>
+            <button
+              type="button"
+              className="btn btn--outline"
+              onClick={() => setUnplacedModalData(null)}
+            >
+              Close
+            </button>
+          </div>
+        }
+      >
+        {unplacedModalData && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <div
+              style={{
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                borderRadius: '8px',
+                padding: '0.85rem 1rem',
+                color: '#991b1b',
+                fontSize: '0.86rem',
+                lineHeight: 1.5,
+              }}
+            >
+              <strong>Constraint Notice:</strong> {unplacedModalData.message}
+            </div>
+
+            <div>
+              <h4 style={{ margin: '0 0 0.6rem', fontSize: '0.95rem', color: 'var(--iiui-navy)' }}>
+                Unscheduled Course{unplacedModalData.unplaced.length === 1 ? '' : 's'} ({unplacedModalData.unplaced.length}):
+              </h4>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                {unplacedModalData.unplaced.map((item, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '8px',
+                      padding: '0.85rem 1rem',
+                      background: '#ffffff',
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span className="badge badge--danger" style={{ fontSize: '0.85rem', fontWeight: 700 }}>
+                          {item.course_code}
+                        </span>
+                        <strong style={{ fontSize: '0.95rem', color: '#0f172a' }}>
+                          {item.course_title}
+                        </strong>
+                      </div>
+                      <span className="badge badge--info" style={{ fontWeight: 600 }}>
+                        {item.students} Enrolled Student{item.students === 1 ? '' : 's'}
+                      </span>
+                    </div>
+
+                    <div style={{ margin: '0.5rem 0', fontSize: '0.82rem', color: '#475569', lineHeight: 1.4 }}>
+                      <strong style={{ color: '#0f172a' }}>Constraint Conflict:</strong> {item.reason}
+                    </div>
+
+                    {item.cohort_labels && item.cohort_labels.length > 0 && (
+                      <div style={{ marginTop: '0.6rem' }}>
+                        <div style={{ fontSize: '0.78rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
+                          Affected Batches &amp; Sections:
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                          {item.cohort_labels.map((cLabel, cIdx) => (
+                            <span
+                              key={cIdx}
+                              style={{
+                                background: '#f1f5f9',
+                                border: '1px solid #cbd5e1',
+                                borderRadius: '4px',
+                                padding: '2px 8px',
+                                fontSize: '0.75rem',
+                                color: '#334155',
+                                fontWeight: 500,
+                              }}
+                            >
+                              {cLabel}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '8px',
+                padding: '0.85rem 1rem',
+                fontSize: '0.82rem',
+                color: '#475569',
+              }}
+            >
+              <strong style={{ color: '#0f172a' }}>Recommended Solution:</strong>
+              <p style={{ margin: '4px 0 0', lineHeight: 1.4 }}>
+                1. Click <strong>"Go to Exam Slots"</strong> to add more exam dates (e.g. Day 8 or 9) to provide conflict-free examination hours.
+                <br />
+                2. Or verify your daily sessions configuration (up to 4 sessions daily) to increase placement capacity.
+              </p>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

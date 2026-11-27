@@ -43,7 +43,7 @@
   /* Text */
   --itms-text: #0f172a;
   --itms-text-secondary: #334155;
-  --itms-text-muted: #64748b;
+  --itms-text-muted: #4b5563;
   --itms-text-inverse: #ffffff;
 
   /* Status */
@@ -89,6 +89,26 @@ body {
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--iiui-green-400);
   outline-offset: 2px;
+}
+
+.skip-link {
+  position: fixed;
+  top: -48px;
+  left: 12px;
+  z-index: 1000;
+  background: var(--iiui-green);
+  color: #ffffff;
+  padding: 0.55rem 0.95rem;
+  border-radius: var(--itms-radius-sm);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--itms-shadow-md);
+  transition: top 120ms ease;
+}
+
+.skip-link:focus {
+  top: 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {

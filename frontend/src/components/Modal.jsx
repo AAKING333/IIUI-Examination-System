@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 
 export default function Modal({
   isOpen,
@@ -9,6 +9,8 @@ export default function Modal({
   size = 'default',
   busy = false,
 }) {
+  const titleId = useId();
+
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && isOpen && !busy) onClose();
@@ -29,6 +31,7 @@ export default function Modal({
       onClick={requestClose}
       role="dialog"
       aria-modal="true"
+      aria-labelledby={titleId}
       aria-busy={busy}
     >
       <div
@@ -36,7 +39,7 @@ export default function Modal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h3 className="modal-title">{title}</h3>
+          <h3 id={titleId} className="modal-title">{title}</h3>
           <button
             type="button"
             className="modal-close"

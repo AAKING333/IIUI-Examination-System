@@ -413,7 +413,7 @@ export default function RollSlipPage({ showBanner }) {
             {/* Document Header */}
             <div style={{ textAlign: 'center', marginBottom: '1rem' }}>
               <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Midterm Examination Fall-2026 Semester
+                {slipData?.is_finalterm ? 'Final Term Examination Fall-2026 Semester' : 'Midterm Examination Fall-2026 Semester'}
               </div>
               <h1 style={{ margin: '0.2rem 0', fontSize: '1.35rem', fontWeight: 800, color: '#004D25', letterSpacing: '0.02em' }}>
                 INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD
@@ -423,7 +423,9 @@ export default function RollSlipPage({ showBanner }) {
               </div>
               <div style={{ height: '2px', background: '#006633', width: '100%', margin: '0.5rem 0' }} />
               <h2 style={{ margin: '0.3rem 0', fontSize: '1.05rem', fontWeight: 800, color: '#004D25' }}>
-                ROLL NO SLIP FOR MIDTERM EXAMINATION (FALL-2026) SEMESTER
+                {slipData?.is_finalterm
+                  ? 'ROLL NO SLIP FOR FINAL TERM EXAMINATION (FALL-2026) SEMESTER'
+                  : 'ROLL NO SLIP FOR MIDTERM EXAMINATION (FALL-2026) SEMESTER'}
               </h2>
             </div>
 

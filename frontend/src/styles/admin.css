@@ -110,8 +110,9 @@
 }
 
 .btn--sm {
-  padding: 0.3rem 0.65rem;
-  font-size: 0.76rem;
+  min-height: 32px;
+  padding: 0.32rem 0.72rem;
+  font-size: 0.78rem;
 }
 
 /* Cards & Tables */
@@ -146,8 +147,9 @@
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.82rem;
+  font-size: 0.83rem;
   text-align: left;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Wide operational tables scroll horizontally instead of clipping the
@@ -189,6 +191,23 @@
   padding: 0.72rem 1rem;
   border-bottom: 1px solid #e6dfcd;
   white-space: nowrap;
+  /* Sticky headers: scroll karo to header upar chipta rehta hai */
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+/* Sticky column headers inside a scrollable container */
+.table-scroll-wrapper {
+  overflow-y: auto;
+  max-height: 480px;
+  overflow-x: auto;
+}
+.table-scroll-wrapper .data-table th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  box-shadow: 0 1px 0 #e6dfcd;
 }
 
 .data-table td {
@@ -574,6 +593,8 @@
   padding: 1.35rem 1.5rem;
   max-height: 70vh;
   overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
 }
 
 .modal-footer {
@@ -1214,10 +1235,56 @@
     border: 1.5px solid #000 !important;
     page-break-after: always;
     break-after: page;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+    margin-bottom: 0 !important;
+    padding: 0.65rem 0.75rem !important;
+    width: 100% !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .dcs-seating-sheet:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+  .dcs-seating-sheet__header {
+    padding-bottom: 0.4rem !important;
+    margin-bottom: 0.5rem !important;
+  }
+  .dcs-seating-sheet__tableWrap {
+    overflow: visible !important;
+    width: 100% !important;
+  }
+  .dcs-seating-sheet__table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .dcs-seating-sheet__table th,
+  .dcs-seating-sheet__table td {
+    min-width: 0 !important;
+    max-width: none !important;
+    padding: 2px 3px !important;
+    font-size: 0.66rem !important;
+    line-height: 1.15 !important;
+    height: auto !important;
+    word-break: break-word !important;
+    border-top: 1px solid #94a3b8 !important;
+    border-bottom: 1px solid #94a3b8 !important;
+    border-left: 1.5px solid #1e293b !important;
+    border-right: 1.5px solid #1e293b !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .dcs-seating-sheet__table thead th {
+    border: 1.6px solid #0f172a !important;
+  }
+  .dcs-seating-sheet__table tr {
     page-break-inside: avoid;
     break-inside: avoid;
-    margin-bottom: 0 !important;
-    padding: 1.25rem !important;
   }
   .iiui-roll-slip-document {
     box-shadow: none !important;
@@ -1753,6 +1820,32 @@
   outline: 2px solid #ca8a04 !important;
   outline-offset: -1px;
   animation: pulse-border 1.5s infinite;
+}
+
+/* [RULE SP-4.1.6] Animated Quick-Locator Highlight */
+@keyframes locator-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(234, 179, 8, 0.7), inset 0 0 10px rgba(254, 240, 138, 0.8);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(234, 179, 8, 0.9), inset 0 0 16px rgba(254, 240, 138, 1);
+    transform: scale(1.03);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(234, 179, 8, 0.7), inset 0 0 10px rgba(254, 240, 138, 0.8);
+    transform: scale(1);
+  }
+}
+
+.seat-cell--highlighted {
+  background: #fef08a !important;
+  color: #854d0e !important;
+  font-weight: 800 !important;
+  outline: 3px solid #eab308 !important;
+  outline-offset: -1px;
+  z-index: 10 !important;
+  animation: locator-pulse 1.2s ease-in-out infinite !important;
 }
 
 .seat-cell--vacant-target {

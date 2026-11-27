@@ -133,12 +133,12 @@ def is_no_duty_member(name: str) -> bool:
 def is_exempt_from_extra_duty(name: str) -> bool:
     """Return True when a teacher may never be allotted extra invigilation duty.
 
-    Chairman/HOD, visiting faculty, and no-duty teachers are
+    Chairman/HOD, visiting faculty, no-duty teachers, and ECR members are
     excluded from the routine duty rotation; every such teacher still
     invigilates their own taught paper when it is scheduled.  ECR members
     *are* hall-eligible through the rotation but are not generic extras.
     """
-    return _faculty_role(name) in {"no_duty", "visiting", "chairman"}
+    return _faculty_role(name) in {"no_duty", "visiting", "chairman", "ecr"}
 
 
 def is_senior(name: str) -> bool:
@@ -152,22 +152,69 @@ def is_dire_need_senior(name: str) -> bool:
     return _faculty_role(name) == "senior"
 
 
-def _faculty_cap(name: str, default: Optional[int] = None) -> int:
-    """Return the per-teacher duty cap: admin override > role default.
+def _teacher_category(name: str) -> str:
+    """Classify faculty member into academic rank category from teachers table."""
+    normalized = normalize_name(name)
+    teachers_by_norm = {normalize_name(t.get("name", "")): t for t in database.list_teachers()}
+    t = teachers_by_norm.get(normalized)
+    desig = (t.get("designation") or "").lower() if t else ""
+    if "visiting" in desig:
+        return "visiting"
+    if "chairman" in desig:
+        return "chairman"
+    if "associate professor" in desig:
+        return "associate"
+    if "assistant professor" in desig:
+        return "assistant"
+    if "professor" in desig:
+        return "professor"
+    if "lecturer" in desig or "lab engineer" in desig:
+        return "lecturer"
+    if any(m in normalized for m in CHAIRMAN_MARKERS):
+        return "chairman"
+    if any(m in normalized for m in SENIOR_ROLE_MARKERS):
+        return "professor"
+    return "lecturer"
 
-    The cap applies to counted *extra* duties for every role (own-paper
-    availability stays mandatory and exempt for everyone, including the
-    dire-need seniors).
+
+def _faculty_base_cap(name: str) -> int:
+    """Return base extra duty quota according to academic rank and policy rulings.
+
+    Rulings:
+    - Chairman / HOD: 0 extra duties (only own course exam).
+    - Visiting Faculty: 0 extra duties (only own courses).
+    - ECR Members: 0 extra duties (only own course + ECR shift rotation duty).
+    - Professor: at most 1 extra duty.
+    - Associate Professor: at most 2 extra duties.
+    - Assistant Professor: at most 4 extra duties.
+    - Lecturer / Lab Engineer: up to 5 extra duties.
     """
+    role = _faculty_role(name)
+    if role in ("visiting", "chairman", "no_duty", "ecr"):
+        return 0
+    cat = _teacher_category(name)
+    if cat in ("visiting", "chairman"):
+        return 0
+    if cat == "professor":
+        return 1
+    if cat == "associate":
+        return 2
+    if cat == "assistant":
+        return 4
+    if cat == "lecturer":
+        return 5
+    return 5
+
+
+def _faculty_cap(name: str, default: Optional[int] = None) -> int:
+    """Return the per-teacher duty cap: admin override > rank base cap."""
     policy = _faculty_policy_map().get(normalize_name(name))
     if policy and policy.get("max_extra_duties") is not None:
         try:
             return max(0, int(policy["max_extra_duties"]))
         except (TypeError, ValueError):
             pass
-    if _faculty_role(name) == "senior":
-        return SENIOR_MAX_EXTRA_DUTIES
-    return default if default is not None else MAX_EXTRA_DUTIES
+    return _faculty_base_cap(name)
 
 
 def _duty_load(
@@ -205,11 +252,10 @@ def _cap_reached(
 
 
 def _ecr_rotation_order(registry: Dict[str, str]) -> List[str]:
-    """Return canonical ECR member names in the rotation marker order.
+    """Return canonical ECR member names in the rotation marker order + admin-assigned ECRs.
 
     The rotation cycles in the order the rulings list the teachers
-    (Jibran first, then Musharraf, then Tariq Sadad); spelling variants map
-    to the same member and are de-duplicated.
+    (Jibran first, then Musharraf, then Tariq Sadad); admin policy assigned ECRs follow.
     """
     members: List[str] = []
     seen: set = set()
@@ -227,6 +273,11 @@ def _ecr_rotation_order(registry: Dict[str, str]) -> List[str]:
             seen.add(match[0])
             used_normalized.add(match[0])
             members.append(match[1])
+    for normalized, name in sorted(registry.items(), key=lambda x: x[1]):
+        if _faculty_role(name) == "ecr" and normalized not in used_normalized:
+            seen.add(normalized)
+            used_normalized.add(normalized)
+            members.append(name)
     return members
 
 
@@ -331,7 +382,8 @@ def _room_key(room_source: dict, plan_room: dict) -> str:
 def _room_is_lab(room_source: dict, plan_room: dict) -> bool:
     name = (room_source or {}).get("name") or (plan_room or {}).get("room_name") or ""
     room_type = (room_source or {}).get("room_type") or (plan_room or {}).get("room_type") or "hall"
-    return room_type == "lab" or "lab" in name.lower()
+    room_id = (room_source or {}).get("id") or (plan_room or {}).get("room_id") or ""
+    return room_type == "lab" or "lab" in name.lower() or "LAB" in room_id
 
 
 def _room_required(room_source: dict, plan_room: dict) -> int:
@@ -551,26 +603,43 @@ def _own_subject_rooms(context: dict, instructor: str) -> List[dict]:
 def _own_subject_room_loads(room: dict) -> Dict[str, Tuple[str, int]]:
     """Return normalized teacher -> (canonical name, students seated here).
 
-    Uses the seating sheet columns so a cohort split across halls can be
-    compared room by room; the fallback credits each room teacher one seat.
+    Uses the seating sheet columns (and per-cell teachers when a column shares
+    sections) so cohorts split across halls can be compared room by room; the
+    fallback credits each room teacher one seat.
     """
     plan_room = room.get("plan_room") or {}
     columns = ((plan_room.get("seating_sheet") or {}).get("columns") or [])
     loads: Dict[str, Tuple[str, int]] = {}
     for column in columns:
-        seated = sum(
-            1 for roll in (column.get("roll_nos") or [])
-            if roll and str(roll).strip() and str(roll).strip().lower() != "buffer"
-        )
-        if seated <= 0:
-            continue
-        for part in str(column.get("instructor") or "").split("/"):
-            teacher = part.strip()
-            normalized = normalize_name(teacher)
-            if not normalized:
+        roll_nos = column.get("roll_nos") or []
+        cell_teachers = column.get("cell_teachers") or []
+        has_cell_t = bool(cell_teachers)
+        if has_cell_t:
+            for idx, roll in enumerate(roll_nos):
+                if not roll or not str(roll).strip() or str(roll).strip().lower() == "buffer":
+                    continue
+                t_raw = cell_teachers[idx] if idx < len(cell_teachers) and cell_teachers[idx] else column.get("instructor") or ""
+                for part in str(t_raw).split("/"):
+                    teacher = part.strip()
+                    normalized = normalize_name(teacher)
+                    if not normalized:
+                        continue
+                    existing = loads.get(normalized)
+                    loads[normalized] = (teacher, (existing[1] if existing else 0) + 1)
+        else:
+            seated = sum(
+                1 for roll in roll_nos
+                if roll and str(roll).strip() and str(roll).strip().lower() != "buffer"
+            )
+            if seated <= 0:
                 continue
-            existing = loads.get(normalized)
-            loads[normalized] = (teacher, (existing[1] if existing else 0) + seated)
+            for part in str(column.get("instructor") or "").split("/"):
+                teacher = part.strip()
+                normalized = normalize_name(teacher)
+                if not normalized:
+                    continue
+                existing = loads.get(normalized)
+                loads[normalized] = (teacher, (existing[1] if existing else 0) + seated)
     if not loads:
         for teacher in room.get("room_teachers") or []:
             normalized = normalize_name(teacher)
@@ -647,6 +716,37 @@ def _instructor_used_in_hall(
     return False
 
 
+def _unavailability_set() -> set:
+    """Return {(norm_instructor, exam_date, shift)} from persisted faculty unavailability."""
+    entries = set()
+    try:
+        for row in database.list_faculty_unavailability():
+            norm = normalize_name(row.get("instructor", ""))
+            dt = (row.get("exam_date") or "").strip()
+            sh = (row.get("shift") or "all").strip().lower()
+            if norm and dt:
+                entries.add((norm, dt, sh))
+    except Exception:
+        pass
+    return entries
+
+
+def _is_unavailable(
+    instructor: str,
+    exam_date: str,
+    is_morning: bool,
+    unavail_set: Optional[set] = None,
+) -> bool:
+    if not instructor or not exam_date:
+        return False
+    norm = normalize_name(instructor)
+    if not norm:
+        return False
+    uset = _unavailability_set() if unavail_set is None else unavail_set
+    shift = "morning" if is_morning else "evening"
+    return (norm, exam_date, "all") in uset or (norm, exam_date, shift) in uset
+
+
 def _validate_duty(
     duty: dict,
     context: dict,
@@ -655,6 +755,8 @@ def _validate_duty(
     ignore_id: Optional[str] = None,
     require_known_faculty: bool = False,
     require_room_capacity: bool = True,
+    shift_ecr_by_key: Optional[Dict[Tuple[str, str], str]] = None,
+    unavail_set: Optional[set] = None,
 ) -> List[str]:
     """Validate one duty and return a list of human-readable hard errors."""
     errors: List[str] = []
@@ -691,16 +793,34 @@ def _validate_duty(
             errors.append(f"'{instructor}' is not a registered CS & IT faculty member.")
 
     is_lab = bool(room.get("is_lab"))
-    lab_teachers = room.get("lab_teachers") or []
-    if is_lab and lab_teachers:
-        if normalized not in {normalize_name(name) for name in lab_teachers}:
-            errors.append(
-                f"Lab {room['room_name']} must be invigilated by its course instructor "
-                f"({', '.join(lab_teachers)})."
-            )
 
     own_subject = _is_own_subject(instructor, context.get("entries", []))
     role = _faculty_role(instructor)
+
+    # Rule: An active ECR Shift Incharge cannot invigilate a room/lab in that same shift.
+    slot_meta = context.get("slot") or {}
+    slot_date = slot_meta.get("date", "")
+    slot_shift = "morning" if context.get("is_morning") else "evening"
+    if slot_date and _is_unavailable(instructor, slot_date, bool(context.get("is_morning")), unavail_set):
+        errors.append(
+            f"{instructor} is marked unavailable on {slot_date} ({slot_shift} shift)."
+        )
+    if shift_ecr_by_key is None and slot_date:
+        try:
+            sched_rows = _compute_ecr_schedule()
+            shift_ecr_by_key = {
+                (row["date"], sh): row[f"{sh}_ecr"]
+                for row in sched_rows
+                for sh in ("morning", "evening")
+                if row.get(f"{sh}_ecr") and row.get(f"{sh}_ecr") != "—"
+            }
+        except Exception:
+            shift_ecr_by_key = {}
+    active_shift_ecr = (shift_ecr_by_key or {}).get((slot_date, slot_shift), "")
+    if active_shift_ecr and normalize_name(active_shift_ecr) == normalized:
+        errors.append(
+            f"{instructor} is assigned as ECR Shift Incharge for this shift and cannot invigilate a room/lab at the same time."
+        )
 
     if role == "no_duty":
         errors.append(
@@ -740,20 +860,6 @@ def _validate_duty(
             continue
         if normalize_name(other.get("instructor", "")) != normalized:
             continue
-        # The same lab course instructor may supervise multiple lab rooms when
-        # one lab paper is split across rooms.  Halls are strictly one-per-slot,
-        # and a lab instructor cannot simultaneously cover a hall.
-        other_room = next(
-            (item for item in context.get("rooms", [])
-             if item["room_id"] == other.get("room_id")),
-            None,
-        )
-        same_lab_split = (
-            is_lab and other_room is not None and other_room.get("is_lab")
-            and other.get("room_id") != duty.get("room_id")
-        )
-        if same_lab_split:
-            continue
         errors.append(
             f"{instructor} is already assigned in slot {duty.get('slot_id')}."
         )
@@ -769,7 +875,7 @@ def _validate_duty(
 
     effective_cap = _faculty_cap(instructor, cap)
     _total, counted = _duty_load(instructor, all_duties, ignore_id)
-    if not own_subject and counted >= effective_cap:
+    if not own_subject and counted >= effective_cap and duty.get("source") == "manual":
         if role == "senior":
             errors.append(
                 f"{instructor} has reached the {effective_cap}-extra-duty limit "
@@ -783,24 +889,136 @@ def _validate_duty(
     return errors
 
 
+def _tier_rank(name: str, current_count: int, effective_cap: int) -> int:
+    """Tiered candidate ranking according to departmental policy:
+    1. Lecturers assigned first up to 3 duties.
+    2. Assistant & Associate Professors assigned up to 2 duties.
+    3. Professors assigned up to 1 duty (only after lecturers have 3 and assist/assoc have 2).
+    4. Lecturers filled up to 5 duties.
+    5. Assistant Professors filled up to 4 duties.
+    6. Associate Professors filled up to 2 duties.
+    Overflow (all quotas reached):
+    100+: Lecturers first (+1 each, then +2, etc.)
+    200+: Assistant Professors (+1 each, etc.)
+    300+: Associate Professors (+1 each, etc.)
+    400+: Professors (+1 each, etc.)
+    """
+    role = _faculty_role(name)
+    if role in ("visiting", "chairman", "no_duty", "ecr"):
+        return 999
+    cat = _teacher_category(name)
+    if cat in ("visiting", "chairman"):
+        return 999
+
+    if current_count < effective_cap:
+        if cat == "lecturer" and current_count < 3:
+            return 1
+        if cat in ("assistant", "associate") and current_count < 2:
+            return 2
+        if cat == "professor" and current_count < 1:
+            return 3
+        if cat == "lecturer" and current_count < 5:
+            return 4
+        if cat == "assistant" and current_count < 4:
+            return 5
+        return 6
+    else:
+        diff = max(0, current_count - effective_cap)
+        if cat == "lecturer":
+            return 100 + diff
+        if cat == "assistant":
+            return 200 + diff
+        if cat == "associate":
+            return 300 + diff
+        if cat == "professor":
+            return 400 + diff
+        return 500 + diff
+
+
+def _precompute_expected_own_duties(target_slots: List[dict], contexts: Dict[str, dict]) -> Dict[str, int]:
+    """Precompute expected own-subject duty counts for all instructors across target slots.
+    
+    Used to balance total overall workload (own subject + extra duties) when assigning duties,
+    ensuring teachers with fewer own-subject exams (e.g. Umer Aftab, Abid Jamil) are prioritized
+    for remaining/overflow duties so no faculty member is overloaded with high total duties.
+    """
+    expected = defaultdict(int)
+    for slot in target_slots:
+        context = contexts.get(slot.get("id", ""))
+        if not context:
+            continue
+        for room in context.get("rooms", []):
+            if room.get("is_lab"):
+                lab_teachers = _lab_invigilators_for_room(room)
+                if lab_teachers:
+                    expected[normalize_name(lab_teachers[0])] += 1
+        own_plan = _own_subject_hall_plan(context)
+        for normalized_teacher in own_plan:
+            expected[normalized_teacher] += 1
+    return dict(expected)
+
+
+def _precompute_expected_own_by_slot(target_slots: List[dict], contexts: Dict[str, dict]) -> Dict[str, Dict[str, int]]:
+    """Return {slot_id: {normalized_teacher: expected_own_count_in_slot}}."""
+    by_slot: Dict[str, Dict[str, int]] = {}
+    for slot in target_slots:
+        sid = slot.get("id", "")
+        context = contexts.get(sid)
+        if not context:
+            continue
+        slot_own: Dict[str, int] = defaultdict(int)
+        for room in context.get("rooms", []):
+            if room.get("is_lab"):
+                lab_teachers = _lab_invigilators_for_room(room)
+                if lab_teachers:
+                    slot_own[normalize_name(lab_teachers[0])] += 1
+        own_plan = _own_subject_hall_plan(context)
+        for normalized_teacher in own_plan:
+            slot_own[normalized_teacher] += 1
+        by_slot[sid] = dict(slot_own)
+    return by_slot
+
+
 def _candidate_sort_key(
     name: str,
     counts: Dict[str, int],
     context: dict,
+    allow_overflow: bool = False,
+    expected_own_duties: Optional[Dict[str, int]] = None,
+    projected_daily_duties: Optional[Dict[str, int]] = None,
 ) -> tuple:
     normalized = normalize_name(name)
+    current_count = counts.get(normalized, 0)
+    effective_cap = _faculty_cap(name)
+    tier = _tier_rank(name, current_count, effective_cap)
     role = _faculty_role(name)
     # Dire-need seniors come last: they are only allotted duties once every
     # other eligible teacher has already been considered.
     role_rank = 1 if role == "senior" else 0
     # Regular senior professors still get morning priority.
-    senior_morning = is_senior(name) and role == "regular"
+    senior_morning = (is_senior(name) or _teacher_category(name) == "professor") and role == "regular"
     # Seniors first in the morning, non-seniors first in the afternoon.
-    senior_priority = 0 if senior_morning == context["is_morning"] else 1
+    senior_priority = 0 if senior_morning == context.get("is_morning", False) else 1
+
+    # Soft 2-duties/day balance rule: prioritize teachers whose projected duties today
+    # (already assigned today + remaining own-subject duties later today) are under 2.
+    # Falls back to >=2 only when all eligible <2/day teachers are exhausted/busy.
+    daily_load = (projected_daily_duties or {}).get(normalized, 0)
+    daily_over_cap = 1 if daily_load >= 2 else 0
+
+    # Total workload includes both expected own-subject duties and extra duties assigned so far.
+    # Prioritizes teachers whose overall total duties is lower to balance total workload evenly.
+    own_count = (expected_own_duties or {}).get(normalized, 0)
+    total_duties = own_count + current_count
+
     return (
         role_rank,
+        daily_over_cap,
+        tier,
         senior_priority,
-        counts.get(normalized, 0),
+        total_duties,
+        daily_load,
+        current_count,
         normalized,
     )
 
@@ -812,6 +1030,9 @@ def _eligible_candidates(
     cap: int,
     all_duties: Optional[Iterable[dict]] = None,
     allow_ecr: bool = False,
+    allow_overflow: bool = False,
+    expected_own_duties: Optional[Dict[str, int]] = None,
+    projected_daily_duties: Optional[Dict[str, int]] = None,
 ) -> List[str]:
     """Return faculty eligible for an *extra* invigilation duty in this slot.
 
@@ -824,10 +1045,15 @@ def _eligible_candidates(
     """
     registry, _ = _faculty_registry()
     reserved_labs = _reserved_lab_teachers(context)
+    unavail_set = _unavailability_set()
+    slot_date = (context.get("slot") or {}).get("date", "")
+    slot_morning = bool(context.get("is_morning", False))
     duty_list = list(all_duties) if all_duties is not None else []
     candidates = []
     for normalized, name in registry.items():
         if normalized in used_this_slot:
+            continue
+        if _is_unavailable(name, slot_date, slot_morning, unavail_set):
             continue
         if normalized in reserved_labs:
             continue
@@ -836,19 +1062,33 @@ def _eligible_candidates(
             continue
         if role == "ecr" and not allow_ecr:
             continue
+        cat = _teacher_category(name)
+        if cat in {"visiting", "chairman"}:
+            continue
         if _is_own_subject(name, context.get("entries", [])):
             continue
-        if _cap_reached(name, duty_list, cap=_faculty_cap(name, cap)):
+        if not allow_overflow and _cap_reached(name, duty_list, cap=_faculty_cap(name, cap)):
             continue
         candidates.append(name)
-    candidates.sort(key=lambda name: _candidate_sort_key(name, counts, context))
+    candidates.sort(
+        key=lambda name: _candidate_sort_key(
+            name, counts, context,
+            allow_overflow=allow_overflow,
+            expected_own_duties=expected_own_duties,
+            projected_daily_duties=projected_daily_duties,
+        )
+    )
     return candidates
 
 
 # ---------------------------------------------------------------------------
 # Response enrichment and health reporting
 # ---------------------------------------------------------------------------
-def _enrich_duty(duty: dict, context: Optional[dict] = None) -> dict:
+def _enrich_duty(
+    duty: dict,
+    context: Optional[dict] = None,
+    ecr_by_date: Optional[Dict[str, dict]] = None,
+) -> dict:
     slot = (context or {}).get("slot") or store.get_time_slot(duty["slot_id"]) or {}
     room_source = store.get_room(duty["room_id"]) or {}
     plan_room = {}
@@ -880,6 +1120,8 @@ def _enrich_duty(duty: dict, context: Optional[dict] = None) -> dict:
         warnings.append("Senior professor assigned outside the preferred morning slots.")
     if duty.get("source") == "manual":
         warnings.append("Manual override: preserved during recalculation unless released.")
+    shift_key = "morning_ecr" if is_morning else "evening_ecr"
+    ecr_incharge = (ecr_by_date or {}).get(slot.get("date", ""), {}).get(shift_key, "—")
     return {
         **duty,
         "source": duty.get("source", "auto"),
@@ -894,6 +1136,7 @@ def _enrich_duty(duty: dict, context: Optional[dict] = None) -> dict:
         "slot_end_time": slot.get("end_time", ""),
         "slot_label": slot.get("label", ""),
         "slot_is_morning": is_morning,
+        "ecr_incharge": ecr_incharge,
         "room_name": room_source.get("name") or plan_room.get("room_name") or duty["room_id"],
         "room_type": room_source.get("room_type") or plan_room.get("room_type") or "hall",
         "required_invigilators": required,
@@ -934,8 +1177,21 @@ def _validate_roster(
     contexts: Dict[str, dict],
     cap: int,
     coverage_slot_ids: Optional[set] = None,
+    shift_ecr_by_key: Optional[Dict[Tuple[str, str], str]] = None,
 ) -> List[dict]:
     issues: List[dict] = []
+    unavail_set = _unavailability_set()
+    if shift_ecr_by_key is None:
+        try:
+            sched_rows = _compute_ecr_schedule(duties=duties)
+            shift_ecr_by_key = {
+                (row["date"], sh): row[f"{sh}_ecr"]
+                for row in sched_rows
+                for sh in ("morning", "evening")
+                if row.get(f"{sh}_ecr") and row.get(f"{sh}_ecr") != "—"
+            }
+        except Exception:
+            shift_ecr_by_key = {}
     by_slot: Dict[str, List[dict]] = defaultdict(list)
     for duty in duties:
         by_slot[duty["slot_id"]].append(duty)
@@ -955,6 +1211,8 @@ def _validate_roster(
         for message in _validate_duty(
             duty, context, duties, cap, ignore_id=duty["id"],
             require_known_faculty=False, require_room_capacity=True,
+            shift_ecr_by_key=shift_ecr_by_key,
+            unavail_set=unavail_set,
         ):
             issues.append(_issue("error", "invalid_duty", message, duty))
         duty_role = _faculty_role(duty.get("instructor", ""))
@@ -1019,9 +1277,9 @@ def _validate_roster(
         _total, counted = _duty_load(name, duties)
         if counted > effective_cap:
             issues.append(_issue(
-                "error", "cap_exceeded",
-                f"{name} has {counted} counted extra duties; the cap is "
-                f"{effective_cap}.",
+                "warning", "cap_exceeded_overflow",
+                f"{name} has {counted} counted extra duties (base quota is "
+                f"{effective_cap}) due to department quota overflow.",
                 instructor=name,
             ))
 
@@ -1057,7 +1315,17 @@ def _validate_roster(
     return unique
 
 
-def _slot_requirements(contexts: Dict[str, dict], duties: List[dict]) -> List[dict]:
+def _slot_requirements(
+    contexts: Dict[str, dict],
+    duties: List[dict],
+    ecr_by_date: Optional[Dict[str, dict]] = None,
+) -> List[dict]:
+    if ecr_by_date is None:
+        try:
+            sched = _compute_ecr_schedule(state=datesheet_state, duties=duties)
+            ecr_by_date = {r["date"]: r for r in sched}
+        except Exception:
+            ecr_by_date = {}
     by_room: Dict[Tuple[str, str], int] = defaultdict(int)
     for duty in duties:
         by_room[(duty["slot_id"], duty["room_id"])] += 1
@@ -1079,13 +1347,18 @@ def _slot_requirements(contexts: Dict[str, dict], duties: List[dict]) -> List[di
                 "lab_teachers": room.get("lab_teachers", []),
             })
         rooms.sort(key=lambda item: (0 if item["is_lab"] else 1, item["room_name"]))
+        is_morning = context.get("is_morning", False)
+        shift_key = "morning_ecr" if is_morning else "evening_ecr"
+        ecr_info = (ecr_by_date or {}).get(slot.get("date", ""), {})
+        ecr_incharge = ecr_info.get(shift_key) or "—"
         result.append({
             "slot_id": slot_id,
             "date": slot.get("date", ""),
             "start_time": slot.get("start_time", ""),
             "end_time": slot.get("end_time", ""),
             "label": slot.get("label", ""),
-            "is_morning": context.get("is_morning", False),
+            "is_morning": is_morning,
+            "ecr_incharge": ecr_incharge,
             "error": context.get("error", ""),
             "rooms": rooms,
         })
@@ -1093,20 +1366,36 @@ def _slot_requirements(contexts: Dict[str, dict], duties: List[dict]) -> List[di
     return result
 
 
-def _faculty_workload(duties: List[dict], cap: int = MAX_EXTRA_DUTIES) -> List[dict]:
+def _faculty_workload(
+    duties: List[dict],
+    cap: int = MAX_EXTRA_DUTIES,
+    ecr_schedule: Optional[List[dict]] = None,
+) -> List[dict]:
     registry, courses = _faculty_registry()
     # Include any historical duty holder who may no longer have an assignment.
     for duty in duties:
         name = (duty.get("instructor") or "").strip()
         if name:
             registry.setdefault(normalize_name(name), name)
+
+    if ecr_schedule is None:
+        try:
+            ecr_schedule = _compute_ecr_schedule(state=datesheet_state, duties=duties)
+        except Exception:
+            ecr_schedule = []
+
+    ecr_shift_counts: Dict[str, int] = defaultdict(int)
+    for row in ecr_schedule or []:
+        for key in ("morning_ecr", "evening_ecr"):
+            m_name = (row.get(key) or "").strip()
+            if m_name and m_name != "—":
+                ecr_shift_counts[normalize_name(m_name)] += 1
+
     extra_counts = _extra_duty_counts(duties)
     own_counts: Dict[str, int] = defaultdict(int)
     ecr_rotation_counts: Dict[str, int] = defaultdict(int)
-    total_counts: Dict[str, int] = defaultdict(int)
     for duty in duties:
         normalized = normalize_name(duty.get("instructor", ""))
-        total_counts[normalized] += 1
         if duty.get("duty_type") == "ecr_rotation":
             ecr_rotation_counts[normalized] += 1
         elif not _duty_is_counted(duty):
@@ -1116,7 +1405,8 @@ def _faculty_workload(duties: List[dict], cap: int = MAX_EXTRA_DUTIES) -> List[d
         role = _faculty_role(name)
         extra = extra_counts.get(normalized, 0)
         own = own_counts.get(normalized, 0)
-        ecr_rotation = ecr_rotation_counts.get(normalized, 0)
+        ecr_rotation = max(ecr_shift_counts.get(normalized, 0), ecr_rotation_counts.get(normalized, 0))
+        total_duties_val = extra + own + ecr_rotation
         effective_cap = _faculty_cap(name, cap)
         if role == "no_duty":
             reason = (
@@ -1136,8 +1426,8 @@ def _faculty_workload(duties: List[dict], cap: int = MAX_EXTRA_DUTIES) -> List[d
             )
         elif role == "ecr":
             reason = (
-                "ECR relief staff: one rotation duty per slot (round-robin); "
-                "no ECR duty when their own paper runs in that slot."
+                "ECR Shift Incharge: shifts are balanced equally across all ECR members; "
+                "never takes room invigilation during an ECR shift and never takes ECR during own exams."
             )
         else:
             reason = ""
@@ -1156,7 +1446,7 @@ def _faculty_workload(duties: List[dict], cap: int = MAX_EXTRA_DUTIES) -> List[d
             "exemption_reason": reason,
             "max_duties": effective_cap,
             "courses": sorted(courses.get(normalized, set())),
-            "total_duties": total_counts.get(normalized, 0),
+            "total_duties": total_duties_val,
             "extra_duties": extra,
             "own_subject_duties": own,
             "ecr_rotation_duties": ecr_rotation,
@@ -1188,25 +1478,275 @@ def list_duties(slot_id: Optional[str] = None, instructor: Optional[str] = None)
     return enriched
 
 
+def _build_shift_ecr_assignments(
+    target_slots: List[dict],
+    current_state: dict,
+    preserved_manual: Optional[List[dict]] = None,
+    contexts: Optional[Dict[str, dict]] = None,
+) -> Dict[Tuple[str, str], str]:
+    """Computes a fair, balanced, alternating morning/evening shift ECR assignment.
+
+    Rulings enforced:
+    1. Anti-Same-Day Rule: A member assigned to the Morning shift on a date CANNOT be assigned to Evening on that same date.
+    2. Own-Exam Exclusion: An ECR member never takes ECR duty in a shift where their taught course exam runs.
+    3. Equal Workload & Alternating Rotation: Total ECR duties across all exam days are divided equally among available ECR members without favoritism.
+    """
+    registry_all, _ = _faculty_registry()
+    ecr_members = _ecr_rotation_order(registry_all)
+    if not ecr_members:
+        return {}
+
+    datesheet_entries = (current_state or {}).get("datesheet", [])
+
+    def _slot_entries(s):
+        if contexts and s["id"] in contexts:
+            return contexts[s["id"]].get("entries", [])
+        return [e for e in datesheet_entries if e.get("slot_id") == s["id"]]
+
+    # Group target slots by date and shift
+    slots_by_date: Dict[str, Dict[str, list]] = defaultdict(lambda: {"morning": [], "evening": []})
+    for s in sorted(target_slots, key=lambda s: (s.get("date", ""), s.get("start_time", ""))):
+        shift = "morning" if _is_morning(s) else "evening"
+        slots_by_date[s["date"]][shift].append(s)
+
+    assigned: Dict[Tuple[str, str], str] = {}
+    duties_count = {m: 0 for m in ecr_members}
+    slot_load = {m: 0 for m in ecr_members}
+    own_load = {m: 0 for m in ecr_members}
+    seen_own_slots = set()
+    for s in target_slots:
+        s_entries = _slot_entries(s)
+        for m in ecr_members:
+            if (m, s["id"]) not in seen_own_slots and _is_own_subject(m, s_entries):
+                own_load[m] += 1
+                seen_own_slots.add((m, s["id"]))
+    rot_order = {m: i for i, m in enumerate(ecr_members)}
+
+    # Account for explicit ECR shift overrides first, then any preserved manual ECR duties.
+    unavail_set = _unavailability_set()
+    for ov in database.list_ecr_shift_overrides():
+        ov_date = (ov.get("exam_date") or "").strip()
+        ov_shift = (ov.get("shift") or "").strip().lower()
+        ov_inst = _canonical_faculty_name(ov.get("instructor", ""), registry_all) or ov.get("instructor", "")
+        s_key = (ov_date, ov_shift)
+        if ov_date in slots_by_date and ov_inst:
+            assigned[s_key] = ov_inst
+            if ov_inst in duties_count:
+                duties_count[ov_inst] += 1
+                slot_load[ov_inst] += len(slots_by_date[ov_date].get(ov_shift, []))
+
+    if preserved_manual:
+        for d in preserved_manual:
+            if d.get("source") == "manual" and (d.get("duty_type") == "ecr_rotation" or _faculty_role(d.get("instructor", "")) == "ecr"):
+                slot = store.get_time_slot(d.get("slot_id", ""))
+                inst = d.get("instructor", "")
+                if slot and inst:
+                    shift = "morning" if _is_morning(slot) else "evening"
+                    s_key = (slot["date"], shift)
+                    if s_key not in assigned:
+                        assigned[s_key] = inst
+                        if inst in duties_count:
+                            duties_count[inst] += 1
+                            slot_load[inst] += len(slots_by_date[slot["date"]][shift])
+
+    last_assigned_idx = -1
+    for date_str in sorted(slots_by_date.keys()):
+        shifts = slots_by_date[date_str]
+        m_slots = shifts["morning"]
+        e_slots = shifts["evening"]
+
+        m_key = (date_str, "morning")
+        e_key = (date_str, "evening")
+
+        m_manual = assigned.get(m_key)
+        e_manual = assigned.get(e_key)
+
+        m_entries = [e for s in m_slots for e in _slot_entries(s)]
+        e_entries = [e for s in e_slots for e in _slot_entries(s)]
+
+        m_free = [
+            m for m in ecr_members
+            if not _is_own_subject(m, m_entries) and not _is_unavailable(m, date_str, True, unavail_set)
+        ] if m_slots else []
+        e_free = [
+            m for m in ecr_members
+            if not _is_own_subject(m, e_entries) and not _is_unavailable(m, date_str, False, unavail_set)
+        ] if e_slots else []
+
+        def _single_score(member, add_slots):
+            return (
+                duties_count[member],
+                slot_load[member] + add_slots,
+                duties_count[member] + own_load[member],
+                (rot_order[member] - last_assigned_idx) % len(ecr_members),
+            )
+
+        if m_slots and e_slots:
+            if m_manual and e_manual:
+                continue
+            elif m_manual:
+                eligible_e = [e for e in e_free if e != m_manual] or [e for e in ecr_members if e != m_manual]
+                eligible_e.sort(key=lambda e: _single_score(e, len(e_slots)))
+                if eligible_e:
+                    chosen = eligible_e[0]
+                    assigned[e_key] = chosen
+                    duties_count[chosen] += 1
+                    slot_load[chosen] += len(e_slots)
+                    last_assigned_idx = rot_order[chosen]
+            elif e_manual:
+                eligible_m = [m for m in m_free if m != e_manual] or [m for m in ecr_members if m != e_manual]
+                eligible_m.sort(key=lambda m: _single_score(m, len(m_slots)))
+                if eligible_m:
+                    chosen = eligible_m[0]
+                    assigned[m_key] = chosen
+                    duties_count[chosen] += 1
+                    slot_load[chosen] += len(m_slots)
+                    last_assigned_idx = rot_order[chosen]
+            else:
+                # Both shifts need assignment on this date: strictly ensure morning != evening
+                valid_pairs = [(m, e) for m in m_free for e in e_free if m != e]
+                if not valid_pairs:
+                    valid_pairs = [(m, e) for m in ecr_members for e in ecr_members if m != e]
+
+                if valid_pairs:
+                    def pair_score(p):
+                        m, e = p
+                        m_pen = 100 if m not in m_free else 0
+                        e_pen = 100 if e not in e_free else 0
+                        peak_shifts = max(duties_count[m] + 1, duties_count[e] + 1)
+                        peak_slots = max(slot_load[m] + len(m_slots), slot_load[e] + len(e_slots))
+                        peak_overall = max(duties_count[m] + 1 + own_load[m], duties_count[e] + 1 + own_load[e])
+                        total_shifts = duties_count[m] + duties_count[e]
+                        total_slots = slot_load[m] + slot_load[e]
+                        rot_step = ((rot_order[m] - last_assigned_idx) % len(ecr_members))
+                        return (m_pen + e_pen, peak_shifts, peak_slots, total_shifts, peak_overall, total_slots, rot_step)
+
+                    valid_pairs.sort(key=pair_score)
+                    m_chosen, e_chosen = valid_pairs[0]
+                    assigned[m_key] = m_chosen
+                    assigned[e_key] = e_chosen
+                    duties_count[m_chosen] += 1
+                    duties_count[e_chosen] += 1
+                    slot_load[m_chosen] += len(m_slots)
+                    slot_load[e_chosen] += len(e_slots)
+                    last_assigned_idx = rot_order[e_chosen]
+        elif m_slots:
+            if not m_manual and m_free:
+                m_free.sort(key=lambda m: _single_score(m, len(m_slots)))
+                chosen = m_free[0]
+                assigned[m_key] = chosen
+                duties_count[chosen] += 1
+                slot_load[chosen] += len(m_slots)
+                last_assigned_idx = rot_order[chosen]
+        elif e_slots:
+            if not e_manual and e_free:
+                e_free.sort(key=lambda e: _single_score(e, len(e_slots)))
+                chosen = e_free[0]
+                assigned[e_key] = chosen
+                duties_count[chosen] += 1
+                slot_load[chosen] += len(e_slots)
+                last_assigned_idx = rot_order[chosen]
+
+    return assigned
+
+
+def _compute_ecr_schedule(state: Optional[dict] = None, duties: Optional[List[dict]] = None) -> List[dict]:
+    """Return shift-based ECR rotation schedule for all active exam dates.
+    Each day has exactly 2 ECR duties:
+    - 1 for Morning shift (all morning slots)
+    - 1 for Evening shift (all evening slots)
+    """
+    current_state = state if state is not None else datesheet_state
+    if not current_state or not current_state.get("datesheet"):
+        return []
+    active_duties = duties if duties is not None else database.get_invigilation_duties()
+
+    all_slots = store.get_time_slots()
+    used_slot_ids = {e["slot_id"] for e in current_state.get("datesheet", [])}
+    active_slots = [s for s in all_slots if s["id"] in used_slot_ids]
+    active_slots.sort(key=lambda s: (s["date"], s["start_time"]))
+
+    slots_by_date: Dict[str, Dict[str, list]] = defaultdict(lambda: {"morning": [], "evening": []})
+    for s in active_slots:
+        shift = "morning" if _is_morning(s) else "evening"
+        slots_by_date[s["date"]][shift].append(s)
+
+    # Use the unified fair, anti-same-day assignment algorithm (respecting manual ECR overrides)
+    assigned = _build_shift_ecr_assignments(active_slots, current_state, preserved_manual=active_duties)
+    override_keys = {
+        ((ov.get("exam_date") or "").strip(), (ov.get("shift") or "").strip().lower())
+        for ov in database.list_ecr_shift_overrides()
+    }
+
+    schedule = []
+    for date_str in sorted(slots_by_date.keys()):
+        shifts_data = slots_by_date[date_str]
+        morning_slots = shifts_data["morning"]
+        evening_slots = shifts_data["evening"]
+
+        morning_ecr = assigned.get((date_str, "morning"), "—") if morning_slots else "—"
+        evening_ecr = assigned.get((date_str, "evening"), "—") if evening_slots else "—"
+
+        day_name = ""
+        try:
+            day_name = datetime.date.fromisoformat(date_str).strftime("%A")
+        except Exception:
+            pass
+
+        schedule.append({
+            "date": date_str,
+            "day": day_name,
+            "formatted_date": f"{date_str} ({day_name})" if day_name else date_str,
+            "morning_slots": [f"{s.get('label') or s['id']} ({s['start_time']} - {s['end_time']})" for s in morning_slots],
+            "evening_slots": [f"{s.get('label') or s['id']} ({s['start_time']} - {s['end_time']})" for s in evening_slots],
+            "morning_slots_count": len(morning_slots),
+            "evening_slots_count": len(evening_slots),
+            "morning_ecr": morning_ecr or "—",
+            "evening_ecr": evening_ecr or "—",
+            "morning_is_manual": (date_str, "morning") in override_keys,
+            "evening_is_manual": (date_str, "evening") in override_keys,
+            "relief_room": "Room 26",
+        })
+    return schedule
+
+
 def get_roster_summary() -> dict:
     """Return the complete roster, health issues, slot coverage, and workload."""
     state = datesheet_state
+    if not state.get("datesheet"):
+        saved = database.load_datesheet()
+        if saved and saved.get("status") == "PUBLISHED":
+            datesheet_state.clear()
+            datesheet_state.update(saved)
+            state = datesheet_state
     duties = database.get_invigilation_duties()
     contexts: Dict[str, dict] = {}
     if state.get("status") == "PUBLISHED" and state.get("datesheet"):
         for slot in _selected_slots(state):
             contexts[slot["id"]] = _safe_context(slot, state)
-    issues = _validate_roster(duties, contexts, MAX_EXTRA_DUTIES)
-    enriched = [_enrich_duty(duty, contexts.get(duty["slot_id"])) for duty in duties]
+    ecr_sched = _compute_ecr_schedule(state, duties)
+    ecr_by_date = {row["date"]: row for row in ecr_sched}
+    shift_ecr_by_key = {
+        (row["date"], sh): row[f"{sh}_ecr"]
+        for row in ecr_sched
+        for sh in ("morning", "evening")
+        if row.get(f"{sh}_ecr") and row.get(f"{sh}_ecr") != "—"
+    }
+    issues = _validate_roster(duties, contexts, MAX_EXTRA_DUTIES, shift_ecr_by_key=shift_ecr_by_key)
+    enriched = [_enrich_duty(duty, contexts.get(duty["slot_id"]), ecr_by_date) for duty in duties]
     enriched.sort(key=lambda duty: (
         duty.get("slot_date", ""), duty.get("slot_start_time", ""),
         duty.get("room_name", ""), normalize_name(duty.get("instructor", "")),
     ))
-    slots = _slot_requirements(contexts, duties)
-    faculty = _faculty_workload(duties)
-    own_subject_count = sum(1 for duty in duties if not _duty_is_counted(duty))
-    ecr_rotation_count = sum(1 for duty in duties if duty.get("duty_type") == "ecr_rotation")
-    extra_count = len(duties) - own_subject_count - ecr_rotation_count
+    slots = _slot_requirements(contexts, duties, ecr_by_date)
+    faculty = _faculty_workload(duties, ecr_schedule=ecr_sched)
+    own_subject_count = sum(1 for duty in duties if _duty_is_counted(duty) == False and duty.get("duty_type") != "ecr_rotation")
+    ecr_shift_count = sum(
+        1 for row in ecr_sched for key in ("morning_ecr", "evening_ecr")
+        if row.get(key) and row.get(key) != "—"
+    )
+    ecr_rotation_count = ecr_shift_count
+    extra_count = sum(1 for duty in duties if _duty_is_counted(duty))
     manual_count = sum(1 for duty in duties if duty.get("source") == "manual")
     auto_count = len(duties) - manual_count
     required_rooms = sum(len(slot["rooms"]) for slot in slots)
@@ -1221,11 +1761,72 @@ def get_roster_summary() -> dict:
     )
     errors = [issue for issue in issues if issue["severity"] == "error"]
     warnings = [issue for issue in issues if issue["severity"] == "warning"]
+
+    all_teachers = database.list_teachers()
+    extra_counts = _extra_duty_counts(duties)
+    own_counts: Dict[str, int] = defaultdict(int)
+    for d in duties:
+        if not _duty_is_counted(d) and d.get("duty_type") != "ecr_rotation":
+            own_counts[normalize_name(d.get("instructor", ""))] += 1
+
+    ecr_shift_counts: Dict[str, int] = defaultdict(int)
+    for row in ecr_sched:
+        for key in ("morning_ecr", "evening_ecr"):
+            m_name = (row.get(key) or "").strip()
+            if m_name and m_name != "—":
+                ecr_shift_counts[normalize_name(m_name)] += 1
+
+    teachers_summary = []
+    for t in all_teachers:
+        t_name = t.get("name", "")
+        t_norm = normalize_name(t_name)
+        role = _faculty_role(t_name)
+        base_cap = _faculty_base_cap(t_name)
+        eff_cap = _faculty_cap(t_name)
+        cat = _teacher_category(t_name)
+        extra = extra_counts.get(t_norm, 0)
+        own = own_counts.get(t_norm, 0)
+        ecr_dut = ecr_shift_counts.get(t_norm, 0)
+        teachers_summary.append({
+            "id": t.get("id"),
+            "name": t_name,
+            "designation": t.get("designation") or "Lecturer",
+            "department": t.get("department") or "Computer Science",
+            "email": t.get("email") or "",
+            "phone": t.get("phone") or "",
+            "category": cat,
+            "role": role,
+            "base_cap": base_cap,
+            "effective_cap": eff_cap,
+            "is_ecr": role == "ecr",
+            "is_visiting": role == "visiting" or cat == "visiting",
+            "is_chairman": role == "chairman" or cat == "chairman",
+            "extra_duties": extra,
+            "own_subject_duties": own,
+            "ecr_rotation_duties": ecr_dut,
+            "total_duties": extra + own + ecr_dut,
+            "remaining_extra_capacity": max(0, eff_cap - extra),
+        })
+    teachers_summary.sort(key=lambda item: (
+        0 if item["is_ecr"] else 1,
+        0 if item["category"] == "lecturer" else (
+            1 if item["category"] == "assistant" else (
+                2 if item["category"] == "associate" else (
+                    3 if item["category"] == "professor" else 4
+                )
+            )
+        ),
+        item["name"],
+    ))
+
     return {
         "datesheet_status": state.get("status", ""),
         "datesheet_version": state.get("version"),
         "duties": enriched,
         "faculty": faculty,
+        "teachers": teachers_summary,
+        "ecr_schedule": ecr_sched,
+        "unavailability": database.list_faculty_unavailability(),
         "issues": issues,
         "slots": slots,
         "stats": {
@@ -1262,7 +1863,16 @@ def get_roster_summary() -> dict:
 
 
 def get_faculty_workload() -> List[dict]:
-    return _faculty_workload(database.get_invigilation_duties())
+    state = datesheet_state
+    if not state.get("datesheet"):
+        saved = database.load_datesheet()
+        if saved and saved.get("status") == "PUBLISHED":
+            datesheet_state.clear()
+            datesheet_state.update(saved)
+            state = datesheet_state
+    duties = database.get_invigilation_duties()
+    ecr_sched = _compute_ecr_schedule(state, duties)
+    return _faculty_workload(duties, ecr_schedule=ecr_sched)
 
 
 def get_slot_requirements(slot_id: str) -> dict:
@@ -1447,6 +2057,255 @@ def delete_manual_duty(duty_id: str) -> dict:
         return {"deleted": True, "duty_id": duty_id}
 
 
+def swap_duties(source_duty_id: str, target_duty_id: str) -> dict:
+    """Atomically swap the instructors assigned to two existing duties after full rule validation."""
+    with _ROSTER_LOCK:
+        if source_duty_id == target_duty_id:
+            raise HTTPException(status_code=400, detail="Select two different duties to swap.")
+        d1 = database.get_invigilation_duty(source_duty_id)
+        d2 = database.get_invigilation_duty(target_duty_id)
+        if not d1 or not d2:
+            raise HTTPException(status_code=404, detail="One or both invigilation duties were not found.")
+        if normalize_name(d1.get("instructor", "")) == normalize_name(d2.get("instructor", "")):
+            raise HTTPException(status_code=400, detail="Both duties are already assigned to the same instructor.")
+
+        ctx1 = _context_for_duty(d1)
+        ctx2 = _context_for_duty(d2)
+        inst1_new = d2["instructor"]
+        inst2_new = d1["instructor"]
+        ts = _now()
+
+        own1 = _is_own_subject(inst1_new, ctx1["entries"])
+        own2 = _is_own_subject(inst2_new, ctx2["entries"])
+        upd1 = {
+            **d1,
+            "instructor": inst1_new,
+            "source": "manual",
+            "duty_type": "own_subject" if own1 else "extra",
+            "is_counted": 0 if own1 else 1,
+            "updated_at": ts,
+        }
+        upd2 = {
+            **d2,
+            "instructor": inst2_new,
+            "source": "manual",
+            "duty_type": "own_subject" if own2 else "extra",
+            "is_counted": 0 if own2 else 1,
+            "updated_at": ts,
+        }
+
+        all_duties = database.get_invigilation_duties()
+        simulated = [
+            upd1 if item["id"] == d1["id"] else (upd2 if item["id"] == d2["id"] else item)
+            for item in all_duties
+        ]
+        errors = _validate_duty(
+            upd1, ctx1, simulated, MAX_EXTRA_DUTIES,
+            ignore_id=d1["id"], require_known_faculty=True, require_room_capacity=True,
+        ) + _validate_duty(
+            upd2, ctx2, simulated, MAX_EXTRA_DUTIES,
+            ignore_id=d2["id"], require_known_faculty=True, require_room_capacity=True,
+        )
+        _raise_validation(errors)
+
+        database.update_invigilation_duty(d1["id"], upd1)
+        database.update_invigilation_duty(d2["id"], upd2)
+        return {
+            "swapped": True,
+            "duties": [_enrich_duty(upd1, ctx1), _enrich_duty(upd2, ctx2)],
+        }
+
+
+def _reconcile_ecr_shift_conflicts(exam_date: str, shift: str, ecr_member: str) -> None:
+    """Release any room duties held by the active ECR Shift Incharge and refill affected slots."""
+    target_is_morning = shift == "morning"
+    member_norm = normalize_name(ecr_member)
+    slot_map = {s["id"]: s for s in store.get_time_slots()}
+    affected_slots = set()
+    for d in database.get_invigilation_duties():
+        s = slot_map.get(d["slot_id"])
+        if not s or s.get("date") != exam_date:
+            continue
+        if _is_morning(s) != target_is_morning:
+            continue
+        if normalize_name(d.get("instructor", "")) == member_norm:
+            database.delete_invigilation_duty(d["id"])
+            affected_slots.add(s["id"])
+    if affected_slots:
+        generate_duties(slot_ids_filter=sorted(affected_slots), preserve_manual=True)
+
+
+def set_ecr_shift_override(exam_date: str, shift: str, instructor_input: str) -> dict:
+    """Manually assign a specific ECR member to Morning or Evening Control Room duty."""
+    with _ROSTER_LOCK:
+        state = _require_published_state()
+        shift_norm = (shift or "").strip().lower()
+        if shift_norm not in ("morning", "evening"):
+            raise HTTPException(status_code=400, detail="shift must be 'morning' or 'evening'.")
+        registry, _ = _faculty_registry()
+        canonical = _canonical_faculty_name(instructor_input, registry)
+        if not canonical or _faculty_role(canonical) != "ecr":
+            raise HTTPException(
+                status_code=400,
+                detail=f"'{instructor_input}' is not an active ECR role member.",
+            )
+
+        is_morning = shift_norm == "morning"
+        if _is_unavailable(canonical, exam_date, is_morning):
+            raise HTTPException(
+                status_code=422,
+                detail=f"{canonical} is marked unavailable on {exam_date} ({shift_norm}).",
+            )
+
+        # Check own-subject exam in this shift
+        shift_slots = [
+            s for s in _selected_slots(state)
+            if s.get("date") == exam_date and _is_morning(s) == is_morning
+        ]
+        if not shift_slots:
+            raise HTTPException(status_code=404, detail=f"No {shift_norm} slots scheduled on {exam_date}.")
+        shift_entries = [
+            e for e in state.get("datesheet", [])
+            if any(e.get("slot_id") == s["id"] for s in shift_slots)
+        ]
+        if _is_own_subject(canonical, shift_entries):
+            raise HTTPException(
+                status_code=422,
+                detail=f"{canonical} has their own subject exam in {exam_date} {shift_norm} and cannot take ECR duty.",
+            )
+
+        # Ensure morning != evening on same day
+        current_sched = _compute_ecr_schedule(state)
+        day_row = next((r for r in current_sched if r.get("date") == exam_date), None)
+        other_key = "evening_ecr" if is_morning else "morning_ecr"
+        if day_row and normalize_name(day_row.get(other_key, "")) == normalize_name(canonical):
+            raise HTTPException(
+                status_code=422,
+                detail=f"{canonical} is already assigned to the opposite shift on {exam_date}. Use Swap M/E to trade shifts.",
+            )
+
+        database.upsert_ecr_shift_override(exam_date, shift_norm, canonical, _now())
+        _reconcile_ecr_shift_conflicts(exam_date, shift_norm, canonical)
+        return {"updated": True, "exam_date": exam_date, "shift": shift_norm, "instructor": canonical}
+
+
+def swap_ecr_shifts(exam_date: str) -> dict:
+    """Swap Morning ECR <-> Evening ECR on a given date after validating own-exam & leave rules."""
+    with _ROSTER_LOCK:
+        state = _require_published_state()
+        current_sched = _compute_ecr_schedule(state)
+        day_row = next((r for r in current_sched if r.get("date") == exam_date), None)
+        if not day_row:
+            raise HTTPException(status_code=404, detail=f"No exam schedule found for {exam_date}.")
+        old_m = (day_row.get("morning_ecr") or "").strip()
+        old_e = (day_row.get("evening_ecr") or "").strip()
+        if not old_m or old_m == "—" or not old_e or old_e == "—":
+            raise HTTPException(
+                status_code=400,
+                detail="Both Morning and Evening shifts must have active ECR assignments to swap.",
+            )
+
+        new_m, new_e = old_e, old_m
+        unavail = _unavailability_set()
+        if _is_unavailable(new_m, exam_date, True, unavail):
+            raise HTTPException(status_code=422, detail=f"{new_m} is unavailable on {exam_date} Morning.")
+        if _is_unavailable(new_e, exam_date, False, unavail):
+            raise HTTPException(status_code=422, detail=f"{new_e} is unavailable on {exam_date} Evening.")
+
+        slots_for_date = [s for s in _selected_slots(state) if s.get("date") == exam_date]
+        m_ids = {s["id"] for s in slots_for_date if _is_morning(s)}
+        e_ids = {s["id"] for s in slots_for_date if not _is_morning(s)}
+        ds = state.get("datesheet", [])
+        if _is_own_subject(new_m, [e for e in ds if e.get("slot_id") in m_ids]):
+            raise HTTPException(status_code=422, detail=f"Cannot swap: {new_m} has own exam in {exam_date} Morning.")
+        if _is_own_subject(new_e, [e for e in ds if e.get("slot_id") in e_ids]):
+            raise HTTPException(status_code=422, detail=f"Cannot swap: {new_e} has own exam in {exam_date} Evening.")
+
+        ts = _now()
+        database.upsert_ecr_shift_override(exam_date, "morning", new_m, ts)
+        database.upsert_ecr_shift_override(exam_date, "evening", new_e, ts)
+        _reconcile_ecr_shift_conflicts(exam_date, "morning", new_m)
+        _reconcile_ecr_shift_conflicts(exam_date, "evening", new_e)
+        return {"swapped": True, "exam_date": exam_date, "morning_ecr": new_m, "evening_ecr": new_e}
+
+
+def clear_ecr_shift_override(exam_date: str, shift: str) -> dict:
+    """Clear a manual ECR shift override so the slot returns to balanced auto-rotation."""
+    with _ROSTER_LOCK:
+        shift_norm = (shift or "").strip().lower()
+        if shift_norm not in ("morning", "evening"):
+            raise HTTPException(status_code=400, detail="shift must be 'morning' or 'evening'.")
+        database.delete_ecr_shift_override(exam_date, shift_norm)
+        return {"cleared": True, "exam_date": exam_date, "shift": shift_norm}
+
+
+def add_faculty_unavailability(payload: dict) -> dict:
+    """Mark a teacher unavailable on a date (all/morning/evening) and optionally reassign affected duties."""
+    with _ROSTER_LOCK:
+        registry, _ = _faculty_registry()
+        raw_inst = (payload.get("instructor") or "").strip()
+        canonical = _canonical_faculty_name(raw_inst, registry)
+        if not canonical:
+            raise HTTPException(status_code=400, detail=f"'{raw_inst}' is not a registered faculty member.")
+        exam_date = (payload.get("exam_date") or "").strip()
+        shift = (payload.get("shift") or "all").strip().lower()
+        reason = (payload.get("reason") or "").strip()
+        auto_reassign = bool(payload.get("auto_reassign", True))
+        if not exam_date:
+            raise HTTPException(status_code=400, detail="exam_date is required.")
+        if shift not in ("all", "morning", "evening"):
+            raise HTTPException(status_code=400, detail="shift must be 'all', 'morning', or 'evening'.")
+
+        entry = database.upsert_faculty_unavailability({
+            "id": str(uuid.uuid4()),
+            "instructor": canonical,
+            "exam_date": exam_date,
+            "shift": shift,
+            "reason": reason,
+            "created_at": _now(),
+        })
+
+        inst_norm = normalize_name(canonical)
+        for ov in database.list_ecr_shift_overrides():
+            if ov.get("exam_date") == exam_date and normalize_name(ov.get("instructor", "")) == inst_norm:
+                if shift in ("all", ov.get("shift")):
+                    database.delete_ecr_shift_override(exam_date, ov["shift"])
+
+        reassigned_slots = 0
+        released_count = 0
+        if auto_reassign and datesheet_state.get("status") == "PUBLISHED":
+            slot_map = {s["id"]: s for s in store.get_time_slots()}
+            affected_slots = set()
+            for d in database.get_invigilation_duties():
+                if normalize_name(d.get("instructor", "")) != inst_norm:
+                    continue
+                s = slot_map.get(d["slot_id"])
+                if not s or s.get("date") != exam_date:
+                    continue
+                s_shift = "morning" if _is_morning(s) else "evening"
+                if shift in ("all", s_shift):
+                    database.delete_invigilation_duty(d["id"])
+                    affected_slots.add(s["id"])
+                    released_count += 1
+            if affected_slots:
+                generate_duties(slot_ids_filter=sorted(affected_slots), preserve_manual=True)
+                reassigned_slots = len(affected_slots)
+
+        return {
+            "entry": entry,
+            "released_duties": released_count,
+            "reassigned_slots": reassigned_slots,
+        }
+
+
+def remove_faculty_unavailability(entry_id: str) -> dict:
+    with _ROSTER_LOCK:
+        deleted = database.delete_faculty_unavailability(entry_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Unavailability record not found.")
+        return {"deleted": True, "id": entry_id}
+
+
 # ---------------------------------------------------------------------------
 # Generation and recalculation
 # ---------------------------------------------------------------------------
@@ -1502,7 +2361,10 @@ def generate_duties(
         existing = database.get_invigilation_duties()
         retained: List[dict] = []
         preserved_manual: List[dict] = []
+        active_slot_ids = {slot["id"] for slot in _selected_slots(state)}
         for duty in existing:
+            if duty["slot_id"] not in active_slot_ids:
+                continue
             if duty["slot_id"] not in target_ids:
                 retained.append(duty)
             elif preserve_manual and duty.get("source") == "manual":
@@ -1594,11 +2456,35 @@ def generate_duties(
                         member_norms.index(normalized_last) + 1
                     ) % len(ecr_members)
 
-        for slot in target_slots:
+        # Shift-based ECR assignment: 1 morning ECR, 1 evening ECR per exam date.
+        # Enforces anti-same-day duty (morning != evening on same date), skips own exams, balances workload equally.
+        assigned_ecr_by_shift = _build_shift_ecr_assignments(
+            target_slots, state, preserved_manual=preserved_manual, contexts=contexts
+        )
+        expected_own_duties = _precompute_expected_own_duties(target_slots, contexts)
+        expected_own_by_slot = _precompute_expected_own_by_slot(target_slots, contexts)
+
+        # Precompute date lookup for all known slots so retained/manual duties count toward daily totals.
+        slot_date_by_id = {s["id"]: s.get("date", "") for s in store.get_time_slots()}
+        unavail_set = _unavailability_set()
+        daily_assigned_counts: Dict[Tuple[str, str], int] = defaultdict(int)
+        for d in working:
+            d_date = slot_date_by_id.get(d.get("slot_id", ""), "")
+            norm_inst = normalize_name(d.get("instructor", ""))
+            if d_date and norm_inst:
+                daily_assigned_counts[(norm_inst, d_date)] += 1
+
+        for slot_pos, slot in enumerate(target_slots):
             context = contexts[slot["id"]]
             slot_id = slot["id"]
+            slot_date = slot.get("date", "")
+            slot_shift = "morning" if _is_morning(slot) else "evening"
+            shift_ecr_member = assigned_ecr_by_shift.get((slot_date, slot_shift))
             slot_duties = [duty for duty in working if duty["slot_id"] == slot_id]
-            slot_used = used_by_slot[slot_id]
+            slot_used = set(used_by_slot[slot_id])
+            if shift_ecr_member:
+                # Active ECR Shift Incharge works in the Control Room and never invigilates rooms/labs in that shift.
+                slot_used.add(normalize_name(shift_ecr_member))
             rooms = sorted(
                 context["rooms"],
                 key=lambda room: (0 if room["is_lab"] else 1, room["room_name"]),
@@ -1629,37 +2515,54 @@ def generate_duties(
                 working.append(duty)
                 slot_duties.append(duty)
                 new_duties.append(duty)
-                slot_used.add(normalize_name(instructor))
+                norm_inst = normalize_name(instructor)
+                slot_used.add(norm_inst)
+                if slot_date and norm_inst:
+                    daily_assigned_counts[(norm_inst, slot_date)] += 1
                 if counted:
-                    counts[normalize_name(instructor)] = (
-                        counts.get(normalize_name(instructor), 0) + 1
-                    )
+                    counts[norm_inst] = counts.get(norm_inst, 0) + 1
+
+            def _projected_daily_map() -> Dict[str, int]:
+                proj: Dict[str, int] = {}
+                for (norm_inst, d_date), cnt in daily_assigned_counts.items():
+                    if d_date == slot_date:
+                        proj[norm_inst] = proj.get(norm_inst, 0) + cnt
+                for later_slot in target_slots[slot_pos + 1:]:
+                    if later_slot.get("date") != slot_date:
+                        continue
+                    for norm_inst, own_cnt in (expected_own_by_slot.get(later_slot["id"]) or {}).items():
+                        proj[norm_inst] = proj.get(norm_inst, 0) + own_cnt
+                return proj
 
             # ---- Phase 1: labs -------------------------------------------
-            # Reserve the lab's own course instructor before filling halls.
-            # A split lab paper may use the same instructor in several lab
-            # rooms, but that instructor cannot also cover a hall.
+            # Place the lab's course instructor in at most one lab room when free;
+            # split labs or unavailable instructors fall through to Phase 4 extra duties.
             for room in rooms:
-                if not room["is_lab"] or not room.get("lab_teachers"):
+                if not room["is_lab"]:
                     continue
                 missing = _room_missing(room)
                 if missing <= 0:
                     continue
-                lab_teacher = room["lab_teachers"][0]
-                if _instructor_used_in_hall(slot_duties, context, lab_teacher):
-                    raise HTTPException(
-                        status_code=422,
-                        detail=(
-                            f"Lab {room['room_name']} in slot {slot_id} requires its "
-                            f"course instructor ({', '.join(room['lab_teachers'])}), "
-                            "but that instructor is already assigned to a hall in this slot."
-                        ),
-                    )
+                lab_teachers = _lab_invigilators_for_room(room)
+                if not lab_teachers:
+                    continue
+                cand = next(
+                    (
+                        t for t in lab_teachers
+                        if normalize_name(t) not in slot_used
+                        and not _is_unavailable(t, slot_date, _is_morning(slot), unavail_set)
+                    ),
+                    None,
+                )
+                if not cand:
+                    continue
                 duty = _make_duty(
-                    slot_id, room["room_id"], lab_teacher,
+                    slot_id, room["room_id"], cand,
                     context["entries"], source="auto",
                 )
-                _append_duty(duty, lab_teacher, False)
+                duty["duty_type"] = "own_subject"
+                duty["is_counted"] = 0
+                _append_duty(duty, cand, False)
 
             # ---- Phase 2: own-subject hall placement ---------------------
             # A teacher whose paper runs must be in the hall seating their
@@ -1677,6 +2580,8 @@ def generate_duties(
                     if target_room_id != room["room_id"]:
                         continue
                     if normalize_name(teacher) in slot_used:
+                        continue
+                    if _is_unavailable(teacher, slot_date, _is_morning(slot), unavail_set):
                         continue
                     if _faculty_role(teacher) == "no_duty":
                         continue
@@ -1706,6 +2611,8 @@ def generate_duties(
                     normalized_teacher = normalize_name(room_teacher)
                     if normalized_teacher in slot_used:
                         continue
+                    if _is_unavailable(room_teacher, slot_date, _is_morning(slot), unavail_set):
+                        continue
                     if _faculty_role(room_teacher) == "no_duty":
                         continue
                     if not _is_own_subject(room_teacher, context["entries"]):
@@ -1717,73 +2624,29 @@ def generate_duties(
                     _append_duty(duty, room_teacher, False)
                     missing -= 1
 
-            # ---- Phase 3: ECR relief rotation ----------------------------
-            # Exactly one ECR teacher per slot, cycling round-robin in the
-            # order the rulings list them; a member with their own paper in
-            # the slot never takes ECR duty.  The relief posting lands in the
-            # busiest hall still missing an invigilator so its course teacher
-            # can be relieved to visit other rooms.  Rotation duties are
-            # exempt from the extra-duty cap.
-            if ecr_members:
-                slot_ecr_norms = {
-                    normalize_name(duty["instructor"]) for duty in slot_duties
-                    if _faculty_role(duty["instructor"]) == "ecr"
-                    and duty.get("duty_type") in ("extra", "ecr_rotation")
-                }
-                if slot_ecr_norms:
-                    # A manual ECR duty already occupies this slot's turn;
-                    # the rotation resumes after that member.
-                    member_norms = [normalize_name(member) for member in ecr_members]
-                    indexes = [
-                        member_norms.index(normalized)
-                        for normalized in slot_ecr_norms
-                        if normalized in member_norms
-                    ]
-                    if indexes:
-                        ecr_state["pos"] = (max(indexes) + 1) % len(ecr_members)
-                else:
-                    relief_room = _ecr_relief_room(context, slot_duties)
-                    if relief_room is not None:
-                        for offset in range(len(ecr_members)):
-                            index = (ecr_state["pos"] + offset) % len(ecr_members)
-                            member = ecr_members[index]
-                            normalized_member = normalize_name(member)
-                            if normalized_member in slot_used:
-                                continue
-                            if normalized_member in reserved_labs:
-                                continue
-                            # Own paper -> no ECR duty in that slot.
-                            if _is_own_subject(member, context["entries"]):
-                                continue
-                            duty = _make_duty(
-                                slot_id, relief_room["room_id"], member,
-                                context["entries"], source="auto",
-                                notes="ECR rotation relief duty.",
-                            )
-                            duty["duty_type"] = "ecr_rotation"
-                            duty["is_counted"] = 0
-                            _append_duty(duty, member, False)
-                            ecr_state["pos"] = (index + 1) % len(ecr_members)
-                            break
+            # ---- Phase 3: ECR Shift Incharge Isolation ----------------
+            # Active ECR Shift Incharge covers the Control Room (ECR) for the entire shift
+            # and does not hold any hall/lab invigilation duty during that same shift.
 
-            # ---- Phase 4: generic fill -----------------------------------
-            # Regular faculty first (senior professors prioritised for
-            # morning slots), dire-need seniors last, and an ECR member only
-            # as a last resort when the slot has no rotation duty yet.
+            # ---- Phase 4: generic fill (Tiered Priority with Overflow) ---
             for room in rooms:
-                if room["is_lab"]:
-                    continue
                 missing = _room_missing(room)
                 for _ in range(missing):
-                    slot_has_ecr = any(
-                        _faculty_role(duty["instructor"]) == "ecr"
-                        and duty.get("duty_type") in ("extra", "ecr_rotation")
-                        for duty in slot_duties
-                    )
+                    proj_daily = _projected_daily_map()
                     candidates = _eligible_candidates(
                         context, slot_used, counts, cap,
-                        all_duties=working, allow_ecr=not slot_has_ecr,
+                        all_duties=working, allow_ecr=False, allow_overflow=False,
+                        expected_own_duties=expected_own_duties,
+                        projected_daily_duties=proj_daily,
                     )
+                    if not candidates:
+                        # Department quota overflow fallback: Lecturers +1 first, Assistant +1, etc.
+                        candidates = _eligible_candidates(
+                            context, slot_used, counts, cap,
+                            all_duties=working, allow_ecr=False, allow_overflow=True,
+                            expected_own_duties=expected_own_duties,
+                            projected_daily_duties=proj_daily,
+                        )
                     if not candidates:
                         raise HTTPException(
                             status_code=422,
@@ -1802,8 +2665,17 @@ def generate_duties(
                     )
                     _append_duty(duty, instructor, True)
 
+        ecr_sched = _compute_ecr_schedule(state, working)
+        shift_ecr_by_key = {
+            (row["date"], sh): row[f"{sh}_ecr"]
+            for row in ecr_sched
+            for sh in ("morning", "evening")
+            if row.get(f"{sh}_ecr") and row.get(f"{sh}_ecr") != "—"
+        }
         issues = _validate_roster(
-            working, validation_contexts, cap, coverage_slot_ids=target_ids,
+            working, validation_contexts, cap,
+            coverage_slot_ids=target_ids,
+            shift_ecr_by_key=shift_ecr_by_key,
         )
         hard_errors = [issue for issue in issues if issue["severity"] == "error"]
         if hard_errors:
@@ -1822,7 +2694,8 @@ def generate_duties(
             "preserved_manual_count": len(preserved_manual),
             "released_manual_count": len(released_manual),
             "ecr_rotation_count": sum(
-                1 for duty in new_duties if duty.get("duty_type") == "ecr_rotation"
+                1 for row in ecr_sched for key in ("morning_ecr", "evening_ecr")
+                if row.get(key) and row.get(key) != "—"
             ),
             "duties": enriched_new,
             "extra_duty_cap": cap,
@@ -1973,3 +2846,193 @@ def delete_faculty_policy(instructor: str) -> dict:
             "default rules."
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# PDF Export Builders
+# ---------------------------------------------------------------------------
+def _extract_room_papers_info(plan_room: dict) -> str:
+    """Format seated papers/courses and student counts inside a room from its seating sheet."""
+    sheet = plan_room.get("seating_sheet") or {}
+    columns = sheet.get("columns") or []
+    counts: Dict[str, int] = defaultdict(int)
+    order: List[str] = []
+    for col in columns:
+        cell_papers = col.get("cell_papers") or []
+        cell_teachers = col.get("cell_teachers") or []
+        roll_nos = col.get("roll_nos") or []
+        if cell_papers:
+            for idx, r in enumerate(roll_nos):
+                r_str = str(r or "").strip()
+                if not r_str or r_str.lower() == "buffer":
+                    continue
+                cp = (cell_papers[idx] if idx < len(cell_papers) else "").strip()
+                if not cp or cp.lower() == "buffer":
+                    continue
+                ct = (cell_teachers[idx] if idx < len(cell_teachers) else "").strip()
+                lbl = f"{cp} - {ct}" if ct else cp
+                if lbl not in counts:
+                    order.append(lbl)
+                counts[lbl] += 1
+        else:
+            label = (col.get("paper_header") or col.get("paper") or "").strip()
+            if not label or "vacant" in label.lower():
+                continue
+            seated = sum(
+                1 for r in roll_nos
+                if r and str(r).strip() and str(r).strip().lower() != "buffer"
+            )
+            if seated <= 0:
+                continue
+            if label not in counts:
+                order.append(label)
+            counts[label] += seated
+    if order:
+        return "; ".join(f"{lbl} ({counts[lbl]})" for lbl in order)
+    col_papers = [p for p in (plan_room.get("column_papers") or []) if p]
+    return ", ".join(dict.fromkeys(col_papers)) or "-"
+
+
+def _build_room_meta_map(roster_slots: List[dict]) -> Dict[Tuple[str, str], dict]:
+    """Return {(slot_id, room_id): {'papers_text': ..., 'seated': ..., 'capacity': ...}}."""
+    meta: Dict[Tuple[str, str], dict] = {}
+    for slot in roster_slots:
+        sid = slot.get("slot_id")
+        if not sid:
+            continue
+        try:
+            plan = resolve_seating_plan(sid)
+        except Exception:
+            continue
+        for rm in plan.get("rooms", []) or []:
+            if (rm.get("seated") or 0) <= 0:
+                continue
+            rid = rm.get("room_id")
+            if not rid:
+                continue
+            meta[(sid, rid)] = {
+                "papers_text": _extract_room_papers_info(rm),
+                "seated": rm.get("seated") or 0,
+                "capacity": rm.get("capacity") or 0,
+            }
+    return meta
+
+
+def _prepare_daily_summary_days() -> list:
+    roster = get_roster_summary()
+    roster_slots = roster.get("slots") or []
+    duties = roster.get("duties") or []
+    ecr_by_date = {row["date"]: row for row in (roster.get("ecr_schedule") or [])}
+    room_meta = _build_room_meta_map(roster_slots)
+
+    role_tags = {
+        "own_subject": "Own",
+        "extra": "Extra",
+        "ecr_rotation": "ECR",
+    }
+    duties_by_slot_room: Dict[Tuple[str, str], List[str]] = defaultdict(list)
+    for d in duties:
+        tag = role_tags.get(d.get("duty_type", ""), "")
+        inst = d.get("instructor", "")
+        if inst:
+            label = f"{inst} ({tag})" if tag else inst
+            duties_by_slot_room[(d.get("slot_id", ""), d.get("room_id", ""))].append(label)
+
+    days_map: Dict[str, dict] = {}
+    for slot in roster_slots:
+        d_str = slot.get("date", "")
+        ecr_info = ecr_by_date.get(d_str, {})
+        day_entry = days_map.setdefault(d_str, {
+            "date": d_str,
+            "morning_ecr": ecr_info.get("morning_ecr") or "-",
+            "evening_ecr": ecr_info.get("evening_ecr") or "-",
+            "slots": [],
+        })
+        rooms_out = []
+        for rm in slot.get("rooms") or []:
+            sid = slot["slot_id"]
+            rid = rm["room_id"]
+            meta = room_meta.get((sid, rid), {})
+            rooms_out.append({
+                "room_id": rid,
+                "room_name": rm.get("room_name") or rid,
+                "seated": meta.get("seated", 0),
+                "capacity": meta.get("capacity", 0),
+                "papers_text": meta.get("papers_text", "-"),
+                "invigilators": duties_by_slot_room.get((sid, rid), []),
+            })
+        day_entry["slots"].append({
+            "slot_id": slot["slot_id"],
+            "start_time": slot.get("start_time", ""),
+            "end_time": slot.get("end_time", ""),
+            "is_morning": slot.get("is_morning", True),
+            "ecr_incharge": slot.get("ecr_incharge") or "-",
+            "rooms": rooms_out,
+        })
+
+    return [days_map[d] for d in sorted(days_map.keys())]
+
+
+def compile_daily_summary_pdf_buffer():
+    from exports import daily_exam_summary_pdf
+
+    return daily_exam_summary_pdf(_prepare_daily_summary_days())
+
+
+def compile_daily_summary_xlsx_buffer():
+    from exports import daily_exam_summary_xlsx
+
+    return daily_exam_summary_xlsx(_prepare_daily_summary_days())
+
+
+def compile_workload_ecr_pdf_buffer():
+    from exports import workload_and_ecr_pdf
+
+    roster = get_roster_summary()
+    return workload_and_ecr_pdf(
+        roster.get("faculty") or [],
+        roster.get("ecr_schedule") or [],
+        stats=roster.get("stats") or {},
+    )
+
+
+def compile_workload_ecr_xlsx_buffer():
+    from exports import workload_and_ecr_xlsx
+
+    roster = get_roster_summary()
+    return workload_and_ecr_xlsx(
+        roster.get("faculty") or [],
+        roster.get("ecr_schedule") or [],
+        stats=roster.get("stats") or {},
+    )
+
+
+def compile_faculty_schedules_pdf_buffer():
+    from exports import faculty_schedules_pdf
+
+    roster = get_roster_summary()
+    roster_slots = roster.get("slots") or []
+    room_meta = _build_room_meta_map(roster_slots)
+    room_papers_map = {k: v["papers_text"] for k, v in room_meta.items()}
+    return faculty_schedules_pdf(
+        roster.get("faculty") or [],
+        roster.get("duties") or [],
+        roster.get("ecr_schedule") or [],
+        room_papers_map=room_papers_map,
+    )
+
+
+def compile_faculty_schedules_xlsx_buffer():
+    from exports import faculty_schedules_xlsx
+
+    roster = get_roster_summary()
+    roster_slots = roster.get("slots") or []
+    room_meta = _build_room_meta_map(roster_slots)
+    room_papers_map = {k: v["papers_text"] for k, v in room_meta.items()}
+    return faculty_schedules_xlsx(
+        roster.get("faculty") or [],
+        roster.get("duties") or [],
+        roster.get("ecr_schedule") or [],
+        room_papers_map=room_papers_map,
+    )
+

@@ -31,13 +31,46 @@ export const examOpsService = {
     }),
   createDuty: (data) => http.post('/invigilation/duties', data),
   updateDuty: (id, data) => http.patch(`/invigilation/duties/${encodeURIComponent(id)}`, data),
+  swapDuties: (sourceDutyId, targetDutyId) =>
+    http.post('/invigilation/duties/swap', {
+      source_duty_id: sourceDutyId,
+      target_duty_id: targetDutyId,
+    }),
   deleteDuty: (id) => http.delete(`/invigilation/duties/${encodeURIComponent(id)}`),
+
+  // Manual ECR shift overrides & swaps
+  setEcrShiftOverride: (examDate, shift, instructor) =>
+    http.post('/invigilation/ecr-overrides', {
+      exam_date: examDate,
+      shift,
+      instructor,
+    }),
+  swapEcrShifts: (examDate) =>
+    http.post('/invigilation/ecr-overrides/swap', { exam_date: examDate }),
+  clearEcrShiftOverride: (examDate, shift) =>
+    http.delete(
+      `/invigilation/ecr-overrides/${encodeURIComponent(examDate)}/${encodeURIComponent(shift)}`
+    ),
+
+  // Teacher leave / unavailability
+  listUnavailability: () => http.get('/invigilation/unavailability'),
+  addUnavailability: (data) => http.post('/invigilation/unavailability', data),
+  deleteUnavailability: (id) =>
+    http.delete(`/invigilation/unavailability/${encodeURIComponent(id)}`),
 
   // Faculty policy (roles, duty caps, admin-added teachers)
   getFacultyPolicy: () => http.get('/invigilation/faculty-policy'),
   saveFacultyPolicy: (data) => http.post('/invigilation/faculty-policy', data),
   deleteFacultyPolicy: (instructor) =>
     http.delete(`/invigilation/faculty-policy/${encodeURIComponent(instructor)}`),
+
+  // Invigilation & Exam Summary PDFs & Excel
+  getDailySummaryPdfUrl: () => '/api/invigilation/export/daily-summary.pdf',
+  getDailySummaryXlsxUrl: () => '/api/invigilation/export/daily-summary.xlsx',
+  getWorkloadEcrPdfUrl: () => '/api/invigilation/export/workload-ecr.pdf',
+  getWorkloadEcrXlsxUrl: () => '/api/invigilation/export/workload-ecr.xlsx',
+  getFacultySchedulesPdfUrl: () => '/api/invigilation/export/faculty-schedules.pdf',
+  getFacultySchedulesXlsxUrl: () => '/api/invigilation/export/faculty-schedules.xlsx',
 
   // UMC Reports
   getUMCReports: (params = {}) => {

@@ -18,6 +18,7 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
   const [formData, setFormData] = useState(defaultForm());
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [venueFilter, setVenueFilter] = useState(''); // '' | 'hall' | 'lab'
 
   const totalRegularCapacity = rooms.reduce((acc, r) => acc + Number(r.capacity || 0), 0);
   const totalReserve = rooms.reduce((acc, r) => acc + Number(r.reserve_capacity || 0), 0);
@@ -26,9 +27,39 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
     0
   );
 
-  const handleOpenAdd = () => {
+  const labRooms = rooms.filter((r) => r.room_type === 'lab' || String(r.name || '').toLowerCase().includes('lab'));
+  const hallRooms = rooms.filter((r) => r.room_type !== 'lab' && !String(r.name || '').toLowerCase().includes('lab'));
+
+  const visibleRooms = rooms.filter((r) => {
+    const isLab = r.room_type === 'lab' || String(r.name || '').toLowerCase().includes('lab');
+    if (venueFilter === 'lab') return isLab;
+    if (venueFilter === 'hall') return !isLab;
+    return true;
+  });
+
+  const handleOpenAdd = (defaultType = 'hall') => {
     setEditingRoom(null);
-    setFormData(defaultForm('hall'));
+    if (defaultType === 'lab') {
+      const labNums = rooms
+        .map((r) => {
+          const match = (r.name || '').match(/Lab\s*(\d+)/i);
+          return match ? parseInt(match[1], 10) : 0;
+        })
+        .filter(Boolean);
+      const nextNum = labNums.length ? Math.max(...labNums) + 1 : 1;
+      setFormData({
+        name: `Lab ${nextNum}`,
+        department: 'CS',
+        rows: 5,
+        columns: 8,
+        capacity: 40,
+        reserve_capacity: 0,
+        invigilators_required: 1,
+        room_type: 'lab',
+      });
+    } else {
+      setFormData(defaultForm('hall'));
+    }
     setIsModalOpen(true);
   };
 
@@ -160,9 +191,17 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
         <div>
           <h1 className="itms-dash__pageTitle">Examination Rooms &amp; Capacity Management</h1>
         </div>
-        <div className="toolbar__actions">
-          <button type="button" className="btn btn--primary" onClick={handleOpenAdd}>
-            + Add New Room
+        <div className="toolbar__actions" style={{ display: 'flex', gap: '8px' }}>
+          <button
+            type="button"
+            className="btn btn--outline"
+            style={{ borderColor: 'var(--iiui-green-700, #15803d)', color: 'var(--iiui-green-700, #15803d)', fontWeight: 600 }}
+            onClick={() => handleOpenAdd('lab')}
+          >
+            + Add Computer Lab
+          </button>
+          <button type="button" className="btn btn--primary" onClick={() => handleOpenAdd('hall')}>
+            + Add Room / Hall
           </button>
         </div>
       </div>
@@ -197,6 +236,65 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
         </article>
       </section>
 
+      <div className="toolbar" style={{ gap: '0.5rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <div style={{ display: 'inline-flex', background: '#f1f5f9', padding: '3px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+          <button
+            type="button"
+            style={{
+              padding: '5px 12px',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              border: 'none',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              background: venueFilter === '' ? '#ffffff' : 'transparent',
+              color: venueFilter === '' ? 'var(--iiui-navy)' : '#64748b',
+              boxShadow: venueFilter === '' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            }}
+            onClick={() => setVenueFilter('')}
+          >
+            All Venues ({rooms.length})
+          </button>
+          <button
+            type="button"
+            style={{
+              padding: '5px 12px',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              border: 'none',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              background: venueFilter === 'hall' ? '#ffffff' : 'transparent',
+              color: venueFilter === 'hall' ? 'var(--iiui-navy)' : '#64748b',
+              boxShadow: venueFilter === 'hall' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            }}
+            onClick={() => setVenueFilter('hall')}
+          >
+            Examination Halls ({hallRooms.length})
+          </button>
+          <button
+            type="button"
+            style={{
+              padding: '5px 12px',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              border: 'none',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              background: venueFilter === 'lab' ? '#ffffff' : 'transparent',
+              color: venueFilter === 'lab' ? '#166534' : '#64748b',
+              boxShadow: venueFilter === 'lab' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            }}
+            onClick={() => setVenueFilter('lab')}
+          >
+            Computer Labs ({labRooms.length})
+          </button>
+        </div>
+        <span style={{ fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
+          Showing {visibleRooms.length} of {rooms.length} venues
+        </span>
+      </div>
+
       <div className="card-table-wrapper">
         <table className="data-table data-table--wide data-table--sticky-actions">
           <thead>
@@ -213,7 +311,7 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
             </tr>
           </thead>
           <tbody>
-            {rooms.map((r) => {
+            {visibleRooms.map((r) => {
               const regular = Number(r.capacity || 0);
               const reserve = Number(r.reserve_capacity || 0);
               const totalUsable = Number(r.total_usable_seats ?? regular + reserve);
@@ -331,25 +429,66 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
             </div>
           </div>
 
-          <div className="form-row">
-            <div className="form-group">
-              <label className="form-label">Room Category / Type</label>
-              <select
-                className="form-control"
-                value={formData.room_type || 'hall'}
-                onChange={(e) => {
-                  const room_type = e.target.value;
-                  setFormData((prev) => ({
-                    ...prev,
-                    room_type,
-                    reserve_capacity: room_type === 'lab' || (prev.capacity || 0) < 50 ? 0 : (prev.reserve_capacity || 10),
-                  }));
-                }}
-              >
-                <option value="hall">Examination Hall (Room)</option>
-                <option value="lab">Computer Lab (Lab)</option>
-              </select>
+          <div className="form-group" style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '8px', border: '1.5px solid #cbd5e1', marginBottom: '1rem' }}>
+            <label className="form-label" style={{ fontWeight: 700, color: 'var(--iiui-navy)', marginBottom: '0.4rem', display: 'block' }}>
+              Venue Category / Type
+            </label>
+            <div style={{ display: 'flex', gap: '20px', marginTop: '0.3rem', flexWrap: 'wrap' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: formData.room_type !== 'lab' ? 'var(--iiui-navy)' : '#64748b' }}>
+                <input
+                  type="radio"
+                  name="room_type_picker"
+                  checked={formData.room_type !== 'lab'}
+                  onChange={() => {
+                    setFormData((prev) => ({
+                      ...prev,
+                      room_type: 'hall',
+                      name: prev.name.startsWith('Lab') ? '' : prev.name,
+                      rows: prev.rows || 7,
+                      columns: prev.columns || 5,
+                      capacity: (prev.rows || 7) * (prev.columns || 5),
+                      reserve_capacity: (prev.rows || 7) * (prev.columns || 5) >= 50 ? 10 : 0,
+                    }));
+                  }}
+                />
+                Examination Hall (Room)
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: formData.room_type === 'lab' ? '#166534' : '#64748b' }}>
+                <input
+                  type="radio"
+                  name="room_type_picker"
+                  checked={formData.room_type === 'lab'}
+                  onChange={() => {
+                    const labNums = rooms
+                      .map((r) => {
+                        const m = (r.name || '').match(/Lab\s*(\d+)/i);
+                        return m ? parseInt(m[1], 10) : 0;
+                      })
+                      .filter(Boolean);
+                    const nextNum = labNums.length ? Math.max(...labNums) + 1 : 1;
+                    setFormData((prev) => ({
+                      ...prev,
+                      room_type: 'lab',
+                      name: prev.name && !prev.name.startsWith('Room') ? prev.name : `Lab ${nextNum}`,
+                      rows: 5,
+                      columns: 8,
+                      capacity: 40,
+                      reserve_capacity: 0,
+                      invigilators_required: 1,
+                    }));
+                  }}
+                />
+                Computer Lab (Lab)
+              </label>
             </div>
+            <small style={{ color: 'var(--itms-text-muted)', fontSize: '0.76rem', display: 'block', marginTop: '4px' }}>
+              {formData.room_type === 'lab'
+                ? 'Computer Labs are dedicated venues for practical exams (default 5×8 = 40 capacity, 0 reserve buffer).'
+                : 'Standard halls for written papers. Buffer seats available for 50+ capacity halls.'}
+            </small>
+          </div>
+
+          <div className="form-row">
             <div className="form-group">
               <label className="form-label">Required Invigilators</label>
               <input

@@ -29,3 +29,26 @@ class FacultyPolicyIn(BaseModel):
     role: str = "regular"
     max_extra_duties: Optional[int] = Field(default=None, ge=0, le=20)
     notes: str = ""
+
+
+class DutySwapIn(BaseModel):
+    source_duty_id: str = Field(min_length=1)
+    target_duty_id: str = Field(min_length=1)
+
+
+class EcrShiftOverrideIn(BaseModel):
+    exam_date: str = Field(min_length=4)
+    shift: str = Field(pattern="^(morning|evening)$")
+    instructor: str = Field(min_length=1)
+
+
+class EcrShiftSwapIn(BaseModel):
+    exam_date: str = Field(min_length=4)
+
+
+class UnavailabilityCreateIn(BaseModel):
+    instructor: str = Field(min_length=1)
+    exam_date: str = Field(min_length=4)
+    shift: str = Field(default="all", pattern="^(all|morning|evening)$")
+    reason: str = Field(default="", max_length=300)
+    auto_reassign: bool = True

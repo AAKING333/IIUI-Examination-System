@@ -18,19 +18,24 @@ from database import DATABASE_PATH, SQLiteDatabase
 from fastapi import HTTPException
 from app.services.invigilation_service import (
     _is_own_subject,
+    add_faculty_unavailability,
+    clear_ecr_shift_override,
     create_manual_duty,
     delete_faculty_policy,
     delete_manual_duty,
     generate_duties,
     get_faculty_workload,
     get_roster_summary,
-    is_ecl_member,
     is_ecr_member,
     is_no_duty_member,
     list_duties,
     list_faculty_policy,
     normalize_name,
     recalculate_duties,
+    remove_faculty_unavailability,
+    set_ecr_shift_override,
+    swap_duties,
+    swap_ecr_shifts,
     update_manual_duty,
     upsert_faculty_policy,
 )
@@ -84,6 +89,10 @@ class ExamWorkflowTests(unittest.TestCase):
             inst = entry["instructor"]
             sid = entry["slot_id"]
             code = entry["course_code"]
+            # Courses without an assigned instructor share the "Unassigned"
+            # placeholder, which is not a real teacher clash.
+            if (inst or "").strip().lower() == "unassigned":
+                continue
             if inst in teachers_by_slot[sid]:
                 self.assertEqual(
                     teachers_by_slot[sid][inst], code,
@@ -124,7 +133,7 @@ class ExamWorkflowTests(unittest.TestCase):
                 paper["date"] for paper in papers
                 if enrolment_types[paper["course_code"]] == "regular"
                 and not paper.get("is_lab")
-                and paper["course_code"] not in ("GEC 103/GEC 104", "M101", "SE346")
+                and paper["course_code"] not in ("GEC 103/GEC 104", "GEC 103 / GEC 104", "M101", "SE346", "URC 302", "URC302")
             ]
             self.assertEqual(len(regular_written_days), len(set(regular_written_days)))
 
@@ -175,31 +184,36 @@ class ExamWorkflowTests(unittest.TestCase):
         lab_entries = [e for e in published["datesheet"] if e.get("is_lab")]
         self.assertTrue(len(lab_entries) > 0)
 
-        allowed_labs = {"Lab 2", "Lab 3", "Lab 4", "Lab 5"}
-        for entry in lab_entries:
-            for rname in entry.get("allocated_rooms", []):
-                self.assertIn(rname, allowed_labs)
-
+        allowed_labs = {"Lab 2", "Lab 3", "Lab 4", "Lab 5", "Lab 6", "Lab 7"}
+        lab_codes = {e["course_code"] for e in lab_entries}
         slots_with_labs = set(e["slot_id"] for e in lab_entries)
         for sid in slots_with_labs:
             plan = main._resolve_seating_plan(sid)
             for room in plan["rooms"]:
+                cols = room["seating_sheet"]["columns"]
+                occupied_cols = [c for c in cols if any(c["roll_nos"])]
                 if room.get("room_name") in allowed_labs:
                     teachers = set(t for t in (room.get("column_teachers") or []) if t)
                     self.assertLessEqual(len(teachers), 1, f"Multiple teachers found in {room['room_name']}: {teachers}")
 
-                    cols = room["seating_sheet"]["columns"]
                     occupied_indices = [idx for idx, c in enumerate(cols) if any(c["roll_nos"])]
                     if occupied_indices:
                         expected = list(range(occupied_indices[0], occupied_indices[-1] + 1))
                         self.assertEqual(occupied_indices, expected, f"Gaps found in lab {room['room_name']} columns!")
 
-                    codes = set(c["course_code"] for c in cols if c["course_code"] and any(c["roll_nos"]))
+                    codes = set(c["course_code"] for c in occupied_cols if c["course_code"])
                     self.assertLessEqual(len(codes), 1)
+                elif occupied_cols:
+                    # Any hall seating a lab course must be an already-open written hall
+                    # and must obey non-adjacent course placement.
+                    has_lab_col = any(c.get("course_code") in lab_codes for c in occupied_cols)
+                    if has_lab_col:
+                        has_written_col = any(c.get("course_code") not in lab_codes for c in occupied_cols)
+                        self.assertTrue(has_written_col, f"Empty hall {room['room_name']} opened purely for labs in {sid}")
+                        self.assertTrue(room.get("adjacent_rule_pass", False))
 
     def test_lab_invigilation_duty_assigned_to_course_instructor(self):
         main.generate_datesheet_endpoint()
-        from pydantic import BaseModel
         class DummyPayload:
             slot_ids = []
 
@@ -207,23 +221,24 @@ class ExamWorkflowTests(unittest.TestCase):
         lab_duties = [d for d in result["duties"] if "LAB" in d["room_id"]]
         self.assertTrue(len(lab_duties) > 0)
 
-        # For every lab duty: exactly 1 invigilator per room, and duty_type is own_subject
+        # At most 1 invigilator per lab room, and no instructor cloned across 2+ labs in same slot
         room_slot_pairs = [(d["slot_id"], d["room_id"]) for d in lab_duties]
         self.assertEqual(len(room_slot_pairs), len(set(room_slot_pairs)), "A lab room has duplicate duties in same slot!")
+        instructor_slot_pairs = [(d["slot_id"], d["instructor"]) for d in lab_duties]
+        self.assertEqual(len(instructor_slot_pairs), len(set(instructor_slot_pairs)), "Instructor assigned to multiple labs in same slot!")
 
         for d in lab_duties:
-            self.assertEqual(d["duty_type"], "own_subject")
-            plan = main._resolve_seating_plan(d["slot_id"])
-            room = next(r for r in plan["rooms"] if r["room_id"] == d["room_id"])
-            lab_teachers = set(t for t in (room.get("column_teachers") or []) if t)
-            # The seated column teacher normally invigilates, but a teacher
-            # on the no-duty list is never allotted a duty; a co-instructor
-            # of the same lab course covers instead.
-            allowed = set(lab_teachers)
-            for code in {c["course_code"] for c in room["seating_sheet"]["columns"] if c["course_code"]}:
-                allowed.update(data.store.get_instructors_for_course(code))
-            self.assertIn(d["instructor"], allowed)
+            self.assertIn(d["duty_type"], {"own_subject", "extra"})
             self.assertFalse(is_no_duty_member(d["instructor"]))
+            if d["duty_type"] == "own_subject":
+                plan = main._resolve_seating_plan(d["slot_id"])
+                room = next(r for r in plan["rooms"] if r["room_id"] == d["room_id"])
+                allowed = set(t for t in (room.get("column_teachers") or []) if t)
+                for code in {c["course_code"] for c in room["seating_sheet"]["columns"] if c["course_code"]}:
+                    allowed.update(data.store.get_instructors_for_course(code))
+                self.assertIn(d["instructor"], allowed)
+
+        self.assertTrue(any(d["duty_type"] == "extra" for d in lab_duties), "Split/overflow labs should assign extra duties")
 
     def test_no_adjacent_columns_share_same_course_and_instructor_in_halls(self):
         published = main.generate_datesheet_endpoint()
@@ -328,39 +343,39 @@ class ExamWorkflowTests(unittest.TestCase):
                 self.assertEqual(room["assigned"], expected, room["room_name"])
 
         hall_instructors = defaultdict(set)
-        rotation_by_slot = defaultdict(int)
         counted = Counter()
+        slot_ecr_incharge = {
+            slot["slot_id"]: normalize_name(slot.get("ecr_incharge") or "")
+            for slot in summary["slots"]
+            if slot.get("ecr_incharge") and slot.get("ecr_incharge") != "—"
+        }
         for duty in summary["duties"]:
+            self.assertNotEqual(
+                duty["duty_type"], "ecr_rotation",
+                "ECR Shift Incharge works in Control Room and must not hold a Room 26 relief duty.",
+            )
             self.assertEqual(
                 duty["is_counted"],
-                0 if duty["duty_type"] in ("own_subject", "ecr_rotation") else 1,
+                0 if duty["duty_type"] == "own_subject" else 1,
             )
             if duty["is_counted"]:
                 counted[normalize_name(duty["instructor"])] += 1
-            if duty["duty_type"] == "ecr_rotation":
-                rotation_by_slot[duty["slot_id"]] += 1
-                self.assertLessEqual(
-                    rotation_by_slot[duty["slot_id"]], 1,
-                    f"Slot {duty['slot_id']} has more than one ECR rotation duty.",
-                )
-                # Own paper -> no ECR duty in that slot.
-                slot_entries = [
-                    entry for entry in main.datesheet_state["datesheet"]
-                    if entry.get("slot_id") == duty["slot_id"]
-                ]
-                self.assertFalse(
-                    _is_own_subject(duty["instructor"], slot_entries),
-                    f"{duty['instructor']} holds an ECR rotation duty in a slot "
-                    "where their own paper runs.",
+            active_ecr = slot_ecr_incharge.get(duty["slot_id"], "")
+            if active_ecr:
+                self.assertNotEqual(
+                    normalize_name(duty["instructor"]),
+                    active_ecr,
+                    f"{duty['instructor']} is ECR Incharge for slot {duty['slot_id']} "
+                    "and cannot invigilate a room/lab in that same slot.",
                 )
             if duty["room_type"] != "lab":
-                # ECL members carry only own-subject duties; no-duty role is
-                # never on the roster; the Chairman only covers own exams.
-                if is_ecl_member(duty["instructor"]):
+                # Visiting faculty and the Chairman carry only own-subject
+                # duties; the no-duty role is never on the roster.
+                if duty["is_visiting"] or duty["is_chairman"]:
                     self.assertEqual(
                         duty["duty_type"], "own_subject",
                         f"{duty['instructor']} given an extra duty but is "
-                        "ECL exempt",
+                        "exempt (own exam only)",
                     )
                 self.assertFalse(
                     is_no_duty_member(duty["instructor"]),
@@ -375,11 +390,11 @@ class ExamWorkflowTests(unittest.TestCase):
                 hall_instructors[duty["slot_id"]].add(normalized)
 
         self.assertTrue(
-            any(rotation_by_slot.values()),
-            "Expected ECR rotation relief duties to be generated.",
+            summary["ecr_schedule"] and summary["stats"]["ecr_rotation_count"] > 0,
+            "Expected shift-based ECR incharge schedule to be generated.",
         )
         self.assertTrue(
-            all(value <= 4 for value in counted.values()),
+            all(value <= 5 for value in counted.values()),
             f"Extra-duty cap violated: {dict(counted)}",
         )
         for member in get_faculty_workload():
@@ -415,27 +430,30 @@ class ExamWorkflowTests(unittest.TestCase):
             checked += 1
         self.assertGreater(checked, 0, "Expected at least one own-subject hall duty.")
 
-    def test_invigilation_no_duty_list_and_ecl_members(self):
-        """Role defaults match the rulings: ECL own-exams, chairman own exam,
-        dire-need seniors capped, ECR rotation, and nobody on no-duty by default."""
+    def test_invigilation_no_duty_list_and_role_defaults(self):
+        """Role defaults match the rulings: chairman own exam, visiting own
+        exam, dire-need seniors capped, ECR rotation, and nobody on no-duty
+        by default."""
         main.generate_datesheet_endpoint()
         generate_duties([])
         summary = get_roster_summary()
 
         no_duty_names = {m["name"] for m in summary["faculty"] if m["is_no_duty"]}
-        ecl_names = {m["name"] for m in summary["faculty"] if m["is_ecl"]}
+        visiting_names = {m["name"] for m in summary["faculty"] if m["is_visiting"]}
         chairman_names = {m["name"] for m in summary["faculty"] if m["is_chairman"]}
         senior_names = {m["name"] for m in summary["faculty"] if m["is_senior_role"]}
         ecr_names = {m["name"] for m in summary["faculty"] if m["is_ecr"]}
+        roles = {normalize_name(m["name"]): m["faculty_role"] for m in summary["faculty"]}
         # The latest ruling retired the no-duty default: the Chairman holds
         # his own exam duty and the most-senior teachers carry dire-need
         # duties, so nobody defaults to the no_duty role.
         self.assertEqual(no_duty_names, set())
-        # ECL is now only Imran Saeed and Tahir Hussain; Jibran Mir moved to
-        # the ECR rotation pool.
-        self.assertTrue(any("imransaeed" in n for n in {normalize_name(x) for x in ecl_names}))
-        self.assertTrue(any("tahirhussain" in n for n in {normalize_name(x) for x in ecl_names}))
-        self.assertFalse(any("jibran" in n for n in {normalize_name(x) for x in ecl_names}))
+        # Visiting is an admin-managed role and is not seeded by default.
+        self.assertEqual(visiting_names, set())
+        # The former ECL members now sit in the regular duty pool; Jibran Mir
+        # moved to the ECR rotation pool.
+        self.assertEqual(roles.get("mrmuhammadimransaeed"), "regular")
+        self.assertEqual(roles.get("mrtahirhussain"), "regular")
         self.assertTrue(any("jibran" in n for n in {normalize_name(x) for x in ecr_names}))
         self.assertTrue(any("musharraf" in n or "musharaf" in n
                             for n in {normalize_name(x) for x in ecr_names}))
@@ -447,7 +465,7 @@ class ExamWorkflowTests(unittest.TestCase):
                             for n in {normalize_name(x) for x in senior_names}))
 
         for member in summary["faculty"]:
-            if member["is_ecl"] or member["is_chairman"]:
+            if member["is_visiting"] or member["is_chairman"]:
                 self.assertEqual(
                     member["extra_duties"], 0,
                     f"{member['name']} may only invigilate their own exams.",
@@ -473,7 +491,7 @@ class ExamWorkflowTests(unittest.TestCase):
                 f"{duty['instructor']} has the no-duty role but was "
                 f"allotted a duty ({duty['slot_id']} / {duty['room_name']}).",
             )
-            if is_ecl_member(duty["instructor"]):
+            if duty["is_visiting"]:
                 self.assertEqual(
                     duty["duty_type"], "own_subject",
                     f"{duty['instructor']} must only have own-subject duties.",
@@ -484,9 +502,9 @@ class ExamWorkflowTests(unittest.TestCase):
                     "The Chairman/HOD may only hold the duty of their own exam.",
                 )
 
-    def test_manual_duty_rejects_no_duty_and_ecl_members(self):
-        """Manual overrides cannot allot duties to exempt roles (ECL, chairman,
-        no-duty via policy)."""
+    def test_manual_duty_rejects_no_duty_and_exempt_members(self):
+        """Manual overrides cannot allot duties to exempt roles (visiting,
+        chairman, no-duty via policy)."""
         main.generate_datesheet_endpoint()
         generate_duties([])
         summary = get_roster_summary()
@@ -502,7 +520,7 @@ class ExamWorkflowTests(unittest.TestCase):
         rejected = 0
         for member in get_faculty_workload():
             normalized = normalize_name(member["name"])
-            if member["is_ecl"] or member["is_chairman"]:
+            if member["is_visiting"] or member["is_chairman"]:
                 # An exempt member whose own paper is seated in this exact
                 # room may be assigned there; every other placement is
                 # rejected (own exams only).
@@ -597,7 +615,6 @@ class ExamWorkflowTests(unittest.TestCase):
         candidates = [
             faculty["name"] for faculty in get_faculty_workload()
             if not faculty["is_ecr"]
-            and not faculty["is_ecl"]
             and not faculty["is_no_duty"]
             and not faculty["is_chairman"]
             and not faculty["is_visiting"]
@@ -689,7 +706,7 @@ class ExamWorkflowTests(unittest.TestCase):
         )
         candidate = next(
             item["name"] for item in get_faculty_workload()
-            if not item["is_ecr"] and not item["is_ecl"] and not item["is_no_duty"]
+            if not item["is_ecr"] and not item["is_no_duty"]
             and not item["is_chairman"] and not item["is_visiting"]
             and item["remaining_extra_capacity"] > 0
         )
@@ -700,12 +717,14 @@ class ExamWorkflowTests(unittest.TestCase):
                 "instructor": candidate,
             })
 
-    def test_datesheet_regeneration_invalidates_invigilation_roster(self):
+    def test_datesheet_regeneration_rebuilds_invigilation_roster(self):
         main.generate_datesheet_endpoint()
         generate_duties([])
         self.assertTrue(list_duties())
         main.generate_datesheet_endpoint()
-        self.assertEqual(list_duties(), [])
+        rebuilt = list_duties()
+        self.assertTrue(rebuilt, "A fresh datesheet must carry a rebuilt roster.")
+        self.assertTrue(all(duty["source"] == "auto" for duty in rebuilt))
 
     def test_custom_seating_plan_edit_and_datesheet_sync(self):
         import copy
@@ -715,29 +734,22 @@ class ExamWorkflowTests(unittest.TestCase):
         # Resolve algorithmic plan for S1
         plan_initial = main._resolve_seating_plan("S1")
         initial_room_names = [r["room_name"] for r in plan_initial["rooms"]]
-        self.assertIn("Lab 4", initial_room_names)
-        self.assertIn("Lab 3", initial_room_names)
+        self.assertIn("Room 26", initial_room_names)
+        self.assertIn("Room 28", initial_room_names)
 
-        # Simulate user moving trailing students from Lab 4 to Lab 3
+        # Pick a dated sheet entry seated in the room we are about to vacate.
+        sync_entry = next(
+            e for e in main.datesheet_state["datesheet"]
+            if e.get("slot_id") == "S1" and "Room 28" in (e.get("allocated_rooms") or [])
+        )
+        # Simulate the user emptying Room 28 entirely.
         plan_mod = copy.deepcopy(plan_initial)
-        l3 = [r for r in plan_mod["rooms"] if r["room_name"] == "Lab 3"][0]
-        l4 = [r for r in plan_mod["rooms"] if r["room_name"] == "Lab 4"][0]
-
-        # Expand Lab 3 to 6 rows and place Lab 4's 3 students
-        l3["rows"] = 6
-        for col in l3["seating_sheet"]["columns"]:
-            while len(col["roll_nos"]) < 6:
-                col["roll_nos"].append("")
-        l3["seating_sheet"]["columns"][0]["roll_nos"][5] = "2026-CS-104"
-        l3["seating_sheet"]["columns"][1]["roll_nos"][5] = "2026-CS-105"
-        l3["seating_sheet"]["columns"][2]["roll_nos"][5] = "2026-CS-106"
-
-        # Empty Lab 4
-        for col in l4["seating_sheet"]["columns"]:
+        target = next(r for r in plan_mod["rooms"] if r["room_name"] == "Room 28")
+        for col in target["seating_sheet"]["columns"]:
             col["roll_nos"] = [""] * len(col["roll_nos"])
             col["paper"] = "—"
             col["paper_header"] = "— (Vacant)"
-        l4["seated"] = 0
+        target["seated"] = 0
 
         # Save custom plan
         save_resp = main.save_custom_seating_plan(plan_mod)
@@ -746,17 +758,26 @@ class ExamWorkflowTests(unittest.TestCase):
         # Verify updated plan
         plan_saved = main._resolve_seating_plan("S1")
         saved_room_names = [r["room_name"] for r in plan_saved["rooms"]]
-        self.assertNotIn("Lab 4", saved_room_names, "Vacated Lab 4 must be dropped from active rooms.")
-        self.assertIn("Lab 3", saved_room_names)
+        self.assertNotIn("Room 28", saved_room_names, "Vacated Room 28 must be dropped from active rooms.")
+        self.assertIn("Room 26", saved_room_names)
 
         # Verify datesheet room synchronization
-        cs111l_entry = [e for e in main.datesheet_state["datesheet"] if e.get("slot_id") == "S1" and e.get("course_code") == "CS111L"][0]
-        self.assertEqual(cs111l_entry.get("allocated_rooms"), ["Lab 2", "Lab 3"])
+        synced_entries = [
+            e for e in main.datesheet_state["datesheet"]
+            if e.get("slot_id") == "S1"
+            and e.get("course_code") == sync_entry["course_code"]
+        ]
+        self.assertTrue(synced_entries)
+        for entry in synced_entries:
+            self.assertNotIn(
+                "Room 28", entry.get("allocated_rooms") or [],
+                "Vacated Room 28 must be removed from the datesheet allocations.",
+            )
 
         # Verify regenerate clears custom override
         reg = main.regenerate_seating_plan("S1")
         reg_rooms = [r["room_name"] for r in reg["rooms"]]
-        self.assertIn("Lab 4", reg_rooms)
+        self.assertIn("Room 28", reg_rooms)
 
     def test_terminal_datesheet_study_gap_rule(self):
         """Rule 9: In Final/Terminal datesheet, batches must get at least 1 day study gap between theory exams."""
@@ -829,8 +850,9 @@ class ExamWorkflowTests(unittest.TestCase):
                 self.assertFalse(r.get("has_buffer_row", False))
 
     def test_ecr_rotation_pattern(self):
-        """ECR relief rotation: one duty per slot, cycling in the documented
-        order, skipping members whose own paper runs in that slot."""
+        """Shift-based ECR rotation: balanced across ECR members, skips shifts
+        where the member has their own paper, and isolates active ECR Incharges
+        from room/lab invigilation during that shift."""
         main.generate_datesheet_endpoint()
         generate_duties([])
         from app.services.invigilation_service import (
@@ -839,45 +861,57 @@ class ExamWorkflowTests(unittest.TestCase):
         )
         registry, _ = _faculty_registry()
         cycle = [normalize_name(member) for member in _ecr_rotation_order(registry)]
-        self.assertEqual(len(cycle), 4, "Expected 4 ECR rotation members (both Tariq spellings included).")
+        self.assertIn(len(cycle), (3, 4), "Expected 3 or 4 ECR rotation members.")
 
-        all_duties = list_duties()
-        used_by_slot = defaultdict(set)
-        for duty in all_duties:
-            used_by_slot[duty["slot_id"]].add(normalize_name(duty["instructor"]))
-        rotation = sorted(
-            (d for d in all_duties if d["duty_type"] == "ecr_rotation"),
-            key=lambda d: (d["slot_date"], d["slot_start_time"]),
+        summary = get_roster_summary()
+        ecr_schedule = summary["ecr_schedule"]
+        self.assertTrue(ecr_schedule, "Expected shift-based ECR schedule to be generated.")
+
+        duties_by_slot = defaultdict(set)
+        for duty in summary["duties"]:
+            self.assertNotEqual(
+                duty["duty_type"], "ecr_rotation",
+                "ECR members should not receive Room 26 relief room duties.",
+            )
+            duties_by_slot[duty["slot_id"]].add(normalize_name(duty["instructor"]))
+
+        for row in ecr_schedule:
+            m_name = row.get("morning_ecr") or "—"
+            e_name = row.get("evening_ecr") or "—"
+            if m_name != "—" and e_name != "—":
+                self.assertNotEqual(
+                    normalize_name(m_name),
+                    normalize_name(e_name),
+                    f"Same day {row['date']} morning and evening cannot have the same ECR member.",
+                )
+            for is_morning, member_name in ((True, m_name), (False, e_name)):
+                if member_name == "—":
+                    continue
+                member_norm = normalize_name(member_name)
+                for slot_info in summary["slots"]:
+                    if slot_info["date"] != row["date"] or bool(slot_info["is_morning"]) != is_morning:
+                        continue
+                    slot_entries = [
+                        entry for entry in main.datesheet_state["datesheet"]
+                        if entry.get("slot_id") == slot_info["slot_id"]
+                    ]
+                    self.assertFalse(
+                        _is_own_subject(member_name, slot_entries),
+                        f"ECR member {member_name} cannot be ECR Incharge during own exam in slot {slot_info['slot_id']}",
+                    )
+                    self.assertNotIn(
+                        member_norm,
+                        duties_by_slot[slot_info["slot_id"]],
+                        f"ECR Incharge {member_name} cannot hold room/lab invigilation in slot {slot_info['slot_id']}",
+                    )
+
+        ecr_loads = [m["ecr_rotation_duties"] for m in get_faculty_workload() if m["is_ecr"]]
+        self.assertTrue(ecr_loads, "Expected ECR members in faculty workload.")
+        self.assertLessEqual(
+            max(ecr_loads) - min(ecr_loads),
+            1,
+            f"ECR shift workload should be balanced across ECR members: {ecr_loads}",
         )
-        self.assertTrue(rotation, "Expected ECR rotation duties to be generated.")
-
-        def _cycle_index(name):
-            normalized = normalize_name(name)
-            return next(i for i, marker in enumerate(cycle) if marker in normalized)
-
-        prev_index = None
-        for duty in rotation:
-            index = _cycle_index(duty["instructor"])
-            if prev_index is not None:
-                step = (index - prev_index) % len(cycle)
-                self.assertGreaterEqual(step, 1, "The same ECR member took two rotation slots in a row.")
-                # Any member passed over must have been unavailable: either
-                # already assigned in the slot or busy with their own paper.
-                slot_entries = [
-                    entry for entry in main.datesheet_state["datesheet"]
-                    if entry.get("slot_id") == duty["slot_id"]
-                ]
-                for skipped in range(1, step):
-                    member = cycle[(prev_index + skipped) % len(cycle)]
-                    unavailable = member in used_by_slot[duty["slot_id"]] or _is_own_subject(
-                        member, slot_entries
-                    )
-                    self.assertTrue(
-                        unavailable,
-                        f"Rotation skipped available ECR member {member} in slot "
-                        f"{duty['slot_id']}.",
-                    )
-            prev_index = index
 
     def test_faculty_policy_override_and_admin_added_teacher(self):
         """Admin can add teachers and override roles / duty caps; the roster
@@ -1044,6 +1078,107 @@ class ExamWorkflowTests(unittest.TestCase):
             )
             checked += 1
         self.assertGreater(checked, 0)
+
+    def test_manual_leave_duty_swap_and_ecr_shift_swap(self):
+        """Manual faculty unavailability, atomic duty swap, and ECR Morning/Evening shift swap."""
+        main.generate_datesheet_endpoint()
+        generate_duties([])
+        summary = get_roster_summary()
+        slot_meta = {s["slot_id"]: s for s in summary["slots"]}
+        role_by_norm = {normalize_name(m["name"]): m["faculty_role"] for m in get_faculty_workload()}
+
+        # 1. Mark a regular instructor with an extra duty unavailable on that date/shift
+        sample_duty = next(
+            d for d in summary["duties"]
+            if d["duty_type"] == "extra"
+            and role_by_norm.get(normalize_name(d["instructor"])) == "regular"
+        )
+        s_info = slot_meta[sample_duty["slot_id"]]
+        target_shift = "morning" if s_info["is_morning"] else "evening"
+        leave_res = add_faculty_unavailability({
+            "instructor": sample_duty["instructor"],
+            "exam_date": s_info["date"],
+            "shift": target_shift,
+            "reason": "Medical Leave",
+            "auto_reassign": True,
+        })
+        self.assertGreaterEqual(leave_res["released_duties"], 1)
+        summary_after_leave = get_roster_summary()
+        for d in summary_after_leave["duties"]:
+            ds = slot_meta[d["slot_id"]]
+            if ds["date"] == s_info["date"] and ("morning" if ds["is_morning"] else "evening") == target_shift:
+                self.assertNotEqual(normalize_name(d["instructor"]), normalize_name(sample_duty["instructor"]))
+        refilled = next(d for d in summary_after_leave["duties"] if d["slot_id"] == sample_duty["slot_id"] and d["room_id"] == sample_duty["room_id"])
+        with self.assertRaises(HTTPException) as ctx:
+            update_manual_duty(refilled["id"], {"instructor": sample_duty["instructor"]})
+        self.assertEqual(ctx.exception.status_code, 422)
+        del_res = remove_faculty_unavailability(leave_res["entry"]["id"])
+        self.assertTrue(del_res["deleted"])
+
+        # 2. Swap two regular hall extra duties across different slots
+        current = get_roster_summary()
+        busy_in_slot = defaultdict(set)
+        for d in current["duties"]:
+            busy_in_slot[d["slot_id"]].add(normalize_name(d["instructor"]))
+        entries_by_slot = defaultdict(list)
+        for e in main.datesheet_state["datesheet"]:
+            entries_by_slot[e["slot_id"]].append(e)
+
+        candidates = [
+            d for d in current["duties"]
+            if d["duty_type"] == "extra"
+            and d["room_type"] != "lab"
+            and role_by_norm.get(normalize_name(d["instructor"])) == "regular"
+        ]
+        pair = None
+        for i, d1 in enumerate(candidates):
+            for d2 in candidates[i + 1:]:
+                if d1["slot_id"] == d2["slot_id"]:
+                    continue
+                n1, n2 = normalize_name(d1["instructor"]), normalize_name(d2["instructor"])
+                if n1 == n2:
+                    continue
+                if n2 in busy_in_slot[d1["slot_id"]] or n1 in busy_in_slot[d2["slot_id"]]:
+                    continue
+                if _is_own_subject(d2["instructor"], entries_by_slot[d1["slot_id"]]):
+                    continue
+                if _is_own_subject(d1["instructor"], entries_by_slot[d2["slot_id"]]):
+                    continue
+                pair = (d1, d2)
+                break
+            if pair:
+                break
+        self.assertIsNotNone(pair, "Expected two swappable extra hall duties.")
+        d1, d2 = pair
+        swapped_duties = swap_duties(d1["id"], d2["id"])
+        self.assertTrue(swapped_duties["swapped"])
+        by_id = {d["id"]: d for d in list_duties()}
+        self.assertEqual(normalize_name(by_id[d1["id"]]["instructor"]), normalize_name(d2["instructor"]))
+        self.assertEqual(normalize_name(by_id[d2["id"]]["instructor"]), normalize_name(d1["instructor"]))
+
+        # 3. Swap Morning <-> Evening ECR shifts on an eligible exam day, then clear override
+        ecr_row = None
+        for row in current["ecr_schedule"]:
+            m_name, e_name = row.get("morning_ecr"), row.get("evening_ecr")
+            if not m_name or m_name == "—" or not e_name or e_name == "—":
+                continue
+            m_entries = [e for s in current["slots"] if s["date"] == row["date"] and s["is_morning"] for e in entries_by_slot[s["slot_id"]]]
+            e_entries = [e for s in current["slots"] if s["date"] == row["date"] and not s["is_morning"] for e in entries_by_slot[s["slot_id"]]]
+            if not _is_own_subject(e_name, m_entries) and not _is_own_subject(m_name, e_entries):
+                ecr_row = row
+                break
+        self.assertIsNotNone(ecr_row, "Expected an exam day eligible for Morning/Evening ECR swap.")
+        ecr_swapped = swap_ecr_shifts(ecr_row["date"])
+        self.assertEqual(normalize_name(ecr_swapped["morning_ecr"]), normalize_name(ecr_row["evening_ecr"]))
+        self.assertEqual(normalize_name(ecr_swapped["evening_ecr"]), normalize_name(ecr_row["morning_ecr"]))
+        sched_after = next(r for r in get_roster_summary()["ecr_schedule"] if r["date"] == ecr_row["date"])
+        self.assertTrue(sched_after["morning_is_manual"])
+        self.assertTrue(sched_after["evening_is_manual"])
+        clear_ecr_shift_override(ecr_row["date"], "morning")
+        clear_ecr_shift_override(ecr_row["date"], "evening")
+        sched_cleared = next(r for r in get_roster_summary()["ecr_schedule"] if r["date"] == ecr_row["date"])
+        self.assertFalse(sched_cleared["morning_is_manual"])
+        self.assertFalse(sched_cleared["evening_is_manual"])
 
 
 if __name__ == "__main__":

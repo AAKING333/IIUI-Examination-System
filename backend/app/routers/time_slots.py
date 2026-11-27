@@ -25,6 +25,7 @@ PRESETS_FILE = Path(__file__).resolve().parent.parent.parent / "presets_config.j
 LAB_MODES = ("separate_days", "concurrent")
 DEFAULT_LAB_MODE = "separate_days"
 LAB_MODE_KEY = "lab_mode"
+LAB_DAYS_COUNT_KEY = "lab_days_count"
 
 # Fixed session rules: midterms run 4 sessions per day, terminal/final exams run 2.
 EXPECTED_DAILY_SESSIONS = {"midterm": 4, "terminal": 2}
@@ -59,10 +60,17 @@ def _validate_session_times(times: list) -> None:
         previous_end = end_min
 
 
-def _apply_long_break(times: list, long_break_minutes: Optional[int], preset: str) -> list:
-    """Shift every afternoon session so the morning-to-afternoon gap is exactly the requested break."""
-    split = MORNING_SESSIONS.get(preset)
-    if not long_break_minutes or split is None or len(times) <= split:
+def _apply_long_break(times: list, long_break_minutes: Optional[int], preset: str = "") -> list:
+    """Shift every evening session so the morning-to-evening gap is exactly the requested break."""
+    if not long_break_minutes or len(times) < 2:
+        return times
+    # Find first evening index (start time >= 13:00)
+    split = None
+    for idx, (start, end, label, slot_type) in enumerate(times):
+        if _time_to_minutes(start) >= 13 * 60:
+            split = idx
+            break
+    if split is None or split == 0:
         return times
     current_gap = _time_to_minutes(times[split][0]) - _time_to_minutes(times[split - 1][1])
     delta = long_break_minutes - current_gap
@@ -79,14 +87,15 @@ def _apply_long_break(times: list, long_break_minutes: Optional[int], preset: st
 
 
 def _validate_session_count(preset: str, sessions: list) -> None:
-    expected = EXPECTED_DAILY_SESSIONS.get(preset)
-    if expected and len(sessions) != expected:
+    if not sessions or len(sessions) < 1:
         raise HTTPException(
             status_code=400,
-            detail=(
-                f"The {preset.title()} preset must have exactly {expected} daily sessions "
-                f"(currently {len(sessions)}). Midterms are 4 sessions and terminal exams are 2 sessions."
-            ),
+            detail=f"The {preset.title()} preset must have at least 1 daily examination session.",
+        )
+    if len(sessions) > 8:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The {preset.title()} preset cannot exceed 8 daily sessions (provided: {len(sessions)}).",
         )
 
 DEFAULT_PRESET_TEMPLATES = {
@@ -97,14 +106,14 @@ DEFAULT_PRESET_TEMPLATES = {
         "sessions": [
             {"start_time": "08:45", "end_time": "10:15", "label": "Morning 1", "slot_type": "written"},
             {"start_time": "10:30", "end_time": "12:00", "label": "Morning 2", "slot_type": "written"},
-            {"start_time": "14:00", "end_time": "15:30", "label": "Afternoon 1", "slot_type": "written"},
-            {"start_time": "15:45", "end_time": "17:15", "label": "Afternoon 2", "slot_type": "written"},
+            {"start_time": "14:00", "end_time": "15:30", "label": "Evening 1", "slot_type": "written"},
+            {"start_time": "15:45", "end_time": "17:15", "label": "Evening 2", "slot_type": "written"},
         ],
         "friday_sessions": [
             {"start_time": "08:45", "end_time": "10:15", "label": "Morning 1", "slot_type": "written"},
             {"start_time": "10:30", "end_time": "12:00", "label": "Morning 2", "slot_type": "written"},
-            {"start_time": "14:00", "end_time": "15:30", "label": "Afternoon 1", "slot_type": "written"},
-            {"start_time": "15:45", "end_time": "17:15", "label": "Afternoon 2", "slot_type": "written"},
+            {"start_time": "14:00", "end_time": "15:30", "label": "Evening 1", "slot_type": "written"},
+            {"start_time": "15:45", "end_time": "17:15", "label": "Evening 2", "slot_type": "written"},
         ],
     },
     "terminal": {
@@ -113,11 +122,11 @@ DEFAULT_PRESET_TEMPLATES = {
         "long_break_minutes": 120,
         "sessions": [
             {"start_time": "08:45", "end_time": "11:45", "label": "Morning", "slot_type": "written"},
-            {"start_time": "13:45", "end_time": "16:45", "label": "Afternoon", "slot_type": "written"},
+            {"start_time": "14:00", "end_time": "17:00", "label": "Evening", "slot_type": "written"},
         ],
         "friday_sessions": [
             {"start_time": "08:45", "end_time": "11:45", "label": "Morning", "slot_type": "written"},
-            {"start_time": "13:45", "end_time": "16:45", "label": "Afternoon", "slot_type": "written"},
+            {"start_time": "14:00", "end_time": "17:00", "label": "Evening", "slot_type": "written"},
         ],
     },
 }
@@ -139,14 +148,21 @@ def get_lab_mode() -> str:
     return mode if mode in LAB_MODES else DEFAULT_LAB_MODE
 
 
-def save_lab_mode(mode: str) -> None:
+def save_lab_mode(mode: str, lab_days_count: Optional[int] = None) -> None:
     if mode not in LAB_MODES:
         raise HTTPException(
             status_code=400,
             detail="Lab days must be either separate_days or concurrent.",
         )
+    if lab_days_count is not None and lab_days_count > 3:
+        raise HTTPException(
+            status_code=400,
+            detail="Maximum 3 days can be fixed for labs.",
+        )
     config = _read_config()
     config[LAB_MODE_KEY] = mode
+    if lab_days_count is not None:
+        config[LAB_DAYS_COUNT_KEY] = lab_days_count
     try:
         with open(PRESETS_FILE, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2)
@@ -154,14 +170,21 @@ def save_lab_mode(mode: str) -> None:
         raise HTTPException(status_code=500, detail=f"Could not persist lab days setting: {e}")
 
 
-def apply_lab_days(lab_mode: str) -> None:
-    """Stamps every slot with its type: last 2 exam days are lab-only, or all days stay written."""
+def apply_lab_days(lab_mode: str, lab_days_count: Optional[int] = None) -> None:
+    """Stamps every slot with its type: last N exam days are lab-only, or all days stay written."""
     dates = sorted({slot["date"] for slot in store.time_slots})
     lab_dates = set()
     if lab_mode == "separate_days":
-        lab_days = 2 if len(dates) >= 7 else (1 if len(dates) >= 3 else 0)
-        if lab_days:
-            lab_dates = set(dates[-lab_days:])
+        if lab_days_count is not None and lab_days_count > 0:
+            count = min(lab_days_count, len(dates))
+        else:
+            saved_count = _read_config().get(LAB_DAYS_COUNT_KEY)
+            if saved_count and isinstance(saved_count, int) and 1 <= saved_count <= 3:
+                count = min(saved_count, len(dates))
+            else:
+                count = 2 if len(dates) >= 7 else (1 if len(dates) >= 3 else 0)
+        if count:
+            lab_dates = set(dates[-count:])
     for slot in store.time_slots:
         slot["slot_type"] = "lab" if slot["date"] in lab_dates else "written"
 
@@ -191,16 +214,20 @@ def get_presets_endpoint():
 
 @router.get("/lab-mode")
 def get_lab_mode_endpoint():
-    return {"lab_mode": get_lab_mode()}
+    cfg = _read_config()
+    return {
+        "lab_mode": get_lab_mode(),
+        "lab_days_count": cfg.get(LAB_DAYS_COUNT_KEY, 2),
+    }
 
 
 @router.put("/presets/templates")
 def save_presets_endpoint(templates: Dict[str, PresetTemplateIn]):
     for key, tpl in templates.items():
-        if key == "midterm" and (tpl.days < 7 or tpl.days > 10):
+        if key == "midterm" and (tpl.days < 6 or tpl.days > 9):
             raise HTTPException(
                 status_code=400,
-                detail=f"Midterm exam days threshold must be between 7 and 10 days. (Provided: {tpl.days} days)",
+                detail=f"Midterm exam days threshold must be between 6 and 9 days. (Provided: {tpl.days} days)",
             )
         if key == "terminal" and (tpl.days < 7 or tpl.days > 18):
             raise HTTPException(
@@ -212,17 +239,16 @@ def save_presets_endpoint(templates: Dict[str, PresetTemplateIn]):
                 status_code=400,
                 detail=f"Exam duration cannot exceed the maximum threshold of 18 days. (Provided: {tpl.days} days)",
             )
-        if key in EXPECTED_DAILY_SESSIONS:
-            _validate_session_count(key, tpl.sessions)
-            if tpl.friday_sessions is not None:
-                _validate_session_count(key, tpl.friday_sessions)
+        _validate_session_count(key, tpl.sessions)
+        if tpl.friday_sessions is not None:
+            _validate_session_count(key, tpl.friday_sessions)
+        _validate_session_times(
+            [(s.start_time, s.end_time, s.label, s.slot_type) for s in tpl.sessions]
+        )
+        if tpl.friday_sessions is not None:
             _validate_session_times(
-                [(s.start_time, s.end_time, s.label, s.slot_type) for s in tpl.sessions]
+                [(s.start_time, s.end_time, s.label, s.slot_type) for s in tpl.friday_sessions]
             )
-            if tpl.friday_sessions is not None:
-                _validate_session_times(
-                    [(s.start_time, s.end_time, s.label, s.slot_type) for s in tpl.friday_sessions]
-                )
     clean = {k: v.model_dump() for k, v in templates.items()}
     save_preset_templates(clean)
     return {"message": "Preset templates updated successfully.", "templates": clean}
@@ -282,8 +308,11 @@ def clear_all_time_slots():
 @router.post("/generate")
 def auto_generate_time_slots_endpoint(params: AutoGenerateSlotsIn):
     mode = params.lab_mode or get_lab_mode()
+    lab_days_count = params.lab_days_count
+    if params.lab_days_count is not None and params.lab_days_count > 3:
+        raise HTTPException(status_code=400, detail="Maximum 3 days can be fixed for labs.")
     if params.lab_mode:
-        save_lab_mode(mode)
+        save_lab_mode(mode, lab_days_count)
     try:
         new_slots = store.auto_generate_time_slots(
             from_date=params.from_date,
@@ -297,12 +326,13 @@ def auto_generate_time_slots_endpoint(params: AutoGenerateSlotsIn):
             sessions_per_day=params.sessions_per_day,
             long_break_minutes=params.long_break_minutes,
         )
-        apply_lab_days(mode)
+        apply_lab_days(mode, lab_days_count=lab_days_count)
         seating_cache.clear()
         return {
             "message": f"Successfully generated {len(new_slots)} time slots.",
             "generated_count": len(new_slots),
             "lab_mode": mode,
+            "lab_days_count": lab_days_count,
             "slots": new_slots,
             "total_slots": len(store.get_time_slots()),
         }
@@ -353,16 +383,16 @@ def create_exam_preset(params: SlotPresetIn):
         friday_times = _apply_long_break(friday_times, long_break, params.preset)
         _validate_session_times(friday_times)
 
-    requested_days = params.requested_days or template.get("days", 8 if params.preset == "midterm" else 18)
+    requested_days = params.requested_days or template.get("days", 6 if params.preset == "midterm" else 18)
     if requested_days > 18:
         raise HTTPException(
             status_code=400,
             detail=f"Exam duration exceeds the maximum allowed threshold of 18 days (requested: {requested_days} days).",
         )
-    if params.preset == "midterm" and (requested_days < 7 or requested_days > 10):
+    if params.preset == "midterm" and (requested_days < 6 or requested_days > 9):
         raise HTTPException(
             status_code=400,
-            detail=f"Midterm examination days threshold must be between 7 and 10 days (requested: {requested_days} days).",
+            detail=f"Midterm examination days threshold must be between 6 and 9 days (requested: {requested_days} days).",
         )
     if params.preset == "terminal" and (requested_days < 7 or requested_days > 18):
         raise HTTPException(
@@ -420,14 +450,18 @@ def create_exam_preset(params: SlotPresetIn):
         created.append(slot)
         next_id += 1
     mode = params.lab_mode or get_lab_mode()
+    lab_days_count = params.lab_days_count
+    if params.lab_days_count is not None and params.lab_days_count > 3:
+        raise HTTPException(status_code=400, detail="Maximum 3 days can be fixed for labs.")
     if params.lab_mode:
-        save_lab_mode(mode)
-    apply_lab_days(mode)
+        save_lab_mode(mode, lab_days_count)
+    apply_lab_days(mode, lab_days_count=lab_days_count)
     seating_cache.clear()
     return {
         "message": f"Created {len(created)} slots for the {params.preset} preset.",
         "generated_count": len(created),
         "lab_mode": mode,
+        "lab_days_count": lab_days_count,
         "slots": created,
         "total_slots": len(store.get_time_slots()),
     }

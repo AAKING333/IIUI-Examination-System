@@ -11,6 +11,7 @@ from app.routers.invigilation import router as invigilation_router
 from app.routers.umc import router as umc_router
 from app.routers.verifications import router as verifications_router
 from app.routers.roll_slips import router as roll_slips_router
+from app.routers.teachers import router as teachers_router
 
 ALL_ROUTERS = [
     system_router,
@@ -25,6 +26,7 @@ ALL_ROUTERS = [
     umc_router,
     verifications_router,
     roll_slips_router,
+    teachers_router,
 ]
 
 __all__ = ["ALL_ROUTERS"]

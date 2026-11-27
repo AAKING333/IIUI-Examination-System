@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { CalendarIcon, CloseIcon, MenuIcon } from './icons.jsx';
-import IIUICrest from './IIUICrest.jsx';
 import { formatLongDate, getTodayISO } from '../utils/date.js';
 
 export default function AdminTopbar({ health = null, onMenuClick, mobileNavOpen = false }) {
@@ -10,9 +9,6 @@ export default function AdminTopbar({ health = null, onMenuClick, mobileNavOpen 
     const timer = window.setInterval(() => setTodayISO(getTodayISO()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-
-  const status = health ? 'online' : 'pending';
-  const statusLabel = health ? 'System online' : 'Connecting';
 
   return (
     <header className="itms-topbar">
@@ -33,9 +29,6 @@ export default function AdminTopbar({ health = null, onMenuClick, mobileNavOpen 
         </button>
 
         <div className="itms-topbar__brand">
-          <span className="itms-topbar__crest" aria-hidden="true">
-            <IIUICrest size={34} />
-          </span>
           <div className="itms-topbar__brandText">
             <div className="itms-topbar__mainTitle">
               International Islamic University, Islamabad
@@ -51,10 +44,6 @@ export default function AdminTopbar({ health = null, onMenuClick, mobileNavOpen 
         </div>
 
         <div className="itms-topbar__meta">
-          <span className={`itms-topbar__status itms-topbar__status--${status}`}>
-            <span className="itms-topbar__statusDot" aria-hidden="true" />
-            {statusLabel}
-          </span>
           <span className="itms-topbar__date">
             <CalendarIcon size={15} aria-hidden="true" />
             <span className="itms-topbar__dateLabel">Today</span>

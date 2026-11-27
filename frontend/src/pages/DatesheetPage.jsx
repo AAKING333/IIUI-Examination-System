@@ -8,6 +8,8 @@ export default function DatesheetPage({
   coursesCount = 0,
   studentsCount = 0,
   roomsCount = 0,
+  generationError = null,
+  onOpenUnplacedDetails = null,
 }) {
   const entries = datesheet.datesheet || [];
   const unplaced = datesheet.unplaced || [];
@@ -17,6 +19,23 @@ export default function DatesheetPage({
 
   // Room type helper for visual color differentiation (Imran's Note & PRD v3.0)
   const isLabRoom = (rName) => /lab/i.test(rName || '');
+
+  // Detect Final Term vs Midterm dynamically
+  const isFinalTerm = Boolean(
+    datesheet.is_finalterm ||
+    (entries.length > 0 && new Set(entries.map((e) => e.date)).size >= 10)
+  );
+
+  const examTitleUI = isFinalTerm ? 'Final Term Examination Datesheet' : 'Midterm Examination Datesheet';
+  const examTitlePrint = isFinalTerm
+    ? 'FINAL TERM EXAMS DATESHEET (MALE) - FALL 2026'
+    : 'MIDTERM EXAMS DATESHEET (MALE) - FALL 2026';
+  const excelDownloadName = isFinalTerm
+    ? 'IIUI_Final_Term_Exam_Datesheet_Fall_2026.xlsx'
+    : 'IIUI_Midterm_Exam_Datesheet_Fall_2026.xlsx';
+  const pdfDownloadName = isFinalTerm
+    ? 'IIUI_Final_Term_Exam_Datesheet_Fall_2026.pdf'
+    : 'IIUI_Midterm_Exam_Datesheet_Fall_2026.pdf';
 
   // Morning vs Evening helper
   const isMorningSlot = (timeStr, startTime) => {
@@ -60,6 +79,25 @@ export default function DatesheetPage({
 
   const formatCourseBatches = (centries) => {
     if (!centries || centries.length === 0) return '—';
+
+    const isMiscCourse = centries.some((e) => {
+      const b = (e.batch || '').toUpperCase();
+      const p = (e.program || '').toUpperCase();
+      const bs = (e.batches || '').toUpperCase();
+      const c = (e.course_code || '').toUpperCase();
+      return (
+        b === 'RPT' ||
+        p === 'MISC' ||
+        bs.includes('RPT') ||
+        bs.includes('MISC') ||
+        ['CS 214', 'CS 324', 'SE 346', 'CS 314', 'CS214', 'CS324', 'SE346', 'CS314', 'ECOM'].includes(c)
+      );
+    });
+
+    if (isMiscCourse) {
+      return 'Misc / RPT';
+    }
+
     const cohortMap = new Map();
 
     centries.forEach((e) => {
@@ -305,7 +343,7 @@ export default function DatesheetPage({
       {/* Top Action Toolbar (hidden during print) */}
       <div className="itms-dash__pageHeader no-print">
         <div>
-          <h1 className="itms-dash__pageTitle">Midterm Examination Datesheet</h1>
+          <h1 className="itms-dash__pageTitle">{examTitleUI}</h1>
         </div>
         <div className="toolbar__actions" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
           <button
@@ -320,7 +358,7 @@ export default function DatesheetPage({
           <a
             href="/api/datesheet/export.xlsx"
             className={`btn btn--secondary ${!entries.length ? 'disabled' : ''}`}
-            download="IIUI_Midterm_Exam_Datesheet_Fall_2026.xlsx"
+            download={excelDownloadName}
             style={{
               pointerEvents: !entries.length ? 'none' : 'auto',
               opacity: !entries.length ? 0.6 : 1,
@@ -332,7 +370,7 @@ export default function DatesheetPage({
           <a
             href="/api/datesheet/export.pdf"
             className={`btn btn--secondary ${!entries.length ? 'disabled' : ''}`}
-            download="IIUI_Midterm_Exam_Datesheet_Fall_2026.pdf"
+            download={pdfDownloadName}
             style={{
               pointerEvents: !entries.length ? 'none' : 'auto',
               opacity: !entries.length ? 0.6 : 1,
@@ -364,6 +402,38 @@ export default function DatesheetPage({
             : ''}
           {datesheet.status === 'SUPERSEDED' &&
             ' · Roll slips and seating charts from this version are no longer valid.'}
+        </div>
+      )}
+
+      {/* Generation Error Banner with Details Button */}
+      {generationError && (
+        <div
+          className="alert-banner alert-banner--danger no-print"
+          style={{
+            borderLeft: '4px solid var(--itms-danger)',
+            background: '#fef2f2',
+            marginBottom: '1.25rem',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+          }}
+        >
+          <div>
+            <strong style={{ color: 'var(--itms-danger)' }}>Datesheet Not Generated:</strong>{' '}
+            {generationError.message}
+          </div>
+          {generationError.unplaced && generationError.unplaced.length > 0 && (
+            <button
+              type="button"
+              className="btn btn--sm btn--danger"
+              style={{ fontWeight: 700 }}
+              onClick={() => onOpenUnplacedDetails?.(generationError)}
+            >
+              🔍 View Unscheduled Details ({generationError.unplaced.length})
+            </button>
+          )}
         </div>
       )}
 
@@ -431,7 +501,7 @@ export default function DatesheetPage({
         <div className="reference-datesheet-header">
           <div className="ref-univ-title">INTERNATIONAL ISLAMIC UNIVERSITY</div>
           <div className="ref-dept-title">DEPARTMENT OF COMPUTER SCIENCE &amp; INFORMATION TECHNOLOGY</div>
-          <div className="ref-exam-title">MIDTERM EXAMS DATESHEET (MALE) - FALL 2026</div>
+          <div className="ref-exam-title">{examTitlePrint}</div>
           <div className="ref-version-title">Version {datesheet.version || '1.2'}</div>
         </div>
 
@@ -498,7 +568,7 @@ export default function DatesheetPage({
                                 }}
                               >
                                 <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '2px', opacity: 0.9 }}>
-                                  {session.is_morning ? '☀️ Morning' : '🌙 Evening'}
+                                  {session.is_morning ? 'Morning' : 'Evening'}
                                 </div>
                                 <div>{session.time_str}</div>
                               </td>
@@ -548,7 +618,7 @@ export default function DatesheetPage({
                                           }}
                                           title={isLab ? 'Computer Laboratory' : 'Examination Hall / Lecture Room'}
                                         >
-                                          {isLab ? '🖥️ ' : '🏛️ '}{r}
+                                          {r}
                                         </span>
                                       );
                                     })
@@ -579,7 +649,7 @@ export default function DatesheetPage({
                                         }}
                                         title={isLab ? 'Computer Laboratory' : 'Examination Hall / Lecture Room'}
                                       >
-                                        {isLab ? '🖥️ ' : '🏛️ '}{r}
+                                        {r}
                                       </span>
                                     );
                                   })

@@ -75,7 +75,7 @@ async def persist_master_data(request, call_next):
         path = request.url.path
         master_data_changed = path.startswith((
             "/api/rooms", "/api/courses", "/api/instructor-assignments",
-            "/api/students", "/api/time-slots",
+            "/api/students", "/api/time-slots", "/api/teachers",
         ))
         if master_data_changed:
             superseded = database.supersede_datesheet()

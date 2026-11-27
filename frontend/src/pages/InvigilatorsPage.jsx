@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { examOpsService } from '../services/index.js';
 import Modal from '../components/Modal.jsx';
 import { formatTimeRange12 } from '../utils/timeFormat.js';
@@ -29,13 +29,63 @@ const EMPTY_ADD_DUTY = {
   notes: '',
 };
 
+const VIEW_META = {
+  assignments: {
+    title: 'Invigilator Duty Roster',
+    subtitle: 'Manage slot-by-slot hall and lab assignments, filter schedules, or adjust manual overrides.',
+  },
+  ecr: {
+    title: 'ECR Shift Rotation & Faculty Roles',
+    subtitle: 'Review balanced Control Room shift coverage and configure faculty duty eligibility.',
+  },
+  coverage: {
+    title: 'Room Staffing Coverage',
+    subtitle: 'Inspect required versus assigned invigilators for every active hall and computer lab.',
+  },
+  workload: {
+    title: 'Faculty Duty Workload',
+    subtitle: 'Compare extra duties, own-subject duties, ECR shifts, and remaining quota capacity.',
+  },
+  rules: {
+    title: 'Policy & Rule Validation',
+    subtitle: 'Verify compliance with hard invigilation rules and review quota overflow notices.',
+  },
+};
+
+function formatHumanDate(dateStr) {
+  if (!dateStr) return '—';
+  try {
+    return new Date(`${dateStr}T00:00:00`).toLocaleDateString('en-GB', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return dateStr;
+  }
+}
+
 export default function InvigilatorsPage({
   slots = [],
   datesheet = { datesheet: [] },
   showBanner,
+  activeView: controlledView,
+  onChangeView,
+  onIssuesSummaryChange,
 }) {
-  // Main view navigation: 'assignments' | 'coverage' | 'workload' | 'rules'
-  const [activeView, setActiveView] = useState('assignments');
+  const [internalView, setInternalView] = useState('assignments');
+  const activeView = controlledView || internalView;
+  const setActiveView = useCallback(
+    (nextView) => {
+      if (onChangeView) {
+        onChangeView(nextView);
+      } else {
+        setInternalView(nextView);
+      }
+    },
+    [onChangeView]
+  );
 
   // Core roster state
   const [roster, setRoster] = useState(null);
@@ -43,13 +93,36 @@ export default function InvigilatorsPage({
   const [isLoading, setIsLoading] = useState(false);
   const [isRecalculating, setIsRecalculating] = useState(false);
 
-  // Recalculation settings
+  // Unified Export Reports dropdown state
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, []);
+
+  // Recalculation & progressive filter disclosure state
   const [preserveManual, setPreserveManual] = useState(true);
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
 
   // Filters for duties table
   const [searchQuery, setSearchQuery] = useState('');
   const [personFilter, setPersonFilter] = useState('');
-  const [slotFilter, setSlotFilter] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
+  const [timeFilter, setTimeFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -57,12 +130,22 @@ export default function InvigilatorsPage({
   // Filter for faculty view
   const [facultySearch, setFacultySearch] = useState('');
 
+  // ECR & Roles view state
+  const [ecrTeacherSearch, setEcrTeacherSearch] = useState('');
+  const [ecrCategoryFilter, setEcrCategoryFilter] = useState('all');
+  const [isUpdatingRole, setIsUpdatingRole] = useState(false);
+  const [isUpdatingEcrShift, setIsUpdatingEcrShift] = useState('');
+
   // Modals state
   const [editDuty, setEditDuty] = useState(null);
+  const [editMode, setEditMode] = useState('replace'); // 'replace' | 'swap'
+  const [swapTargetId, setSwapTargetId] = useState('');
   const [editForm, setEditForm] = useState({ instructor: '', status: 'assigned', notes: '' });
   const [addDutyOpen, setAddDutyOpen] = useState(false);
   const [addDutyForm, setAddDutyForm] = useState(EMPTY_ADD_DUTY);
   const [isSavingDuty, setIsSavingDuty] = useState(false);
+  const [confirmRemoveDuty, setConfirmRemoveDuty] = useState(null);
+  const [isRemovingDuty, setIsRemovingDuty] = useState(false);
 
   // Manage Faculty (policy) modal state
   const [manageOpen, setManageOpen] = useState(false);
@@ -97,9 +180,91 @@ export default function InvigilatorsPage({
   const rosterSlots = useMemo(() => roster?.slots || [], [roster]);
   const rosterIssues = useMemo(() => roster?.issues || [], [roster]);
   const facultyWorkload = useMemo(() => roster?.faculty || [], [roster]);
+  const teachersList = useMemo(() => roster?.teachers || [], [roster]);
+  const ecrSchedule = useMemo(() => roster?.ecr_schedule || [], [roster]);
+  const ecrMembers = useMemo(
+    () => teachersList.filter((t) => t.is_ecr),
+    [teachersList]
+  );
   const stats = roster?.stats || {};
   const extraDutyCap = roster?.extra_duty_cap || 4;
   const isDatesheetPublished = (roster?.datesheet_status || datesheet?.status) === 'PUBLISHED';
+
+  useEffect(() => {
+    const errCnt = stats.error_count ?? rosterIssues.filter((i) => i.severity === 'error').length;
+    onIssuesSummaryChange?.({ total: rosterIssues.length, errors: errCnt });
+  }, [rosterIssues, stats.error_count, onIssuesSummaryChange]);
+
+  // ECR shift swap & override handlers
+  const handleSwapEcrShifts = async (examDate) => {
+    setIsUpdatingEcrShift(examDate);
+    try {
+      const res = await examOpsService.swapEcrShifts(examDate);
+      await loadRoster();
+      showBanner?.(
+        `Swapped ECR shifts for ${formatHumanDate(examDate)}: Morning (${res.morning_ecr}), Evening (${res.evening_ecr}).`,
+        'success'
+      );
+    } catch (err) {
+      showBanner?.(`ECR swap failed: ${err.message}`, 'danger');
+    } finally {
+      setIsUpdatingEcrShift('');
+    }
+  };
+
+  const handleChangeEcrShift = async (examDate, shift, instructor) => {
+    setIsUpdatingEcrShift(`${examDate}-${shift}`);
+    try {
+      if (instructor === '__auto__') {
+        await examOpsService.clearEcrShiftOverride(examDate, shift);
+        await loadRoster();
+        showBanner?.(`Reset ${shift} ECR on ${formatHumanDate(examDate)} to auto-rotation.`, 'success');
+      } else {
+        await examOpsService.setEcrShiftOverride(examDate, shift, instructor);
+        await loadRoster();
+        showBanner?.(`Updated ${shift} ECR on ${formatHumanDate(examDate)} to ${instructor}.`, 'success');
+      }
+    } catch (err) {
+      showBanner?.(`ECR update failed: ${err.message}`, 'danger');
+    } finally {
+      setIsUpdatingEcrShift('');
+    }
+  };
+
+  // Quick role change handler
+  const handleUpdateTeacherRole = async (instructorName, newRole) => {
+    setIsUpdatingRole(true);
+    try {
+      await examOpsService.saveFacultyPolicy({
+        instructor: instructorName,
+        role: newRole,
+      });
+      showBanner?.(`Updated role for ${instructorName} to '${newRole}'. Please recalculate duties to apply rotation.`, 'success');
+      await loadRoster();
+    } catch (err) {
+      showBanner?.(`Failed to update teacher role: ${err.message}`, 'danger');
+    } finally {
+      setIsUpdatingRole(false);
+    }
+  };
+
+  // Filtered teachers list for ECR & Roles tab
+  const filteredTeachers = useMemo(() => {
+    return teachersList.filter((t) => {
+      const q = ecrTeacherSearch.trim().toLowerCase();
+      const matchSearch =
+        !q ||
+        t.name.toLowerCase().includes(q) ||
+        (t.designation || '').toLowerCase().includes(q) ||
+        (t.department || '').toLowerCase().includes(q);
+      if (!matchSearch) return false;
+      if (ecrCategoryFilter === 'all') return true;
+      if (ecrCategoryFilter === 'ecr') return t.is_ecr;
+      if (ecrCategoryFilter === 'visiting') return t.is_visiting;
+      if (ecrCategoryFilter === 'chairman') return t.is_chairman;
+      return t.category === ecrCategoryFilter;
+    });
+  }, [teachersList, ecrTeacherSearch, ecrCategoryFilter]);
 
   // Format slot label helper
   const formatSlotLabel = useCallback((slotId) => {
@@ -177,6 +342,8 @@ export default function InvigilatorsPage({
   // Edit Duty handlers
   const handleOpenEdit = (duty) => {
     setEditDuty(duty);
+    setEditMode('replace');
+    setSwapTargetId('');
     setEditForm({
       instructor: duty.instructor,
       status: duty.status || 'assigned',
@@ -187,6 +354,24 @@ export default function InvigilatorsPage({
   const handleSaveEdit = async (e) => {
     e.preventDefault();
     if (!editDuty) return;
+    if (editMode === 'swap') {
+      if (!swapTargetId) {
+        showBanner?.('Please select a target duty to swap with.', 'danger');
+        return;
+      }
+      setIsSavingDuty(true);
+      try {
+        await examOpsService.swapDuties(editDuty.id, swapTargetId);
+        await loadRoster();
+        setEditDuty(null);
+        showBanner?.('Successfully swapped invigilation duties.', 'success');
+      } catch (err) {
+        showBanner?.(`Swap failed: ${err.message}`, 'danger');
+      } finally {
+        setIsSavingDuty(false);
+      }
+      return;
+    }
     if (!editForm.instructor?.trim()) {
       showBanner?.('Validation Error: Invigilator name cannot be empty.', 'danger');
       return;
@@ -204,18 +389,23 @@ export default function InvigilatorsPage({
     }
   };
 
-  // Delete Duty handler
-  const handleDeleteDuty = async (duty) => {
-    const ok = window.confirm(
-      `Remove ${duty.instructor} from ${duty.room_name || duty.room_id}?`
-    );
-    if (!ok) return;
+  // Delete Duty handlers (HCI confirmation modal instead of abrupt browser confirm)
+  const handleDeleteDuty = (duty) => {
+    setConfirmRemoveDuty(duty);
+  };
+
+  const executeRemoveDuty = async () => {
+    if (!confirmRemoveDuty) return;
+    setIsRemovingDuty(true);
     try {
-      await examOpsService.deleteDuty(duty.id);
+      await examOpsService.deleteDuty(confirmRemoveDuty.id);
       await loadRoster();
-      showBanner?.(`Removed ${duty.instructor} assignment.`, 'success');
+      showBanner?.(`Removed ${confirmRemoveDuty.instructor} assignment.`, 'success');
+      setConfirmRemoveDuty(null);
     } catch (err) {
       showBanner?.(`Removal failed: ${err.message}`, 'danger');
+    } finally {
+      setIsRemovingDuty(false);
     }
   };
 
@@ -352,6 +542,44 @@ export default function InvigilatorsPage({
     [refreshPolicyRows, loadRoster, showBanner]
   );
 
+  // Slot lookup map for instant metadata access
+  const slotLookup = useMemo(() => {
+    const map = new Map();
+    (rosterSlots || []).forEach((s) => map.set(s.slot_id, s));
+    (slots || []).forEach((s) => { if (!map.has(s.id)) map.set(s.id, s); });
+    return map;
+  }, [rosterSlots, slots]);
+
+  // Distinct dates across slots and duties
+  const dateOptions = useMemo(() => {
+    const dates = new Set();
+    (rosterSlots || []).forEach((s) => { if (s.date) dates.add(s.date); });
+    (slots || []).forEach((s) => { if (s.date) dates.add(s.date); });
+    (duties || []).forEach((d) => { if (d.slot_date) dates.add(d.slot_date); });
+    return Array.from(dates).sort();
+  }, [rosterSlots, slots, duties]);
+
+  // Distinct time windows across slots and duties
+  const timeOptions = useMemo(() => {
+    const timesMap = new Map();
+    const addTime = (start, end) => {
+      if (!start || !end) return;
+      const key = `${start}-${end}`;
+      if (!timesMap.has(key)) {
+        timesMap.set(key, {
+          start,
+          end,
+          key,
+          label: formatTimeRange12(start, end),
+        });
+      }
+    };
+    (rosterSlots || []).forEach((s) => addTime(s.start_time, s.end_time));
+    (slots || []).forEach((s) => addTime(s.start_time, s.end_time));
+    (duties || []).forEach((d) => addTime(d.slot_start_time, d.slot_end_time));
+    return Array.from(timesMap.values()).sort((a, b) => a.start.localeCompare(b.start));
+  }, [rosterSlots, slots, duties]);
+
   // Filtered duties
   const filteredDuties = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -361,14 +589,32 @@ export default function InvigilatorsPage({
         (d.instructor || '').toLowerCase().includes(q) ||
         (d.room_name || d.room_id || '').toLowerCase().includes(q) ||
         (d.notes || '').toLowerCase().includes(q);
-      const matchSlot = !slotFilter || d.slot_id === slotFilter;
+
+      const s = slotLookup.get(d.slot_id);
+      const dDate = d.slot_date || s?.date || '';
+      const dStart = d.slot_start_time || s?.start_time || '';
+      const dEnd = d.slot_end_time || s?.end_time || '';
+      const dTimeKey = (dStart && dEnd) ? `${dStart}-${dEnd}` : '';
+
+      const matchDate = !dateFilter || dDate === dateFilter;
+      const matchTime = !timeFilter || dTimeKey === timeFilter;
       const matchPerson = !personFilter || d.instructor === personFilter;
       const matchType = !typeFilter || d.duty_type === typeFilter;
       const matchSource = !sourceFilter || (d.source || 'auto') === sourceFilter;
       const matchStatus = !statusFilter || (d.status || 'assigned') === statusFilter;
-      return matchQuery && matchSlot && matchPerson && matchType && matchSource && matchStatus;
+      return matchQuery && matchDate && matchTime && matchPerson && matchType && matchSource && matchStatus;
     });
-  }, [duties, searchQuery, personFilter, slotFilter, typeFilter, sourceFilter, statusFilter]);
+  }, [duties, searchQuery, personFilter, dateFilter, timeFilter, typeFilter, sourceFilter, statusFilter, slotLookup]);
+
+  // Filtered slots for Room Coverage view
+  const filteredCoverageSlots = useMemo(() => {
+    return rosterSlots.filter((slot) => {
+      const matchDate = !dateFilter || slot.date === dateFilter;
+      const slotTimeKey = (slot.start_time && slot.end_time) ? `${slot.start_time}-${slot.end_time}` : '';
+      const matchTime = !timeFilter || slotTimeKey === timeFilter;
+      return matchDate && matchTime;
+    });
+  }, [rosterSlots, dateFilter, timeFilter]);
 
   const personOptions = useMemo(
     () =>
@@ -376,6 +622,30 @@ export default function InvigilatorsPage({
         a.localeCompare(b)
       ),
     [duties]
+  );
+
+  const getSlotEcr = useCallback(
+    (slot, fallbackDuties = []) => {
+      if (slot?.ecr_incharge && slot.ecr_incharge !== '—') {
+        return slot.ecr_incharge;
+      }
+      const dutyWithEcr = (fallbackDuties || []).find((d) => d?.ecr_incharge && d.ecr_incharge !== '—');
+      if (dutyWithEcr) {
+        return dutyWithEcr.ecr_incharge;
+      }
+      const date = slot?.date || fallbackDuties?.[0]?.slot_date;
+      if (!date) return '—';
+      const sched = (ecrSchedule || []).find((r) => r.date === date);
+      if (!sched) return '—';
+      const isMorning = slot?.is_morning !== undefined
+        ? slot.is_morning
+        : (slot?.start_time || fallbackDuties?.[0]?.slot_start_time)
+          ? parseInt((slot?.start_time || fallbackDuties?.[0]?.slot_start_time).split(':')[0], 10) < 12
+          : true;
+      const incharge = isMorning ? sched.morning_ecr : sched.evening_ecr;
+      return incharge || '—';
+    },
+    [ecrSchedule]
   );
 
   const dutyBlocks = useMemo(() => {
@@ -388,7 +658,15 @@ export default function InvigilatorsPage({
     });
     return Array.from(groups.entries())
       .map(([slotId, list]) => {
-        const slot = rosterSlots.find((s) => s.slot_id === slotId) || {};
+        const matched = rosterSlots.find((s) => s.slot_id === slotId);
+        const slot = matched || {
+          slot_id: slotId,
+          date: list[0]?.slot_date || '',
+          start_time: list[0]?.slot_start_time || '',
+          end_time: list[0]?.slot_end_time || '',
+          is_morning: list[0]?.slot_is_morning !== undefined ? list[0].slot_is_morning : true,
+          ecr_incharge: list[0]?.ecr_incharge || '',
+        };
         const rooms = new Set(list.map((d) => d.room_id || d.room_name));
         return {
           slotId,
@@ -425,32 +703,27 @@ export default function InvigilatorsPage({
     if (!addRoomContext) return [];
     const slotDuties = duties.filter((d) => d.slot_id === addDutyForm.slot_id);
     const usedInSlot = new Set(slotDuties.map((d) => d.instructor));
-    if (addRoomContext.is_lab && addRoomContext.lab_teachers?.length) {
-      return addRoomContext.lab_teachers.map(
-        (name) =>
-          facultyWorkload.find((m) => m.name === name) || {
-            name,
-            extra_duties: 0,
-            own_subject_duties: 0,
-            remaining_extra_capacity: extraDutyCap,
-            faculty_role: 'regular',
-            is_ecr: false,
-            is_ecl: false,
-            is_no_duty: false,
-          }
-      );
-    }
-    // ECR members are relief staff and may be posted into a hall; ECL,
-    // Chairman/HOD, visiting, and no-duty roles may only cover own exams.
-    return facultyWorkload.filter(
+    const labTeacherSet = new Set(addRoomContext.lab_teachers || []);
+    const pool = facultyWorkload.filter(
       (m) =>
-        !m.is_ecl &&
-        !m.is_no_duty &&
-        !m.is_chairman &&
-        !m.is_visiting &&
-        !usedInSlot.has(m.name)
+        !usedInSlot.has(m.name) &&
+        (labTeacherSet.has(m.name) || (!m.is_ecl && !m.is_no_duty && !m.is_chairman && !m.is_visiting))
     );
-  }, [addDutyForm.slot_id, addRoomContext, duties, facultyWorkload, extraDutyCap]);
+    return pool.sort((a, b) => {
+      const aLab = labTeacherSet.has(a.name) ? 0 : 1;
+      const bLab = labTeacherSet.has(b.name) ? 0 : 1;
+      if (aLab !== bLab) return aLab - bLab;
+      return (a.extra_duties || 0) - (b.extra_duties || 0) || a.name.localeCompare(b.name);
+    });
+  }, [addDutyForm.slot_id, addRoomContext, duties, facultyWorkload]);
+
+  // Swap candidates: duties in other slots held by another instructor
+  const swapCandidates = useMemo(() => {
+    if (!editDuty) return [];
+    return duties
+      .filter((d) => d.id !== editDuty.id && d.instructor !== editDuty.instructor)
+      .sort((a, b) => (a.slot_date || '').localeCompare(b.slot_date || '') || (a.slot_start_time || '').localeCompare(b.slot_start_time || ''));
+  }, [duties, editDuty]);
 
   // Candidate instructors for edit modal
   const editCandidates = useMemo(() => {
@@ -468,30 +741,161 @@ export default function InvigilatorsPage({
 
   const understaffedCount = stats.understaffed_rooms || 0;
   const errorCount = stats.error_count || rosterIssues.filter((i) => i.severity === 'error').length;
+  const warningCount = Math.max(0, rosterIssues.length - errorCount);
+  const viewMeta = VIEW_META[activeView] || VIEW_META.assignments;
+  const advancedFilterCount = [personFilter, typeFilter, sourceFilter, statusFilter].filter(Boolean).length;
+  const hasAnyDutyFilter = Boolean(searchQuery || dateFilter || timeFilter || advancedFilterCount > 0);
+  const resetDutyFilters = () => {
+    setSearchQuery('');
+    setPersonFilter('');
+    setDateFilter('');
+    setTimeFilter('');
+    setTypeFilter('');
+    setSourceFilter('');
+    setStatusFilter('');
+  };
 
   return (
     <div className="itms-dash__main">
-      {/* Page Header */}
+      {/* Contextual Page Header */}
       <div className="itms-dash__pageHeader" style={{ alignItems: 'flex-start' }}>
         <div>
-          <h1 className="itms-dash__pageTitle">Invigilator Duties</h1>
+          <h1 className="itms-dash__pageTitle">{viewMeta.title}</h1>
+          <p className="itms-dash__pageSub">
+            {viewMeta.subtitle}
+          </p>
         </div>
 
-        {/* Action Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+        {/* Streamlined Header Controls: Export menu + Assign Duty + Recalculate */}
+        <div
+          ref={exportMenuRef}
+          style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}
+        >
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="btn btn--outline"
+              disabled={!isDatesheetPublished}
+              aria-expanded={exportMenuOpen}
+              aria-haspopup="menu"
+              title="Download PDF or Excel invigilation reports"
+              onClick={() => setExportMenuOpen((prev) => !prev)}
+            >
+              Export Reports <span style={{ fontSize: '0.7rem' }} aria-hidden="true">&#9662;</span>
+            </button>
+
+            {exportMenuOpen && isDatesheetPublished && (
+              <div
+                role="menu"
+                aria-label="Invigilation Reports"
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  right: 0,
+                  minWidth: '250px',
+                  background: '#ffffff',
+                  border: '1px solid var(--itms-border-strong)',
+                  borderRadius: '10px',
+                  boxShadow: 'var(--itms-shadow-md)',
+                  padding: '0.45rem',
+                  zIndex: 70,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.35rem',
+                }}
+              >
+                {[
+                  {
+                    key: 'daily',
+                    label: 'Daily Exam Summary',
+                    desc: 'Slots, ECR, halls & invigilators',
+                    pdfUrl: examOpsService.getDailySummaryPdfUrl(),
+                    xlsxUrl: examOpsService.getDailySummaryXlsxUrl(),
+                  },
+                  {
+                    key: 'workload',
+                    label: 'Workload & ECR Rotation',
+                    desc: 'Teacher quotas & shift schedule',
+                    pdfUrl: examOpsService.getWorkloadEcrPdfUrl(),
+                    xlsxUrl: examOpsService.getWorkloadEcrXlsxUrl(),
+                  },
+                  {
+                    key: 'faculty',
+                    label: 'Faculty Duty Blocks',
+                    desc: 'Per-instructor printable sheets',
+                    pdfUrl: examOpsService.getFacultySchedulesPdfUrl(),
+                    xlsxUrl: examOpsService.getFacultySchedulesXlsxUrl(),
+                  },
+                ].map((grp) => (
+                  <div
+                    key={grp.key}
+                    style={{
+                      padding: '0.4rem 0.5rem',
+                      borderRadius: '7px',
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.79rem', fontWeight: 700, color: 'var(--iiui-navy)' }}>
+                      {grp.label}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--itms-text-muted)', marginBottom: '0.3rem' }}>
+                      {grp.desc}
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.35rem' }}>
+                      <a
+                        href={grp.xlsxUrl}
+                        download
+                        role="menuitem"
+                        onClick={() => setExportMenuOpen(false)}
+                        className="btn btn--sm btn--outline"
+                        style={{ flex: 1, fontSize: '0.73rem', color: '#166534', borderColor: '#bbf7d0', background: '#ffffff' }}
+                      >
+                        Excel (.xlsx)
+                      </a>
+                      <a
+                        href={grp.pdfUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        role="menuitem"
+                        onClick={() => setExportMenuOpen(false)}
+                        className="btn btn--sm btn--outline"
+                        style={{ flex: 1, fontSize: '0.73rem', color: '#1e3a8a', borderColor: '#bfdbfe', background: '#ffffff' }}
+                      >
+                        PDF (.pdf)
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="btn btn--outline"
+            onClick={() => handleOpenAdd()}
+            disabled={!isDatesheetPublished}
+          >
+            + Assign Duty
+          </button>
+
           <label
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.35rem',
-              fontSize: '0.82rem',
+              padding: '0.38rem 0.65rem',
+              borderRadius: '8px',
+              background: '#ffffff',
+              border: '1px solid var(--itms-border)',
+              fontSize: '0.78rem',
               fontWeight: 500,
-              color: 'var(--itms-text-muted)',
+              color: 'var(--itms-text-secondary)',
               cursor: 'pointer',
               userSelect: 'none',
-              marginRight: '0.25rem',
             }}
-            title="Preserve manual assignments when recalculating remaining duties."
+            title="Keep manual overrides intact when recalculating automated duties."
           >
             <input
               type="checkbox"
@@ -499,300 +903,267 @@ export default function InvigilatorsPage({
               onChange={(e) => setPreserveManual(e.target.checked)}
               style={{ accentColor: 'var(--iiui-green)' }}
             />
-            Preserve Manual
+            Keep Manual
           </label>
-
-          <button
-            type="button"
-            className="btn btn--outline"
-            onClick={() => handleOpenAdd()}
-            disabled={!isDatesheetPublished}
-            style={{ fontSize: '0.84rem' }}
-          >
-            + Assign Duty
-          </button>
-
-          <button
-            type="button"
-            className="btn btn--outline"
-            onClick={handleOpenManageFaculty}
-            style={{ fontSize: '0.84rem' }}
-            title="Add teachers, set roles, and assign maximum duty limits."
-          >
-            Manage Faculty
-          </button>
 
           <button
             type="button"
             className="btn btn--primary"
             onClick={() => handleRecalculate()}
             disabled={isRecalculating || !isDatesheetPublished}
-            style={{ fontSize: '0.84rem' }}
           >
             {isRecalculating ? 'Recalculating...' : 'Recalculate Roster'}
           </button>
         </div>
       </div>
 
-      {/* Clean 4-Metric Strip */}
+      {/* Clickable 4-Metric Status Strip (Quick Jump + System Status Visibility) */}
       <div
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-          gap: '1rem',
+          gap: '0.85rem',
           marginBottom: '1.25rem',
         }}
       >
-        <div
-          style={{
-            background: '#ffffff',
-            border: '1px solid var(--itms-border)',
-            borderLeft: '4px solid var(--iiui-green)',
-            borderRadius: '8px',
-            padding: '0.9rem 1.1rem',
-          }}
-        >
-          <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--itms-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Total Assignments
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--iiui-navy)', marginTop: 2 }}>
-            {stats.total_duties ?? duties.length}
-          </div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--itms-text-muted)', marginTop: 2 }}>
-            {stats.own_subject_count || 0} own subject &bull; {stats.extra_count || 0} extra duties
-          </div>
-        </div>
-
-        <div
-          style={{
-            background: '#ffffff',
-            border: '1px solid var(--itms-border)',
-            borderLeft: `4px solid ${understaffedCount > 0 ? 'var(--itms-danger)' : '#0284c7'}`,
-            borderRadius: '8px',
-            padding: '0.9rem 1.1rem',
-          }}
-        >
-          <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--itms-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Room Staffing
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: understaffedCount > 0 ? 'var(--itms-danger)' : 'var(--iiui-navy)', marginTop: 2 }}>
-            {stats.staffed_rooms ?? 0} / {stats.required_rooms ?? 0}
-          </div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--itms-text-muted)', marginTop: 2 }}>
-            {understaffedCount > 0 ? `${understaffedCount} rooms need staff` : 'All active halls covered'}
-          </div>
-        </div>
-
-        <div
-          style={{
-            background: '#ffffff',
-            border: '1px solid var(--itms-border)',
-            borderLeft: '4px solid #d97706',
-            borderRadius: '8px',
-            padding: '0.9rem 1.1rem',
-          }}
-        >
-          <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--itms-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Faculty Workload
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--iiui-navy)', marginTop: 2 }}>
-            {facultyWorkload.length} Faculty
-          </div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--itms-text-muted)', marginTop: 2 }}>
-            Max {extraDutyCap} extra duties per teacher &bull; {stats.manual_count || 0} manual
-          </div>
-        </div>
-
-        <div
-          style={{
-            background: '#ffffff',
-            border: '1px solid var(--itms-border)',
-            borderLeft: `4px solid ${errorCount > 0 ? 'var(--itms-danger)' : '#16a34a'}`,
-            borderRadius: '8px',
-            padding: '0.9rem 1.1rem',
-          }}
-        >
-          <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--itms-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Policy Validation
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: errorCount > 0 ? 'var(--itms-danger)' : '#16a34a', marginTop: 2 }}>
-            {errorCount > 0 ? `${errorCount} Issues` : '100% Compliant'}
-          </div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--itms-text-muted)', marginTop: 2 }}>
-            {stats.ecr_count || 0} ECR &bull; {stats.ecl_count || 0} ECL &bull;{' '}
-            {stats.chairman_count || 0} Chairman &bull; {stats.senior_role_count || 0} dire-need
-            seniors &bull; Zero clashes
-          </div>
-        </div>
-      </div>
-
-      {/* Sub-view Segmented Tabs */}
-      <div className="toolbar" style={{ marginBottom: '1rem' }}>
-        <div className="toolbar__actions" style={{ gap: '0.4rem' }}>
-          <button
-            type="button"
-            className={`btn btn--sm ${activeView === 'assignments' ? 'btn--primary' : 'btn--outline'}`}
-            onClick={() => setActiveView('assignments')}
-          >
-            Duty Roster ({duties.length})
-          </button>
-          <button
-            type="button"
-            className={`btn btn--sm ${activeView === 'coverage' ? 'btn--primary' : 'btn--outline'}`}
-            onClick={() => setActiveView('coverage')}
-          >
-            Room Coverage
-          </button>
-          <button
-            type="button"
-            className={`btn btn--sm ${activeView === 'workload' ? 'btn--primary' : 'btn--outline'}`}
-            onClick={() => setActiveView('workload')}
-          >
-            Faculty Workload ({facultyWorkload.length})
-          </button>
-          <button
-            type="button"
-            className={`btn btn--sm ${activeView === 'rules' ? 'btn--primary' : 'btn--outline'}`}
-            onClick={() => setActiveView('rules')}
-          >
-            Rule Validation
-            {rosterIssues.length > 0 && (
-              <span
-                style={{
-                  background: errorCount > 0 ? 'var(--itms-danger)' : '#d97706',
-                  color: '#ffffff',
-                  borderRadius: '9999px',
-                  padding: '1px 6px',
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                  marginLeft: 6,
-                }}
-              >
-                {rosterIssues.length}
-              </span>
-            )}
-          </button>
-        </div>
+        {[
+          {
+            view: 'assignments',
+            label: 'Total Duties',
+            value: stats.total_duties ?? duties.length,
+            sub: `${stats.own_subject_count || 0} own paper · ${stats.extra_count || 0} extra`,
+            accent: 'var(--iiui-green)',
+            valueColor: 'var(--iiui-navy)',
+          },
+          {
+            view: 'coverage',
+            label: 'Rooms Covered',
+            value: `${stats.staffed_rooms ?? 0} / ${stats.required_rooms ?? 0}`,
+            sub: understaffedCount > 0 ? `${understaffedCount} hall(s) understaffed` : 'All active halls staffed',
+            accent: understaffedCount > 0 ? 'var(--itms-danger)' : '#0284c7',
+            valueColor: understaffedCount > 0 ? 'var(--itms-danger)' : 'var(--iiui-navy)',
+          },
+          {
+            view: 'workload',
+            label: 'Faculty Active',
+            value: facultyWorkload.length,
+            sub: `Cap ${extraDutyCap} extra · ${stats.ecr_count || 0} ECR members`,
+            accent: '#d97706',
+            valueColor: 'var(--iiui-navy)',
+          },
+          {
+            view: 'rules',
+            label: 'Rule Validation',
+            value: errorCount > 0 ? `${errorCount} Errors` : warningCount > 0 ? `${warningCount} Notices` : 'All Passed',
+            sub: errorCount > 0 ? 'Review conflicts in validation view' : warningCount > 0 ? 'Soft quota notices only' : 'Zero conflicts across slots',
+            accent: errorCount > 0 ? 'var(--itms-danger)' : warningCount > 0 ? '#d97706' : '#16a34a',
+            valueColor: errorCount > 0 ? 'var(--itms-danger)' : warningCount > 0 ? '#b45309' : '#15803d',
+          },
+        ].map((card) => {
+          const isCurrent = activeView === card.view;
+          return (
+            <button
+              key={card.view}
+              type="button"
+              onClick={() => setActiveView(card.view)}
+              style={{
+                textAlign: 'left',
+                background: isCurrent ? '#f8faf8' : '#ffffff',
+                border: isCurrent ? `1.5px solid ${card.accent}` : '1px solid var(--itms-border)',
+                borderLeft: `4px solid ${card.accent}`,
+                borderRadius: '8px',
+                padding: '0.8rem 1rem',
+                cursor: 'pointer',
+                transition: 'border-color 150ms ease, background-color 150ms ease',
+              }}
+            >
+              <div style={{ fontSize: '0.71rem', fontWeight: 700, color: 'var(--itms-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                {card.label}
+              </div>
+              <div style={{ fontSize: '1.4rem', fontWeight: 800, color: card.valueColor, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                {card.value}
+              </div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--itms-text-muted)', marginTop: 2 }}>
+                {card.sub}
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       {/* VIEW 1: Duty Assignments Table */}
       {activeView === 'assignments' && (
         <>
-          {/* Filter Bar */}
+          {/* Progressive-Disclosure Filter Bar */}
           <div
             style={{
               background: '#ffffff',
               border: '1px solid var(--itms-border)',
-              borderRadius: '8px',
+              borderRadius: '10px',
               padding: '0.75rem 1rem',
               marginBottom: '1rem',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '0.75rem',
-              flexWrap: 'wrap',
+              flexDirection: 'column',
+              gap: '0.65rem',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-              <div>
-                <input
-                  type="text"
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.65rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', flex: '1 1 auto' }}>
+                <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: 280 }}>
+                  <input
+                    type="text"
+                    className="form-control"
+                    aria-label="Search invigilator or room"
+                    style={{ width: '100%', paddingRight: searchQuery ? '28px' : undefined, fontSize: '0.84rem' }}
+                    placeholder="Search invigilator or room..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search text"
+                      style={{
+                        position: 'absolute',
+                        right: 6,
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--itms-text-muted)',
+                        cursor: 'pointer',
+                        fontSize: '1rem',
+                        lineHeight: 1,
+                        padding: '2px 4px',
+                      }}
+                    >
+                      &times;
+                    </button>
+                  )}
+                </div>
+
+                <select
                   className="form-control"
-                  style={{ width: '220px', padding: '5px 9px', fontSize: '0.84rem' }}
-                  placeholder="Search invigilator, room..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
+                  aria-label="Filter by exam date"
+                  style={{ width: 'auto', fontSize: '0.84rem' }}
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                >
+                  <option value="">All Exam Dates</option>
+                  {dateOptions.map((dt) => (
+                    <option key={dt} value={dt}>
+                      {formatHumanDate(dt)}
+                    </option>
+                  ))}
+                </select>
 
-              <select
-                className="form-control"
-                style={{ width: 'auto', fontSize: '0.84rem', padding: '5px 9px' }}
-                value={personFilter}
-                onChange={(e) => setPersonFilter(e.target.value)}
-                title="Show only one person's duties"
-              >
-                <option value="">All Invigilators</option>
-                {personOptions.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+                <select
+                  className="form-control"
+                  aria-label="Filter by exam session"
+                  style={{ width: 'auto', fontSize: '0.84rem' }}
+                  value={timeFilter}
+                  onChange={(e) => setTimeFilter(e.target.value)}
+                >
+                  <option value="">All Sessions</option>
+                  {timeOptions.map((t) => (
+                    <option key={t.key} value={t.key}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
 
-              <select
-                className="form-control"
-                style={{ width: 'auto', fontSize: '0.84rem', padding: '5px 9px' }}
-                value={slotFilter}
-                onChange={(e) => setSlotFilter(e.target.value)}
-              >
-                <option value="">All Exam Slots</option>
-                {rosterSlots.map((s) => (
-                  <option key={s.slot_id} value={s.slot_id}>
-                    {s.date} ({formatTimeRange12(s.start_time, s.end_time)})
-                  </option>
-                ))}
-              </select>
-
-              <select
-                className="form-control"
-                style={{ width: 'auto', fontSize: '0.84rem', padding: '5px 9px' }}
-                value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value)}
-              >
-                <option value="">All Duty Types</option>
-                <option value="own_subject">Own Subject (Exempt)</option>
-                <option value="ecr_rotation">ECR Rotation (Relief)</option>
-                <option value="extra">Extra Duty (Counted)</option>
-              </select>
-
-              <select
-                className="form-control"
-                style={{ width: 'auto', fontSize: '0.84rem', padding: '5px 9px' }}
-                value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value)}
-              >
-                <option value="">All Sources</option>
-                <option value="auto">Auto-Generated</option>
-                <option value="manual">Manual Override</option>
-              </select>
-
-              <select
-                className="form-control"
-                style={{ width: 'auto', fontSize: '0.84rem', padding: '5px 9px' }}
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-              >
-                <option value="">All Statuses</option>
-                {DUTY_STATUS_OPTIONS.map((st) => (
-                  <option key={st} value={st}>
-                    {st.charAt(0).toUpperCase() + st.slice(1)}
-                  </option>
-                ))}
-              </select>
-
-              {(searchQuery || personFilter || slotFilter || typeFilter || sourceFilter || statusFilter) && (
                 <button
                   type="button"
-                  className="btn btn--sm btn--outline"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setPersonFilter('');
-                    setSlotFilter('');
-                    setTypeFilter('');
-                    setSourceFilter('');
-                    setStatusFilter('');
-                  }}
-                  style={{ fontSize: '0.78rem' }}
+                  className={`btn btn--sm ${showMoreFilters || advancedFilterCount > 0 ? 'btn--secondary' : 'btn--outline'}`}
+                  aria-expanded={showMoreFilters}
+                  onClick={() => setShowMoreFilters((prev) => !prev)}
                 >
-                  Clear Filters
+                  More Filters{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ''}
                 </button>
-              )}
+
+                {hasAnyDutyFilter && (
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--outline"
+                    onClick={resetDutyFilters}
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+
+              <span style={{ fontSize: '0.8rem', color: 'var(--itms-text-muted)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+                {filteredDuties.length} of {duties.length} assignments
+              </span>
             </div>
 
-            <span style={{ fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
-              Showing {filteredDuties.length} of {duties.length} assignments
-            </span>
+            {showMoreFilters && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.6rem',
+                  flexWrap: 'wrap',
+                  paddingTop: '0.6rem',
+                  borderTop: '1px solid var(--itms-border)',
+                }}
+              >
+                <select
+                  className="form-control"
+                  aria-label="Filter by invigilator"
+                  style={{ width: 'auto', fontSize: '0.82rem' }}
+                  value={personFilter}
+                  onChange={(e) => setPersonFilter(e.target.value)}
+                >
+                  <option value="">All Invigilators</option>
+                  {personOptions.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  className="form-control"
+                  aria-label="Filter by duty type"
+                  style={{ width: 'auto', fontSize: '0.82rem' }}
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value)}
+                >
+                  <option value="">All Duty Types</option>
+                  <option value="own_subject">Own Subject (Exempt)</option>
+                  <option value="extra">Extra Duty (Counted)</option>
+                </select>
+
+                <select
+                  className="form-control"
+                  aria-label="Filter by assignment source"
+                  style={{ width: 'auto', fontSize: '0.82rem' }}
+                  value={sourceFilter}
+                  onChange={(e) => setSourceFilter(e.target.value)}
+                >
+                  <option value="">All Sources</option>
+                  <option value="auto">Auto-Generated</option>
+                  <option value="manual">Manual Override</option>
+                </select>
+
+                <select
+                  className="form-control"
+                  aria-label="Filter by duty status"
+                  style={{ width: 'auto', fontSize: '0.82rem' }}
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                >
+                  <option value="">All Statuses</option>
+                  {DUTY_STATUS_OPTIONS.map((st) => (
+                    <option key={st} value={st}>
+                      {st.charAt(0).toUpperCase() + st.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Duty blocks grouped by exam slot */}
@@ -821,7 +1192,7 @@ export default function InvigilatorsPage({
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {dutyBlocks.map((block) => (
-                <div key={block.slotId} className="card-table-wrapper" style={{ padding: '0.85rem 1.15rem' }}>
+                <div key={block.slotId} className="card-table-wrapper" style={{ padding: '0.9rem 1.15rem' }}>
                   <div
                     style={{
                       display: 'flex',
@@ -834,17 +1205,10 @@ export default function InvigilatorsPage({
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                       <strong style={{ color: 'var(--iiui-navy)', fontSize: '0.95rem' }}>
-                        {block.slot.date
-                          ? new Date(`${block.slot.date}T00:00:00`).toLocaleDateString('en-GB', {
-                              weekday: 'short',
-                              day: 'numeric',
-                              month: 'short',
-                              year: 'numeric',
-                            })
-                          : block.slotId}
+                        {block.slot.date ? formatHumanDate(block.slot.date) : block.slotId}
                       </strong>
                       {block.slot.start_time && (
-                        <span style={{ fontSize: '0.78rem', color: 'var(--itms-text-muted)', fontWeight: 600 }}>
+                        <span style={{ fontSize: '0.8rem', color: 'var(--itms-text-muted)', fontWeight: 600 }}>
                           {formatTimeRange12(block.slot.start_time, block.slot.end_time)}
                         </span>
                       )}
@@ -856,96 +1220,93 @@ export default function InvigilatorsPage({
                             padding: '2px 7px',
                             borderRadius: 4,
                             background: block.slot.is_morning ? '#fffbeb' : '#f1f5f9',
-                            color: block.slot.is_morning ? '#b45309' : '#334155',
+                            color: block.slot.is_morning ? '#92400e' : '#334155',
                           }}
                         >
-                          {block.slot.is_morning ? 'Morning' : 'Afternoon'}
+                          {block.slot.is_morning ? 'Morning' : 'Evening'}
                         </span>
                       )}
+                      {(() => {
+                        const ecr = getSlotEcr(block.slot, block.duties);
+                        const hasEcr = ecr && ecr !== '—';
+                        return (
+                          <span
+                            style={{
+                              fontSize: '0.74rem',
+                              fontWeight: 600,
+                              padding: '2px 9px',
+                              borderRadius: 4,
+                              background: hasEcr ? '#ecfdf5' : '#f8fafc',
+                              color: hasEcr ? '#065f46' : '#4b5563',
+                              border: `1px solid ${hasEcr ? '#a7f3d0' : '#e2e8f0'}`,
+                            }}
+                            title={`Examination Control Room Incharge for this ${block.slot.is_morning ? 'Morning' : 'Evening'} shift`}
+                          >
+                            ECR Incharge: {hasEcr ? ecr : 'Not Assigned'}
+                          </span>
+                        );
+                      })()}
                     </div>
-                    <span style={{ fontSize: '0.78rem', color: 'var(--itms-text-muted)' }}>
-                      {block.duties.length} dut{block.duties.length === 1 ? 'y' : 'ies'} &middot;{' '}
-                      {block.rooms} room{block.rooms === 1 ? '' : 's'}
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                      <span style={{ fontSize: '0.78rem', color: 'var(--itms-text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {block.rooms} room{block.rooms === 1 ? '' : 's'} &middot; {block.duties.length} dut{block.duties.length === 1 ? 'y' : 'ies'}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn--sm btn--outline"
+                        onClick={() => handleOpenAdd(block.slotId)}
+                        disabled={!isDatesheetPublished}
+                      >
+                        + Add Duty
+                      </button>
+                    </div>
                   </div>
 
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th style={{ minWidth: 140 }}>Room / Lab</th>
-                        <th style={{ minWidth: 190 }}>Invigilator Name</th>
-                        <th style={{ width: 140 }}>Category</th>
-                        <th style={{ width: 110 }}>Source</th>
-                        <th style={{ width: 100 }}>Status</th>
-                        <th style={{ width: 120, textAlign: 'right' }}>Actions</th>
+                        <th style={{ width: '16%' }}>Room / Lab</th>
+                        <th style={{ width: '34%' }}>Invigilator</th>
+                        <th style={{ width: '16%' }}>Duty Type</th>
+                        <th style={{ width: '16%' }}>Status</th>
+                        <th style={{ width: '18%', textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       {block.duties.map((duty) => {
                         const isOwn = duty.duty_type === 'own_subject';
-                        const isEcrRotation = duty.duty_type === 'ecr_rotation';
                         const isManual = duty.source === 'manual';
+                        const statusVal = duty.status || 'assigned';
+                        const roleTag = duty.is_chairman
+                          ? 'Chairman/HOD'
+                          : duty.is_visiting
+                            ? 'Visiting'
+                            : duty.is_senior_role
+                              ? 'Senior (Max 2)'
+                              : duty.is_ecl
+                                ? 'ECL'
+                                : duty.is_no_duty
+                                  ? 'No-Duty'
+                                  : null;
                         return (
                           <tr key={duty.id}>
                             <td>
-                              <span
-                                style={{
-                                  background: duty.room_type === 'lab' ? '#f0fdf4' : '#f8fafc',
-                                  color: duty.room_type === 'lab' ? '#15803d' : 'var(--iiui-navy)',
-                                  border: `1px solid ${duty.room_type === 'lab' ? '#bbf7d0' : '#e2e8f0'}`,
-                                  padding: '2px 7px',
-                                  borderRadius: '4px',
-                                  fontWeight: 600,
-                                  fontSize: '0.82rem',
-                                }}
-                              >
+                              <div style={{ fontWeight: 700, color: 'var(--iiui-navy)' }}>
                                 {duty.room_name || duty.room_id}
-                              </span>
-                              <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)', marginTop: 2 }}>
+                              </div>
+                              <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)' }}>
                                 {duty.room_type === 'lab' ? 'Computer Lab' : 'Written Hall'}
                               </div>
                             </td>
                             <td>
-                              <div style={{ fontWeight: 600, color: 'var(--iiui-navy)' }}>
+                              <div style={{ fontWeight: 600, color: '#0f172a' }}>
                                 {duty.instructor}
                               </div>
-                              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
-                                {duty.is_ecr && (
-                                  <span style={{ fontSize: '0.7rem', color: '#0369a1', background: '#e0f2fe', padding: '1px 5px', borderRadius: 4, fontWeight: 600 }}>
-                                    ECR
-                                  </span>
-                                )}
-                                {duty.is_ecl && (
-                                  <span style={{ fontSize: '0.7rem', color: '#6d28d9', background: '#ede9fe', padding: '1px 5px', borderRadius: 4, fontWeight: 600 }}>
-                                    ECL
-                                  </span>
-                                )}
-                                {duty.is_chairman && (
-                                  <span style={{ fontSize: '0.7rem', color: '#1e40af', background: '#dbeafe', padding: '1px 5px', borderRadius: 4, fontWeight: 600 }}>
-                                    Chairman/HOD
-                                  </span>
-                                )}
-                                {duty.is_visiting && (
-                                  <span style={{ fontSize: '0.7rem', color: '#0f766e', background: '#ccfbf1', padding: '1px 5px', borderRadius: 4, fontWeight: 600 }}>
-                                    Visiting
-                                  </span>
-                                )}
-                                {duty.is_no_duty && (
-                                  <span style={{ fontSize: '0.7rem', color: '#9a3412', background: '#ffedd5', padding: '1px 5px', borderRadius: 4, fontWeight: 600 }}>
-                                    No-Duty
-                                  </span>
-                                )}
-                                {duty.is_senior && (
-                                  <span style={{ fontSize: '0.7rem', color: '#92400e', background: '#fef3c7', padding: '1px 5px', borderRadius: 4, fontWeight: 600 }}>
-                                    {duty.is_senior_role ? 'Senior (Max 2)' : 'Senior'}
-                                  </span>
-                                )}
-                                {duty.notes && (
-                                  <span style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)' }}>
-                                    {duty.notes}
-                                  </span>
-                                )}
-                              </div>
+                              {(roleTag || duty.notes) && (
+                                <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)', marginTop: 1 }}>
+                                  {[roleTag, duty.notes].filter(Boolean).join(' · ')}
+                                </div>
+                              )}
                             </td>
                             <td>
                               <span
@@ -955,59 +1316,50 @@ export default function InvigilatorsPage({
                                   borderRadius: '9999px',
                                   fontSize: '0.73rem',
                                   fontWeight: 600,
-                                  background: isOwn
-                                    ? '#f0fdf4'
-                                    : isEcrRotation
-                                      ? '#e0f2fe'
-                                      : '#eff6ff',
-                                  color: isOwn ? '#15803d' : isEcrRotation ? '#0369a1' : '#1d4ed8',
-                                  border: `1px solid ${isOwn ? '#bbf7d0' : isEcrRotation ? '#bae6fd' : '#bfdbfe'}`,
+                                  background: isOwn ? '#f0fdf4' : '#eff6ff',
+                                  color: isOwn ? '#15803d' : '#1d4ed8',
+                                  border: `1px solid ${isOwn ? '#bbf7d0' : '#bfdbfe'}`,
                                 }}
                               >
-                                {isOwn ? 'Own Subject' : isEcrRotation ? 'ECR Rotation' : 'Extra Duty'}
-                              </span>
-                            </td>
-                            <td>
-                              <span
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  padding: '2px 7px',
-                                  borderRadius: '9999px',
-                                  fontSize: '0.72rem',
-                                  fontWeight: 600,
-                                  background: isManual ? '#fffbeb' : '#f8fafc',
-                                  color: isManual ? '#b45309' : '#64748b',
-                                  border: `1px solid ${isManual ? '#fde68a' : '#e2e8f0'}`,
-                                }}
-                              >
-                                {isManual ? 'Manual' : 'Auto'}
+                                {isOwn ? 'Own Subject' : 'Extra Duty'}
                               </span>
                             </td>
                             <td>
                               <span
                                 style={{
                                   display: 'inline-block',
-                                  padding: '2px 7px',
+                                  padding: '2px 8px',
                                   borderRadius: '9999px',
                                   fontSize: '0.72rem',
                                   fontWeight: 600,
                                   background:
-                                    duty.status === 'completed'
+                                    statusVal === 'completed'
                                       ? '#f0fdf4'
-                                      : duty.status === 'absent'
+                                      : statusVal === 'absent'
                                         ? '#fef2f2'
                                         : '#f1f5f9',
                                   color:
-                                    duty.status === 'completed'
+                                    statusVal === 'completed'
                                       ? '#15803d'
-                                      : duty.status === 'absent'
+                                      : statusVal === 'absent'
                                         ? '#b91c1c'
                                         : '#334155',
                                 }}
                               >
-                                {duty.status || 'assigned'}
+                                {statusVal.charAt(0).toUpperCase() + statusVal.slice(1)}
                               </span>
+                              {isManual && (
+                                <span
+                                  style={{
+                                    marginLeft: 6,
+                                    fontSize: '0.7rem',
+                                    fontWeight: 600,
+                                    color: '#92400e',
+                                  }}
+                                >
+                                  (Manual)
+                                </span>
+                              )}
                             </td>
                             <td style={{ textAlign: 'right' }}>
                               <div style={{ display: 'inline-flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
@@ -1015,17 +1367,15 @@ export default function InvigilatorsPage({
                                   type="button"
                                   className="btn btn--sm btn--outline"
                                   onClick={() => handleOpenEdit(duty)}
-                                  title="Edit assignment"
-                                  style={{ padding: '2px 7px', fontSize: '0.78rem' }}
+                                  aria-label={`Edit duty for ${duty.instructor} in ${duty.room_name || duty.room_id}`}
                                 >
                                   Edit
                                 </button>
                                 <button
                                   type="button"
-                                  className="btn btn--sm btn--outline"
+                                  className="btn btn--sm btn--danger"
                                   onClick={() => handleDeleteDuty(duty)}
-                                  title="Remove assignment"
-                                  style={{ padding: '2px 7px', fontSize: '0.78rem', color: 'var(--itms-danger)', borderColor: '#fecaca' }}
+                                  aria-label={`Remove duty for ${duty.instructor} from ${duty.room_name || duty.room_id}`}
                                 >
                                   Remove
                                 </button>
@@ -1043,52 +1393,459 @@ export default function InvigilatorsPage({
         </>
       )}
 
+      {/* VIEW: ECR & Faculty Roles Management */}
+      {activeView === 'ecr' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {/* Section 1: ECR Shift Rotation Schedule */}
+          <div className="card-table-wrapper" style={{ padding: '1rem 1.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
+                  ECR Shift Rotation Schedule ({ecrSchedule.length} Exam Days)
+                </h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
+                  Morning Shift ECR covers all morning slots; Evening Shift ECR covers all evening slots (Control Room duty only &mdash; never scheduled during own exams or room invigilation, and balanced equally across ECR staff).
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                onClick={() => handleRecalculate('')}
+                disabled={isRecalculating}
+              >
+                {isRecalculating ? 'Recalculating...' : 'Recalculate Roster with Current Roles'}
+              </button>
+            </div>
+
+            {ecrSchedule.length === 0 ? (
+              <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--itms-text-muted)', fontSize: '0.88rem' }}>
+                No active exam dates in datesheet. Please generate or publish a datesheet first.
+              </div>
+            ) : (
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '20%' }}>Date &amp; Day</th>
+                      <th style={{ width: '32%' }}>Morning Shift ECR</th>
+                      <th style={{ width: '32%' }}>Evening Shift ECR</th>
+                      <th style={{ width: '16%', textAlign: 'center' }}>Swap / Station</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ecrSchedule.map((dayItem) => {
+                      const canSwap =
+                        dayItem.morning_ecr &&
+                        dayItem.morning_ecr !== '—' &&
+                        dayItem.evening_ecr &&
+                        dayItem.evening_ecr !== '—';
+                      const isRowBusy = isUpdatingEcrShift.startsWith(dayItem.date);
+                      return (
+                        <tr key={dayItem.date}>
+                          <td style={{ verticalAlign: 'top', paddingTop: '0.85rem' }}>
+                            <div style={{ fontWeight: 700, color: '#0f172a' }}>{formatHumanDate(dayItem.date)}</div>
+                            <div style={{ fontSize: '0.78rem', color: 'var(--itms-text-muted)' }}>{dayItem.day}</div>
+                          </td>
+                          <td style={{ verticalAlign: 'top', paddingTop: '0.75rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '0.3rem' }}>
+                              <span style={{ background: '#fef3c7', color: '#92400e', padding: '2px 7px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 700 }}>
+                                Morning
+                              </span>
+                              {dayItem.morning_slots_count > 0 ? (
+                                <select
+                                  className="form-control form-control--sm"
+                                  aria-label={`Morning ECR for ${dayItem.date}`}
+                                  value={dayItem.morning_ecr || ''}
+                                  disabled={isRowBusy}
+                                  onChange={(e) => handleChangeEcrShift(dayItem.date, 'morning', e.target.value)}
+                                  style={{ width: 'auto', minWidth: 165, fontSize: '0.8rem', fontWeight: 600 }}
+                                >
+                                  {ecrMembers.map((m) => (
+                                    <option key={m.name} value={m.name}>{m.name}</option>
+                                  ))}
+                                  {dayItem.morning_ecr && !ecrMembers.some((m) => m.name === dayItem.morning_ecr) && (
+                                    <option value={dayItem.morning_ecr}>{dayItem.morning_ecr}</option>
+                                  )}
+                                  {dayItem.morning_is_manual && (
+                                    <option value="__auto__">&#x21BA; Reset to Auto</option>
+                                  )}
+                                </select>
+                              ) : (
+                                <span style={{ color: 'var(--itms-text-muted)', fontSize: '0.8rem' }}>—</span>
+                              )}
+                              {dayItem.morning_is_manual && (
+                                <span style={{ fontSize: '0.68rem', fontWeight: 700, background: '#fffbeb', color: '#92400e', border: '1px solid #fde68a', padding: '1px 5px', borderRadius: 4 }}>
+                                  Manual
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--itms-text-muted)' }}>
+                              Slots: {dayItem.morning_slots.join(' · ') || 'None scheduled'}
+                            </div>
+                          </td>
+                          <td style={{ verticalAlign: 'top', paddingTop: '0.75rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '0.3rem' }}>
+                              <span style={{ background: '#ede9fe', color: '#5b21b6', padding: '2px 7px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 700 }}>
+                                Evening
+                              </span>
+                              {dayItem.evening_slots_count > 0 ? (
+                                <select
+                                  className="form-control form-control--sm"
+                                  aria-label={`Evening ECR for ${dayItem.date}`}
+                                  value={dayItem.evening_ecr || ''}
+                                  disabled={isRowBusy}
+                                  onChange={(e) => handleChangeEcrShift(dayItem.date, 'evening', e.target.value)}
+                                  style={{ width: 'auto', minWidth: 165, fontSize: '0.8rem', fontWeight: 600 }}
+                                >
+                                  {ecrMembers.map((m) => (
+                                    <option key={m.name} value={m.name}>{m.name}</option>
+                                  ))}
+                                  {dayItem.evening_ecr && !ecrMembers.some((m) => m.name === dayItem.evening_ecr) && (
+                                    <option value={dayItem.evening_ecr}>{dayItem.evening_ecr}</option>
+                                  )}
+                                  {dayItem.evening_is_manual && (
+                                    <option value="__auto__">&#x21BA; Reset to Auto</option>
+                                  )}
+                                </select>
+                              ) : (
+                                <span style={{ color: 'var(--itms-text-muted)', fontSize: '0.8rem' }}>—</span>
+                              )}
+                              {dayItem.evening_is_manual && (
+                                <span style={{ fontSize: '0.68rem', fontWeight: 700, background: '#fffbeb', color: '#92400e', border: '1px solid #fde68a', padding: '1px 5px', borderRadius: 4 }}>
+                                  Manual
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--itms-text-muted)' }}>
+                              Slots: {dayItem.evening_slots.join(' · ') || 'None scheduled'}
+                            </div>
+                          </td>
+                          <td style={{ verticalAlign: 'middle', textAlign: 'center' }}>
+                            <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem' }}>
+                              {canSwap && (
+                                <button
+                                  type="button"
+                                  className="btn btn--sm btn--outline"
+                                  disabled={isRowBusy}
+                                  onClick={() => handleSwapEcrShifts(dayItem.date)}
+                                  title="Swap Morning and Evening ECR members for this day"
+                                >
+                                  &#8644; Swap M/E
+                                </button>
+                              )}
+                              <span style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)' }}>
+                                Room 26
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Section 2: Faculty Members, Quotas & Role Management */}
+          <div className="card-table-wrapper" style={{ padding: '1rem 1.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
+                  Faculty Roles, Academic Quotas &amp; ECR Assignment ({teachersList.length} Faculty Members)
+                </h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
+                  Assign teachers to the ECR relief rotation, or adjust faculty roles. Roster priorities automatically balance duties.
+                </p>
+              </div>
+            </div>
+
+            {/* Filter toolbar */}
+            <div style={{ display: 'flex', gap: '0.6rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                className="form-control"
+                placeholder="Search faculty by name, designation, department..."
+                value={ecrTeacherSearch}
+                onChange={(e) => setEcrTeacherSearch(e.target.value)}
+                style={{ flex: '1 1 240px', minWidth: '220px', fontSize: '0.85rem' }}
+              />
+              <select
+                className="form-control"
+                value={ecrCategoryFilter}
+                onChange={(e) => setEcrCategoryFilter(e.target.value)}
+                style={{ width: 'auto', minWidth: '180px', fontSize: '0.85rem' }}
+              >
+                <option value="all">All Faculty ({teachersList.length})</option>
+                <option value="ecr">ECR Members Only ({teachersList.filter((t) => t.is_ecr).length})</option>
+                <option value="lecturer">Lecturers ({teachersList.filter((t) => t.category === 'lecturer').length})</option>
+                <option value="assistant">Assistant Professors ({teachersList.filter((t) => t.category === 'assistant').length})</option>
+                <option value="associate">Associate Professors ({teachersList.filter((t) => t.category === 'associate').length})</option>
+                <option value="professor">Professors ({teachersList.filter((t) => t.category === 'professor').length})</option>
+                <option value="visiting">Visiting Faculty ({teachersList.filter((t) => t.is_visiting).length})</option>
+                <option value="chairman">Chairman / HOD ({teachersList.filter((t) => t.is_chairman).length})</option>
+              </select>
+            </div>
+
+            {/* Faculty Table */}
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '25%' }}>Faculty Member</th>
+                    <th style={{ width: '20%' }}>Designation</th>
+                    <th style={{ width: '10%', textAlign: 'center' }}>Extra Quota</th>
+                    <th style={{ width: '18%' }}>System Role</th>
+                    <th style={{ width: '15%', textAlign: 'center' }}>ECR Role</th>
+                    <th style={{ width: '12%', textAlign: 'center' }}>Duty Load</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredTeachers.map((teacher) => {
+                    const isEcr = teacher.is_ecr;
+                    return (
+                      <tr key={teacher.id || teacher.name} style={{ background: isEcr ? '#f8fafc' : 'inherit' }}>
+                        <td>
+                          <div style={{ fontWeight: 700, color: '#0f172a' }}>{teacher.name}</div>
+                          <div style={{ fontSize: '0.74rem', color: '#64748b' }}>{teacher.department || 'Computer Science'}</div>
+                        </td>
+                        <td>
+                          <span style={{ fontSize: '0.82rem', color: '#334155' }}>
+                            {teacher.designation || 'Lecturer'}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              padding: '2px 8px',
+                              borderRadius: '4px',
+                              fontWeight: 700,
+                              fontSize: '0.78rem',
+                              background: teacher.effective_cap === 0 ? '#f1f5f9' : '#dbeafe',
+                              color: teacher.effective_cap === 0 ? '#64748b' : '#1e40af',
+                            }}
+                          >
+                            {teacher.effective_cap} {teacher.effective_cap === 1 ? 'duty' : 'duties'}
+                          </span>
+                        </td>
+                        <td>
+                          <select
+                            className="form-control form-control--sm"
+                            value={teacher.role || 'regular'}
+                            onChange={(e) => handleUpdateTeacherRole(teacher.name, e.target.value)}
+                            disabled={isUpdatingRole}
+                            style={{ fontSize: '0.8rem', padding: '3px 8px' }}
+                          >
+                            <option value="regular">Regular (Duty Pool)</option>
+                            <option value="ecr">ECR (Relief Rotation)</option>
+                            <option value="chairman">Chairman (Own Exam)</option>
+                            <option value="visiting">Visiting (Own Exam)</option>
+                            <option value="senior">Most Senior (Dire Need)</option>
+                            <option value="no_duty">No Duty (Visits Only)</option>
+                          </select>
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          {isEcr ? (
+                            <button
+                              type="button"
+                              className="btn btn--sm"
+                              onClick={() => handleUpdateTeacherRole(teacher.name, 'regular')}
+                              disabled={isUpdatingRole}
+                              style={{
+                                background: '#fef3c7',
+                                borderColor: '#fde68a',
+                                color: '#92400e',
+                                fontWeight: 700,
+                                fontSize: '0.75rem',
+                                padding: '3px 8px',
+                              }}
+                              title="Click to remove from ECR"
+                            >
+                              ★ ECR Active (Remove)
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn--sm btn--outline"
+                              onClick={() => handleUpdateTeacherRole(teacher.name, 'ecr')}
+                              disabled={isUpdatingRole}
+                              style={{
+                                fontSize: '0.75rem',
+                                padding: '3px 8px',
+                                color: '#047857',
+                                borderColor: '#a7f3d0',
+                              }}
+                              title="Click to assign ECR role"
+                            >
+                              + Make ECR
+                            </button>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <span style={{ fontWeight: 700, color: teacher.extra_duties > teacher.effective_cap ? 'var(--itms-danger)' : '#0f172a' }}>
+                            {teacher.extra_duties}
+                          </span>
+                          <span style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                            {' '}/ {teacher.effective_cap} extra
+                          </span>
+                          {teacher.own_subject_duties > 0 && (
+                            <div style={{ fontSize: '0.72rem', color: '#059669' }}>
+                              +{teacher.own_subject_duties} own
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* VIEW 2: Room Coverage View */}
       {activeView === 'coverage' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {rosterSlots.map((slot) => (
-            <div key={slot.slot_id} className="card-table-wrapper" style={{ padding: '0.85rem 1.15rem' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '1rem',
-                  marginBottom: '0.75rem',
-                  flexWrap: 'wrap',
-                }}
+          {/* Filter Bar for Room Coverage */}
+          <div
+            style={{
+              background: '#ffffff',
+              border: '1px solid var(--itms-border)',
+              borderRadius: '8px',
+              padding: '0.75rem 1rem',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+              <select
+                className="form-control"
+                style={{ width: 'auto', fontSize: '0.84rem', padding: '5px 9px' }}
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                title="Filter by Exam Date"
               >
-                <div>
-                  <strong style={{ color: 'var(--iiui-navy)', fontSize: '0.95rem' }}>
-                    {slot.date} ({formatTimeRange12(slot.start_time, slot.end_time)})
-                  </strong>
-                  <span
-                    style={{
-                      marginLeft: 8,
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      padding: '2px 7px',
-                      borderRadius: 4,
-                      background: slot.is_morning ? '#fffbeb' : '#f1f5f9',
-                      color: slot.is_morning ? '#b45309' : '#334155',
-                    }}
-                  >
-                    {slot.is_morning ? 'Morning' : 'Afternoon'}
-                  </span>
-                </div>
+                  <option value="">All Exam Dates</option>
+                  {dateOptions.map((dt) => (
+                    <option key={dt} value={dt}>
+                      {formatHumanDate(dt)}
+                    </option>
+                  ))}
+              </select>
+
+              <select
+                className="form-control"
+                style={{ width: 'auto', fontSize: '0.84rem', padding: '5px 9px' }}
+                value={timeFilter}
+                onChange={(e) => setTimeFilter(e.target.value)}
+                title="Filter by Exam Time Slot"
+              >
+                <option value="">All Exam Times</option>
+                {timeOptions.map((t) => (
+                  <option key={t.key} value={t.key}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+
+              {(dateFilter || timeFilter) && (
                 <button
                   type="button"
                   className="btn btn--sm btn--outline"
-                  onClick={() => handleRecalculate(slot.slot_id)}
-                  disabled={isRecalculating}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.78rem' }}
+                  onClick={() => {
+                    setDateFilter('');
+                    setTimeFilter('');
+                  }}
+                  style={{ fontSize: '0.78rem' }}
                 >
-                  <RotateCcw size={12} />
-                  Recalculate Slot
+                  Clear Filters
                 </button>
-              </div>
+              )}
+            </div>
+            <div style={{ fontSize: '0.82rem', color: 'var(--itms-text-muted)' }}>
+              Showing {filteredCoverageSlots.length} of {rosterSlots.length} exam slots
+            </div>
+          </div>
 
-              <table className="data-table">
+          {filteredCoverageSlots.length === 0 ? (
+            <div className="card-table-wrapper" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--itms-text-muted)', fontSize: '0.9rem' }}>
+              {rosterSlots.length === 0
+                ? 'No exam slots available. Please generate or publish a datesheet first.'
+                : 'No examination slots match the selected date and time filter.'}
+            </div>
+          ) : (
+            filteredCoverageSlots.map((slot) => (
+              <div key={slot.slot_id} className="card-table-wrapper" style={{ padding: '0.85rem 1.15rem' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '1rem',
+                    marginBottom: '0.75rem',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                    <strong style={{ color: 'var(--iiui-navy)', fontSize: '0.95rem' }}>
+                      {formatHumanDate(slot.date)} &middot; {formatTimeRange12(slot.start_time, slot.end_time)}
+                    </strong>
+                    <span
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        padding: '2px 7px',
+                        borderRadius: 4,
+                        background: slot.is_morning ? '#fffbeb' : '#f1f5f9',
+                        color: slot.is_morning ? '#b45309' : '#334155',
+                      }}
+                    >
+                      {slot.is_morning ? 'Morning' : 'Evening'}
+                    </span>
+                    {(() => {
+                      const ecr = getSlotEcr(slot);
+                      const hasEcr = ecr && ecr !== '—';
+                      return (
+                        <span
+                          style={{
+                            fontSize: '0.74rem',
+                            fontWeight: 600,
+                            padding: '2px 9px',
+                            borderRadius: 4,
+                            background: hasEcr ? '#ecfdf5' : '#f8fafc',
+                            color: hasEcr ? '#065f46' : '#64748b',
+                            border: `1px solid ${hasEcr ? '#a7f3d0' : '#e2e8f0'}`,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                          }}
+                          title={`Examination Control Room Incharge for this ${slot.is_morning ? 'Morning' : 'Evening'} slot`}
+                        >
+                          <span style={{ fontWeight: 700, color: hasEcr ? '#047857' : '#475569' }}>
+                            ECR:
+                          </span>
+                          <span>{hasEcr ? ecr : 'Not Assigned'}</span>
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--outline"
+                    onClick={() => handleRecalculate(slot.slot_id)}
+                    disabled={isRecalculating}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.78rem' }}
+                  >
+                    Recalculate Slot
+                  </button>
+                </div>
+
+                <table className="data-table">
                 <thead>
                   <tr>
                     <th>Room / Lab</th>
@@ -1156,7 +1913,7 @@ export default function InvigilatorsPage({
                 </tbody>
               </table>
             </div>
-          ))}
+          )))}
         </div>
       )}
 
@@ -1199,7 +1956,7 @@ export default function InvigilatorsPage({
                   <th>Assigned Courses</th>
                   <th style={{ width: 100 }}>Extra Duties</th>
                   <th style={{ width: 90 }}>Own Subject</th>
-                  <th style={{ width: 80 }}>ECR Rot.</th>
+                  <th style={{ width: 90 }}>ECR Shifts</th>
                   <th style={{ width: 90 }}>Total</th>
                   <th style={{ width: 150 }}>Quota Capacity</th>
                   <th style={{ width: 140 }}>Status</th>
@@ -1325,11 +2082,12 @@ export default function InvigilatorsPage({
                 All Invigilation Policy Rules Satisfied
               </div>
               <p style={{ margin: '0.5rem auto 0', color: 'var(--itms-text-muted)', fontSize: '0.84rem', maxWidth: 560 }}>
-                The active duty roster adheres strictly to room staffing ratios, the ECR relief
-                rotation (one ECR teacher per slot, skipped for own papers), the Chairman/HOD
-                own-exam-only rule, the two-extra-duty dire-need limit for the most-senior faculty,
-                ECL and visiting own-exam-only exemptions, faculty policy caps, and practical
-                course teacher lab ownership.
+                The active duty roster adheres strictly to room staffing ratios, the balanced ECR
+                Shift Incharge rotation (one ECR member per shift, excluded from own-paper shifts
+                and hall/lab duties during their ECR shift), the Chairman/HOD own-exam-only rule,
+                the two-extra-duty dire-need limit for the most-senior faculty, ECL and visiting
+                own-exam-only exemptions, faculty policy caps, and practical course teacher lab
+                ownership.
               </p>
             </div>
           ) : (
@@ -1500,10 +2258,10 @@ export default function InvigilatorsPage({
         </form>
       </Modal>
 
-      {/* Edit Duty Modal */}
+      {/* Edit / Swap Duty Modal */}
       <Modal
         isOpen={Boolean(editDuty)}
-        title="Edit Invigilation Duty"
+        title={editMode === 'swap' ? 'Swap Invigilation Duties' : 'Edit Invigilation Duty'}
         onClose={() => setEditDuty(null)}
         footer={
           <>
@@ -1519,9 +2277,11 @@ export default function InvigilatorsPage({
               type="button"
               className="btn btn--primary"
               onClick={handleSaveEdit}
-              disabled={isSavingDuty || !editForm.instructor}
+              disabled={isSavingDuty || (editMode === 'swap' ? !swapTargetId : !editForm.instructor)}
             >
-              {isSavingDuty ? 'Saving...' : 'Save Changes'}
+              {isSavingDuty
+                ? (editMode === 'swap' ? 'Swapping...' : 'Saving...')
+                : (editMode === 'swap' ? 'Confirm Swap' : 'Save Changes')}
             </button>
           </>
         }
@@ -1539,54 +2299,99 @@ export default function InvigilatorsPage({
             >
               <strong style={{ color: 'var(--iiui-navy)' }}>{formatSlotLabel(editDuty.slot_id)}</strong>
               <div style={{ color: 'var(--itms-text-muted)', marginTop: 2 }}>
-                {editDuty.room_name || editDuty.room_id} &bull; Requires {editDuty.required_invigilators} invigilator(s)
+                {editDuty.room_name || editDuty.room_id} &bull; Currently: <strong>{editDuty.instructor}</strong>
               </div>
             </div>
 
-            <label className="form-label">
-              Assigned Faculty Member
-              <select
-                className="form-control"
-                value={editForm.instructor}
-                onChange={(e) => setEditForm({ ...editForm, instructor: e.target.value })}
-                required
+            <div style={{ display: 'flex', gap: '0.4rem' }}>
+              <button
+                type="button"
+                className={`btn btn--sm ${editMode === 'replace' ? 'btn--primary' : 'btn--outline'}`}
+                onClick={() => setEditMode('replace')}
+                style={{ flex: 1 }}
               >
-                {editCandidates.map((m) => (
-                  <option key={m.name} value={m.name}>
-                    {m.name} ({m.extra_duties}/{m.max_duties ?? extraDutyCap} extra duties)
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="form-label">
-              Duty Status
-              <select
-                className="form-control"
-                value={editForm.status}
-                onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                Replace Instructor
+              </button>
+              <button
+                type="button"
+                className={`btn btn--sm ${editMode === 'swap' ? 'btn--primary' : 'btn--outline'}`}
+                onClick={() => setEditMode('swap')}
+                style={{ flex: 1 }}
               >
-                {DUTY_STATUS_OPTIONS.map((st) => (
-                  <option key={st} value={st}>
-                    {st.charAt(0).toUpperCase() + st.slice(1)}
-                  </option>
-                ))}
-              </select>
-            </label>
+                &#8644; Swap with Another Duty
+              </button>
+            </div>
 
-            <label className="form-label">
-              Notes
-              <textarea
-                className="form-control"
-                rows={2}
-                placeholder="Reason for manual adjustment..."
-                value={editForm.notes}
-                onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-              />
-            </label>
+            {editMode === 'swap' ? (
+              <label className="form-label">
+                Select Target Duty to Swap With
+                <select
+                  className="form-control"
+                  value={swapTargetId}
+                  onChange={(e) => setSwapTargetId(e.target.value)}
+                  required
+                >
+                  <option value="">Choose another duty...</option>
+                  {swapCandidates.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {formatHumanDate(d.slot_date)} ({formatTimeRange12(d.slot_start_time, d.slot_end_time)}) &middot; {d.room_name || d.room_id} &mdash; {d.instructor}
+                    </option>
+                  ))}
+                </select>
+                <span style={{ fontSize: '0.75rem', color: 'var(--itms-text-muted)', marginTop: 4, display: 'block' }}>
+                  Both duties trade instructors immediately if neither has a clash, leave, or ECR conflict.
+                </span>
+              </label>
+            ) : (
+              <>
+                <label className="form-label">
+                  Assigned Faculty Member
+                  <select
+                    className="form-control"
+                    value={editForm.instructor}
+                    onChange={(e) => setEditForm({ ...editForm, instructor: e.target.value })}
+                    required
+                  >
+                    {editCandidates.map((m) => (
+                      <option key={m.name} value={m.name}>
+                        {m.name} ({m.extra_duties}/{m.max_duties ?? extraDutyCap} extra duties)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="form-label">
+                  Duty Status
+                  <select
+                    className="form-control"
+                    value={editForm.status}
+                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                  >
+                    {DUTY_STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st}>
+                        {st.charAt(0).toUpperCase() + st.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="form-label">
+                  Notes
+                  <textarea
+                    className="form-control"
+                    rows={2}
+                    placeholder="Reason for manual adjustment..."
+                    value={editForm.notes}
+                    onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
           </form>
         )}
       </Modal>
+
+
 
       {/* Manage Faculty Modal (admin policy: add teachers, roles, duty caps) */}
       <Modal
@@ -1805,6 +2610,68 @@ export default function InvigilatorsPage({
             </table>
           </div>
         </div>
+      </Modal>
+
+      {/* Confirm Duty Removal Modal */}
+      <Modal
+        isOpen={Boolean(confirmRemoveDuty)}
+        title="Remove Invigilation Duty"
+        busy={isRemovingDuty}
+        onClose={() => {
+          if (!isRemovingDuty) setConfirmRemoveDuty(null);
+        }}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn--outline"
+              onClick={() => setConfirmRemoveDuty(null)}
+              disabled={isRemovingDuty}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--danger"
+              onClick={executeRemoveDuty}
+              disabled={isRemovingDuty}
+            >
+              {isRemovingDuty ? 'Removing...' : 'Remove Assignment'}
+            </button>
+          </>
+        }
+      >
+        {confirmRemoveDuty && (
+          <div style={{ fontSize: '0.88rem', color: 'var(--itms-text-secondary)', lineHeight: 1.55 }}>
+            <p style={{ margin: '0 0 0.65rem' }}>
+              Are you sure you want to remove{' '}
+              <strong style={{ color: 'var(--itms-text)' }}>{confirmRemoveDuty.instructor}</strong> from{' '}
+              <strong style={{ color: 'var(--itms-text)' }}>
+                {confirmRemoveDuty.room_name || confirmRemoveDuty.room_id}
+              </strong>
+              ?
+            </p>
+            <div
+              style={{
+                background: '#f8fafc',
+                border: '1px solid var(--itms-border)',
+                borderRadius: 8,
+                padding: '0.65rem 0.85rem',
+                fontSize: '0.8rem',
+              }}
+            >
+              <div>
+                <strong>Session:</strong>{' '}
+                {confirmRemoveDuty.slot_date
+                  ? `${formatHumanDate(confirmRemoveDuty.slot_date)} (${formatTimeRange12(confirmRemoveDuty.slot_start_time, confirmRemoveDuty.slot_end_time)})`
+                  : confirmRemoveDuty.slot_id}
+              </div>
+              <div>
+                <strong>Note:</strong> Removing this duty will leave the room understaffed until another invigilator is assigned or you recalculate the roster.
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

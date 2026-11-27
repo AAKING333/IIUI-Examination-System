@@ -12,6 +12,7 @@ from app.schemas.time_slot import (
 )
 from app.schemas.invigilation import DutyCreateIn, DutyGenerationIn, DutyUpdateIn
 from app.schemas.umc import UMCReportIn, UMCReportUpdateIn
+from app.schemas.teacher import TeacherIn, TeacherUpdateIn, TeacherOut
 
 __all__ = [
     "RoomIn",
@@ -32,4 +33,7 @@ __all__ = [
     "DutyUpdateIn",
     "UMCReportIn",
     "UMCReportUpdateIn",
+    "TeacherIn",
+    "TeacherUpdateIn",
+    "TeacherOut",
 ]

@@ -15,6 +15,7 @@ const PRESET_SECTIONS = ['A', 'B', 'C', 'D'];
 export default function InstructorAssignmentsPage({
   assignments = [],
   courses = [],
+  teachers = [],
   onRefresh,
   showBanner,
 }) {
@@ -39,7 +40,8 @@ export default function InstructorAssignmentsPage({
   // Dynamic filter sets
   const distinctPrograms = useMemo(() => {
     const list = Array.from(new Set(assignments.map((a) => a.program).filter(Boolean)));
-    return list.length > 0 ? list : PRESET_PROGRAMS;
+    const presets = [...PRESET_PROGRAMS, 'MISC'];
+    return Array.from(new Set([...list, ...presets]));
   }, [assignments]);
 
   const distinctBatches = useMemo(() => {
@@ -52,6 +54,49 @@ export default function InstructorAssignmentsPage({
     return list.length > 0 ? list : PRESET_SECTIONS;
   }, [assignments]);
 
+  const sortedTeachers = useMemo(() => {
+    return [...teachers].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [teachers]);
+
+  const cleanCourseTitle = (title) => {
+    if (!title) return '';
+    return String(title)
+      .replace(/\s*\((?:repeater(?:\s*class)?|repeater\s*\/\s*elective|elective)\)/gi, '')
+      .trim();
+  };
+
+  const courseTitleMap = useMemo(() => {
+    const map = {};
+    courses.forEach((c) => {
+      map[c.code] = cleanCourseTitle(c.title);
+    });
+    return map;
+  }, [courses]);
+
+  const isMiscAssignment = (a) => {
+    if (!a) return false;
+    const prog = String(a.program || '').toUpperCase();
+    const batch = String(a.batch || '').toUpperCase();
+    const sec = String(a.section || '').toUpperCase();
+    return prog === 'MISC' || batch === 'ALL' || sec === 'ALL';
+  };
+
+  const isMiscCourse = (c) => {
+    if (!c) return false;
+    const code = String(c.code || '').toUpperCase();
+    const batches = String(c.batches || '').toLowerCase();
+    const isRepeaterOnly =
+      ['CS 214', 'CS 314', 'CS 324'].includes(code) ||
+      (c.regular_students === 0 && (c.back_students > 0 || c.total_students > 0));
+    return (
+      code === 'ECOM' ||
+      code === 'SE 346' ||
+      isRepeaterOnly ||
+      batches === 'all batches' ||
+      batches.includes('misc')
+    );
+  };
+
   // Filtered view
   const filteredAssignments = useMemo(() => {
     return assignments.filter((a) => {
@@ -59,7 +104,8 @@ export default function InstructorAssignmentsPage({
       const matchSearch =
         !q ||
         a.instructor.toLowerCase().includes(q) ||
-        a.course_code.toLowerCase().includes(q);
+        a.course_code.toLowerCase().includes(q) ||
+        (courseTitleMap[a.course_code] || '').toLowerCase().includes(q);
 
       const matchProg = !programFilter || a.program === programFilter;
       const matchBatch = !batchFilter || a.batch === batchFilter;
@@ -68,7 +114,7 @@ export default function InstructorAssignmentsPage({
 
       return matchSearch && matchProg && matchBatch && matchSec && matchCourse;
     });
-  }, [assignments, searchTerm, programFilter, batchFilter, sectionFilter, courseFilter]);
+  }, [assignments, searchTerm, programFilter, batchFilter, sectionFilter, courseFilter, courseTitleMap]);
 
   const handleOpenAdd = () => {
     setEditingAssignment(null);
@@ -77,6 +123,18 @@ export default function InstructorAssignmentsPage({
       batch: 'F23',
       section: 'A',
       course_code: courses.length > 0 ? courses[0].code : 'CS101',
+      instructor: '',
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleOpenAddMisc = (courseCode = '') => {
+    setEditingAssignment(null);
+    setFormData({
+      program: 'MISC',
+      batch: 'ALL',
+      section: 'ALL',
+      course_code: courseCode || (courses.length > 0 ? courses[0].code : 'CS 214'),
       instructor: '',
     });
     setIsModalOpen(true);
@@ -207,14 +265,6 @@ export default function InstructorAssignmentsPage({
     }
   };
 
-  const courseTitleMap = useMemo(() => {
-    const map = {};
-    courses.forEach((c) => {
-      map[c.code] = c.title;
-    });
-    return map;
-  }, [courses]);
-
   // Department block -> batch blocks -> section blocks -> course rows.
   const departmentOf = (program) => {
     const key = String(program || '').toUpperCase();
@@ -224,8 +274,9 @@ export default function InstructorAssignmentsPage({
   };
 
   const assignmentGroups = useMemo(() => {
+    const regularAssignments = filteredAssignments.filter((a) => !isMiscAssignment(a));
     const deptMap = new Map();
-    filteredAssignments.forEach((a) => {
+    regularAssignments.forEach((a) => {
       const dept = departmentOf(a.program);
       const batch = a.batch || '—';
       const section = a.section || '—';
@@ -261,6 +312,117 @@ export default function InstructorAssignmentsPage({
         };
       });
   }, [filteredAssignments]);
+
+  const miscDisplayList = useMemo(() => {
+    // 1. Candidate courses tagged as repeater, elective, or All Batches
+    const candidateCourses = courses.filter(isMiscCourse);
+    const candidateMap = new Map();
+    candidateCourses.forEach((c) => {
+      candidateMap.set(c.code.toUpperCase(), c);
+    });
+
+    // 2. Also incorporate any course from assignments with MISC program or ALL batch/sec
+    assignments.forEach((a) => {
+      if (isMiscAssignment(a)) {
+        const code = a.course_code.toUpperCase();
+        if (!candidateMap.has(code)) {
+          candidateMap.set(code, {
+            code: a.course_code,
+            title: courseTitleMap[a.course_code] || a.course_code,
+            batches: 'All Batches',
+            student_roll_numbers: [],
+            back_roll_numbers: [],
+          });
+        }
+      }
+    });
+
+    // 3. Create display entries
+    const items = [];
+    candidateMap.forEach((course, code) => {
+      const matchingAssignments = assignments.filter(
+        (a) =>
+          a.course_code.toUpperCase() === code &&
+          (isMiscAssignment(a) || candidateCourses.some((c) => c.code.toUpperCase() === code))
+      );
+
+      const rawTitle = course.title || courseTitleMap[code] || code;
+      const title = cleanCourseTitle(rawTitle);
+      const isRepeaterOnly =
+        ['CS 214', 'CS 314', 'CS 324'].includes(code) ||
+        (course.regular_students === 0 && (course.back_students > 0 || course.total_students > 0));
+      let categoryLabel = 'Misc / All Batches';
+      let isRepeater = false;
+      if (code === 'ECOM' || code === 'SE 346') {
+        categoryLabel = 'Elective Course (CS & IT)';
+      } else if (isRepeaterOnly) {
+        categoryLabel = 'Repeater Class';
+        isRepeater = true;
+      }
+
+      const studentCount =
+        course.total_students ??
+        (course.student_roll_numbers ? course.student_roll_numbers.length : 0);
+      const backCount =
+        course.back_students ??
+        (course.back_roll_numbers ? course.back_roll_numbers.length : 0);
+
+      if (matchingAssignments.length === 0) {
+        items.push({
+          key: `misc-unassigned-${code}`,
+          code: course.code,
+          title,
+          categoryLabel,
+          isRepeater,
+          studentCount,
+          backCount,
+          assignment: null,
+        });
+      } else {
+        matchingAssignments.forEach((assgn) => {
+          items.push({
+            key: `misc-assigned-${assgn.id}`,
+            code: course.code,
+            title,
+            categoryLabel,
+            isRepeater,
+            studentCount,
+            backCount,
+            assignment: assgn,
+          });
+        });
+      }
+    });
+
+    // 4. Apply current filters
+    return items
+      .filter((item) => {
+        const q = searchTerm.toLowerCase().trim();
+        const matchSearch =
+          !q ||
+          item.code.toLowerCase().includes(q) ||
+          item.title.toLowerCase().includes(q) ||
+          item.categoryLabel.toLowerCase().includes(q) ||
+          (item.assignment && item.assignment.instructor.toLowerCase().includes(q));
+
+        const matchCourse = !courseFilter || item.code.toUpperCase() === courseFilter.toUpperCase();
+
+        const matchProg =
+          !programFilter ||
+          (item.assignment ? item.assignment.program === programFilter : programFilter === 'MISC');
+
+        const matchBatch =
+          !batchFilter ||
+          (item.assignment ? item.assignment.batch === batchFilter : batchFilter === 'ALL');
+
+        const matchSec =
+          !sectionFilter ||
+          (item.assignment ? item.assignment.section === sectionFilter : sectionFilter === 'ALL');
+
+        return matchSearch && matchCourse && matchProg && matchBatch && matchSec;
+      })
+      .sort((a, b) => a.code.localeCompare(b.code));
+  }, [courses, assignments, courseTitleMap, searchTerm, courseFilter, programFilter, batchFilter, sectionFilter]);
 
   return (
     <div className="itms-dash__main">
@@ -357,19 +519,191 @@ export default function InstructorAssignmentsPage({
             <option value="">All Courses</option>
             {courses.map((c) => (
               <option key={c.code} value={c.code}>
-                {c.code} &ndash; {c.title}
+                {c.code} &ndash; {cleanCourseTitle(c.title)}
               </option>
             ))}
           </select>
         </div>
       </div>
 
-      {assignmentGroups.length === 0 ? (
+      {assignmentGroups.length === 0 && miscDisplayList.length === 0 ? (
         <div className="card-table-wrapper" style={{ padding: '2rem', textAlign: 'center', color: 'var(--itms-text-muted)' }}>
           No instructor assignments found matching current filters.
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {/* Miscellaneous Courses (Repeaters & Electives) Block */}
+          {miscDisplayList.length > 0 && (
+            <div
+              className="card-table-wrapper"
+              style={{
+                padding: '0.85rem 1.15rem',
+                borderLeft: '4px solid var(--iiui-green, #15803d)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  flexWrap: 'wrap',
+                  marginBottom: '0.65rem',
+                  paddingBottom: '0.5rem',
+                  borderBottom: '2px solid var(--iiui-green-100, #d8ead9)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <strong style={{ color: 'var(--iiui-navy)', fontSize: '1rem' }}>
+                    Miscellaneous Courses (Repeaters &amp; Electives)
+                  </strong>
+                  <span
+                    style={{
+                      background: '#ede9fe',
+                      color: '#5b21b6',
+                      border: '1px solid #ddd6fe',
+                      padding: '2px 8px',
+                      borderRadius: '4px',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    Repeaters &amp; Electives
+                  </span>
+                  <span className="badge badge--muted" style={{ fontWeight: 700 }}>
+                    {miscDisplayList.length} course{miscDisplayList.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--primary"
+                  onClick={() => handleOpenAddMisc()}
+                >
+                  + Assign Misc / Repeater Course
+                </button>
+              </div>
+
+              <div
+                style={{
+                  border: '1px solid var(--itms-border)',
+                  borderRadius: 8,
+                  overflow: 'hidden',
+                  background: '#ffffff',
+                }}
+              >
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '30%' }}>Course Code &amp; Title</th>
+                      <th style={{ width: '18%' }}>Category</th>
+                      <th style={{ width: '18%' }}>Enrolled Students</th>
+                      <th style={{ width: '22%' }}>Assigned Faculty Instructor</th>
+                      <th style={{ width: '12%', textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {miscDisplayList.map((item) => (
+                      <tr key={item.key}>
+                        <td>
+                          <strong style={{ color: 'var(--iiui-navy)', marginRight: '6px' }}>{item.code}</strong>
+                          <span style={{ color: 'var(--itms-text-muted)', fontSize: '0.85rem' }}>
+                            {item.title}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            style={{
+                              background: item.isRepeater ? '#fef3c7' : '#f1f5f9',
+                              color: item.isRepeater ? '#92400e' : '#334155',
+                              border: `1px solid ${item.isRepeater ? '#fde68a' : '#cbd5e1'}`,
+                              padding: '2px 7px',
+                              borderRadius: '4px',
+                              fontSize: '0.74rem',
+                              fontWeight: 700,
+                            }}
+                          >
+                            {item.categoryLabel}
+                          </span>
+                        </td>
+                        <td>
+                          <span style={{ fontSize: '0.82rem', color: 'var(--itms-text)' }}>
+                            {item.studentCount > 0 ? (
+                              <>
+                                <strong>{item.studentCount}</strong> enrolled
+                                {item.backCount > 0 && (
+                                  <span style={{ color: 'var(--itms-text-muted)', fontSize: '0.75rem', marginLeft: '4px' }}>
+                                    ({item.backCount} repeaters)
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <span style={{ color: 'var(--itms-text-muted)' }}>&mdash;</span>
+                            )}
+                          </span>
+                        </td>
+                        <td>
+                          {item.assignment ? (
+                            <div>
+                              <strong style={{ color: '#0f172a' }}>{item.assignment.instructor}</strong>
+                              <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)' }}>
+                                {item.assignment.course_code === 'SE 346' || item.assignment.batch === 'ALL'
+                                  ? 'All Batches (CS & IT)'
+                                  : `${item.assignment.program} ${item.assignment.batch} Sec ${item.assignment.section}`}
+                              </div>
+                            </div>
+                          ) : (
+                            <span
+                              style={{
+                                background: '#fee2e2',
+                                color: '#b91c1c',
+                                border: '1px solid #fecaca',
+                                padding: '2px 8px',
+                                borderRadius: '4px',
+                                fontSize: '0.74rem',
+                                fontWeight: 700,
+                              }}
+                            >
+                              Unassigned
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          {item.assignment ? (
+                            <div style={{ display: 'inline-flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                className="btn btn--sm btn--outline"
+                                onClick={() => handleOpenEdit(item.assignment)}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--sm btn--danger"
+                                onClick={() => setDeleteConfirm(item.assignment)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn--sm btn--primary"
+                              onClick={() => handleOpenAddMisc(item.code)}
+                            >
+                              + Assign
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Departmental Groups */}
           {assignmentGroups.map((deptBlock) => (
             <div
               key={deptBlock.dept}
@@ -449,13 +783,16 @@ export default function InstructorAssignmentsPage({
                               borderBottom: '1px solid var(--itms-border)',
                             }}
                           >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <span className="badge badge--success" style={{ fontWeight: 700, padding: '2px 8px' }}>
-                                Sec {sectionBlock.section}
-                              </span>
-                              <span style={{ fontSize: '0.78rem', color: 'var(--itms-text-secondary)' }}>
-                                {Array.from(new Set(sectionBlock.items.map((a) => a.program))).join(' · ')}
-                              </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+                              <strong style={{ fontSize: '0.95rem', color: 'var(--iiui-navy)', fontWeight: 700 }}>
+                                {(() => {
+                                  const prog = Array.from(new Set(sectionBlock.items.map((a) => a.program))).join(' · ');
+                                  const b = (batchBlock.batch && batchBlock.batch !== '—')
+                                    ? batchBlock.batch
+                                    : (sectionBlock.items.find((a) => a.batch && a.batch !== '—')?.batch || '');
+                                  return `${prog} ${b} Sec ${sectionBlock.section}`.trim();
+                                })()}
+                              </strong>
                             </div>
                             <span style={{ fontSize: '0.76rem', color: 'var(--itms-text-muted)' }}>
                               {sectionBlock.items.length} course{sectionBlock.items.length === 1 ? '' : 's'}
@@ -528,12 +865,25 @@ export default function InstructorAssignmentsPage({
               <select
                 className="form-control"
                 value={formData.program}
-                onChange={(e) => setFormData({ ...formData, program: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === 'MISC') {
+                    setFormData({ ...formData, program: val, batch: 'ALL', section: 'ALL' });
+                  } else {
+                    setFormData({
+                      ...formData,
+                      program: val,
+                      batch: formData.batch === 'ALL' ? 'F23' : formData.batch,
+                      section: formData.section === 'ALL' ? 'A' : formData.section,
+                    });
+                  }
+                }}
                 required
               >
                 <option value="BSCS">BSCS</option>
                 <option value="BSIT">BSIT</option>
                 <option value="BSSE">BSSE</option>
+                <option value="MISC">MISC (Repeaters / Electives)</option>
               </select>
             </div>
 
@@ -544,7 +894,7 @@ export default function InstructorAssignmentsPage({
                 className="form-control"
                 value={formData.batch}
                 onChange={(e) => setFormData({ ...formData, batch: e.target.value.toUpperCase() })}
-                placeholder="e.g. F23, F24"
+                placeholder="e.g. F23, F24, or ALL"
                 required
               />
             </div>
@@ -556,7 +906,7 @@ export default function InstructorAssignmentsPage({
                 className="form-control"
                 value={formData.section}
                 onChange={(e) => setFormData({ ...formData, section: e.target.value.toUpperCase() })}
-                placeholder="e.g. A, B, C"
+                placeholder="e.g. A, B, or ALL"
                 required
               />
             </div>
@@ -572,7 +922,7 @@ export default function InstructorAssignmentsPage({
             >
               {courses.map((c) => (
                 <option key={c.code} value={c.code}>
-                  {c.code} &ndash; {c.title} ({c.credit_hours || 3} Cr. Hrs)
+                  {c.code} &ndash; {cleanCourseTitle(c.title)} ({c.credit_hours || 3} Cr. Hrs)
                 </option>
               ))}
             </select>
@@ -580,16 +930,27 @@ export default function InstructorAssignmentsPage({
 
           <div>
             <label className="form-label" style={{ fontWeight: 600 }}>Faculty Instructor</label>
-            <input
-              type="text"
+            <select
               className="form-control"
               value={formData.instructor}
               onChange={(e) => setFormData({ ...formData, instructor: e.target.value })}
-              placeholder="e.g. Dr. Adeel, Dr. Sajid Ali Khan"
               required
-            />
-            <small style={{ color: 'var(--itms-text-muted)', fontSize: '0.78rem' }}>
-              Used in DCS Seating Sheets, datesheets, and Teacher Clash Guard detection.
+              style={{ fontWeight: 600, fontSize: '0.88rem' }}
+            >
+              <option value="">-- Select Faculty Instructor from Directory --</option>
+              {sortedTeachers.map((t) => (
+                <option key={t.id || t.name} value={t.name}>
+                  {t.name} &mdash; {t.designation || 'Faculty'} ({t.department || 'DCS'})
+                </option>
+              ))}
+              {formData.instructor && !sortedTeachers.some((t) => t.name === formData.instructor) && (
+                <option value={formData.instructor}>
+                  {formData.instructor} (Custom / Unlisted)
+                </option>
+              )}
+            </select>
+            <small style={{ color: 'var(--itms-text-muted)', fontSize: '0.78rem', marginTop: '4px', display: 'block' }}>
+              Select from registered Faculty Directory. Used for DCS Seating Plans, datesheets, and Teacher Clash Guard.
             </small>
           </div>
 

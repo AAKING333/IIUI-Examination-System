@@ -2,14 +2,27 @@
 from typing import Optional
 
 from fastapi import APIRouter, Query, status
+from fastapi.responses import StreamingResponse
 
 from app.schemas.invigilation import (
     DutyCreateIn,
     DutyGenerationIn,
+    DutySwapIn,
     DutyUpdateIn,
+    EcrShiftOverrideIn,
+    EcrShiftSwapIn,
     FacultyPolicyIn,
+    UnavailabilityCreateIn,
 )
 from app.services.invigilation_service import (
+    add_faculty_unavailability,
+    clear_ecr_shift_override,
+    compile_daily_summary_pdf_buffer,
+    compile_daily_summary_xlsx_buffer,
+    compile_faculty_schedules_pdf_buffer,
+    compile_faculty_schedules_xlsx_buffer,
+    compile_workload_ecr_pdf_buffer,
+    compile_workload_ecr_xlsx_buffer,
     create_manual_duty,
     delete_faculty_policy,
     delete_manual_duty,
@@ -20,9 +33,14 @@ from app.services.invigilation_service import (
     list_duties,
     list_faculty_policy,
     recalculate_duties,
+    remove_faculty_unavailability,
+    set_ecr_shift_override,
+    swap_duties,
+    swap_ecr_shifts,
     update_manual_duty,
     upsert_faculty_policy,
 )
+from database import database
 
 router = APIRouter(prefix="/api/invigilation", tags=["Invigilation Management"])
 
@@ -100,6 +118,48 @@ def delete_invigilation_duty(duty_id: str):
     return delete_manual_duty(duty_id)
 
 
+@router.post("/duties/swap")
+def swap_invigilation_duties(payload: DutySwapIn):
+    """Swaps instructors between two scheduled duties after full validation."""
+    return swap_duties(payload.source_duty_id, payload.target_duty_id)
+
+
+@router.post("/ecr-overrides")
+def upsert_ecr_shift_override_endpoint(payload: EcrShiftOverrideIn):
+    """Manually assigns a specific ECR member to Morning or Evening Control Room duty."""
+    return set_ecr_shift_override(payload.exam_date, payload.shift, payload.instructor)
+
+
+@router.post("/ecr-overrides/swap")
+def swap_ecr_shifts_endpoint(payload: EcrShiftSwapIn):
+    """Swaps Morning ECR and Evening ECR on the given date."""
+    return swap_ecr_shifts(payload.exam_date)
+
+
+@router.delete("/ecr-overrides/{exam_date}/{shift}")
+def delete_ecr_shift_override_endpoint(exam_date: str, shift: str):
+    """Clears a manual ECR override so that shift returns to auto-rotation."""
+    return clear_ecr_shift_override(exam_date, shift)
+
+
+@router.get("/unavailability")
+def list_faculty_unavailability_endpoint():
+    """Lists all faculty leave / unavailability records."""
+    return database.list_faculty_unavailability()
+
+
+@router.post("/unavailability", status_code=status.HTTP_201_CREATED)
+def add_faculty_unavailability_endpoint(payload: UnavailabilityCreateIn):
+    """Marks a teacher unavailable on a date/shift and optionally reassigns their duties."""
+    return add_faculty_unavailability(payload.model_dump())
+
+
+@router.delete("/unavailability/{entry_id}")
+def delete_faculty_unavailability_endpoint(entry_id: str):
+    """Removes a faculty leave / unavailability record."""
+    return remove_faculty_unavailability(entry_id)
+
+
 @router.get("/faculty-policy")
 def get_faculty_policy():
     """Lists every faculty member with their effective role and duty cap."""
@@ -116,3 +176,73 @@ def save_faculty_policy(payload: FacultyPolicyIn):
 def remove_faculty_policy(instructor: str):
     """Removes an override (and admin-added teachers) from the roster policy."""
     return delete_faculty_policy(instructor)
+
+
+@router.get("/export/daily-summary.pdf")
+def export_daily_exam_summary_pdf():
+    """Downloads complete day-by-day summary PDF (rooms, papers, invigilators, ECR, time slots)."""
+    buf = compile_daily_summary_pdf_buffer()
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="IIUI_Daily_Exam_Summary.pdf"'},
+    )
+
+
+@router.get("/export/workload-ecr.pdf")
+def export_workload_and_ecr_pdf():
+    """Downloads complete ECR Shift Rotation and Faculty Invigilation Workload PDF."""
+    buf = compile_workload_ecr_pdf_buffer()
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="IIUI_Faculty_Workload_and_ECR.pdf"'},
+    )
+
+
+@router.get("/export/faculty-schedules.pdf")
+def export_all_faculty_schedules_pdf():
+    """Downloads one PDF with individual duty blocks for every faculty member (for faculty group sharing)."""
+    buf = compile_faculty_schedules_pdf_buffer()
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="IIUI_All_Faculty_Duty_Schedules.pdf"'},
+    )
+
+
+_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.get("/export/daily-summary.xlsx")
+def export_daily_exam_summary_xlsx():
+    """Downloads complete day-by-day summary in Excel format."""
+    buf = compile_daily_summary_xlsx_buffer()
+    return StreamingResponse(
+        buf,
+        media_type=_XLSX_MIME,
+        headers={"Content-Disposition": 'attachment; filename="IIUI_Daily_Exam_Summary.xlsx"'},
+    )
+
+
+@router.get("/export/workload-ecr.xlsx")
+def export_workload_and_ecr_xlsx():
+    """Downloads complete Faculty Workload & ECR Shift Rotation in Excel format."""
+    buf = compile_workload_ecr_xlsx_buffer()
+    return StreamingResponse(
+        buf,
+        media_type=_XLSX_MIME,
+        headers={"Content-Disposition": 'attachment; filename="IIUI_Faculty_Workload_and_ECR.xlsx"'},
+    )
+
+
+@router.get("/export/faculty-schedules.xlsx")
+def export_all_faculty_schedules_xlsx():
+    """Downloads individual faculty duty blocks in Excel format."""
+    buf = compile_faculty_schedules_xlsx_buffer()
+    return StreamingResponse(
+        buf,
+        media_type=_XLSX_MIME,
+        headers={"Content-Disposition": 'attachment; filename="IIUI_All_Faculty_Duty_Schedules.xlsx"'},
+    )
+

@@ -64,6 +64,9 @@ export function extractErrorMessage(errData, fallback = 'Operation failed.') {
       })
       .join(' | ');
   }
+  if (errData.detail && typeof errData.detail === 'object') {
+    if (errData.detail.message) return errData.detail.message;
+  }
   if (typeof errData.detail === 'string') return errData.detail;
   if (errData.message) return errData.message;
   return fallback;

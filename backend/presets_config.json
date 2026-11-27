@@ -1,30 +1,24 @@
 {
   "midterm": {
     "name": "Midterm Examination",
-    "days": 8,
+    "days": 9,
     "sessions": [
       {
         "start_time": "08:45",
-        "end_time": "10:15",
+        "end_time": "11:15",
         "label": "Morning 1",
         "slot_type": "written"
       },
       {
-        "start_time": "10:30",
-        "end_time": "12:00",
+        "start_time": "11:30",
+        "end_time": "14:00",
         "label": "Morning 2",
         "slot_type": "written"
       },
       {
-        "start_time": "14:00",
-        "end_time": "15:30",
-        "label": "Afternoon 1",
-        "slot_type": "written"
-      },
-      {
-        "start_time": "15:45",
-        "end_time": "17:15",
-        "label": "Afternoon 2",
+        "start_time": "16:00",
+        "end_time": "18:30",
+        "label": "Evening",
         "slot_type": "written"
       }
     ],
@@ -44,13 +38,13 @@
       {
         "start_time": "14:00",
         "end_time": "15:30",
-        "label": "Afternoon 1",
+        "label": "Evening 1",
         "slot_type": "written"
       },
       {
         "start_time": "15:45",
         "end_time": "17:15",
-        "label": "Afternoon 2",
+        "label": "Evening 2",
         "slot_type": "written"
       }
     ],
@@ -58,18 +52,18 @@
   },
   "terminal": {
     "name": "Terminal Examination",
-    "days": 15,
+    "days": 10,
     "sessions": [
       {
-        "start_time": "08:45",
-        "end_time": "11:45",
+        "start_time": "09:00",
+        "end_time": "12:00",
         "label": "Morning",
         "slot_type": "written"
       },
       {
-        "start_time": "13:45",
-        "end_time": "16:45",
-        "label": "Afternoon",
+        "start_time": "14:00",
+        "end_time": "17:00",
+        "label": "Evening",
         "slot_type": "written"
       }
     ],
@@ -81,13 +75,14 @@
         "slot_type": "written"
       },
       {
-        "start_time": "13:45",
-        "end_time": "16:45",
-        "label": "Afternoon",
+        "start_time": "14:00",
+        "end_time": "17:00",
+        "label": "Evening",
         "slot_type": "written"
       }
     ],
     "long_break_minutes": 120
   },
-  "lab_mode": "concurrent"
+  "lab_mode": "concurrent",
+  "lab_days_count": 1
 }

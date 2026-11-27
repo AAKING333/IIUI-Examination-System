@@ -7,5 +7,16 @@ export const seatingService = {
   getSeatingPlan: (slotId) => http.get(`/seating-plan?slot_id=${encodeURIComponent(slotId)}`),
   saveCustomPlan: (plan) => http.put('/seating-plan', plan),
   regeneratePlan: (slotId) => http.post(`/seating-plan/generate?slot_id=${encodeURIComponent(slotId)}`),
-  getExcelExportUrl: (slotId) => `/api/seating-plan/export.xlsx?slot_id=${encodeURIComponent(slotId)}`,
+  getExcelExportUrl: (slotId, scope = 'current', date = '') => {
+    const params = new URLSearchParams({ scope });
+    if (slotId) params.set('slot_id', slotId);
+    if (date) params.set('date', date);
+    return `/api/seating-plan/export.xlsx?${params.toString()}`;
+  },
+  getPdfExportUrl: (slotId, scope = 'current', date = '') => {
+    const params = new URLSearchParams({ scope });
+    if (slotId) params.set('slot_id', slotId);
+    if (date) params.set('date', date);
+    return `/api/seating-plan/export.pdf?${params.toString()}`;
+  },
 };

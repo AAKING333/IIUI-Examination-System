@@ -2,6 +2,13 @@ import React, { useState } from 'react';
 import Modal from '../components/Modal.jsx';
 import { extractErrorMessage } from '../services/apiClient.js';
 
+export const cleanCourseTitle = (title) => {
+  if (!title) return '';
+  return String(title)
+    .replace(/\s*\((?:repeater(?:\s*class)?|repeater\s*\/\s*elective|elective)\)/gi, '')
+    .trim();
+};
+
 export default function CoursesManagement({ courses = [], onRefresh, showBanner }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState(null);
@@ -14,6 +21,7 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [creditFilter, setCreditFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
 
   const totalRegular = courses.reduce((acc, c) => acc + (c.regular_students || 0), 0);
   const totalBack = courses.reduce((acc, c) => acc + (c.back_students || 0), 0);
@@ -24,8 +32,14 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
   );
 
   const visibleCourses = React.useMemo(
-    () => courses.filter((c) => !creditFilter || String(c.credit_hours || 3) === creditFilter),
-    [courses, creditFilter]
+    () =>
+      courses.filter((c) => {
+        if (creditFilter && String(c.credit_hours || 3) !== creditFilter) return false;
+        if (typeFilter === 'lab' && !c.is_lab) return false;
+        if (typeFilter === 'theory' && c.is_lab) return false;
+        return true;
+      }),
+    [courses, creditFilter, typeFilter]
   );
 
   const handleOpenAdd = () => {
@@ -43,7 +57,7 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
     setEditingCourse(course);
     setFormData({
       code: course.code,
-      title: course.title,
+      title: cleanCourseTitle(course.title),
       credit_hours: course.credit_hours || 3,
       is_lab: Boolean(course.is_lab),
     });
@@ -53,7 +67,7 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
   const handleSubmit = async (e) => {
     e.preventDefault();
     const cleanCode = (formData.code || '').trim().toUpperCase();
-    const cleanTitle = (formData.title || '').trim();
+    const cleanTitle = cleanCourseTitle(formData.title || '');
 
     if (!cleanCode) {
       showBanner('Validation Error: Course code is required.', 'danger');
@@ -180,7 +194,17 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
         </article>
       </section>
 
-      <div className="toolbar" style={{ gap: '0.5rem' }}>
+      <div className="toolbar" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+        <select
+          className="form-control"
+          style={{ width: 'auto', fontSize: '0.82rem', fontWeight: 600 }}
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+        >
+          <option value="">All Paper Types</option>
+          <option value="theory">Theory Papers Only</option>
+          <option value="lab">Practical Labs Only</option>
+        </select>
         <select
           className="form-control"
           style={{ width: 'auto', fontSize: '0.82rem', fontWeight: 600 }}
@@ -219,8 +243,12 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
                   </span>
                 </td>
                 <td>
-                  <strong style={{ fontSize: '0.94rem', color: 'var(--iiui-navy)' }}>{c.title}</strong>
-                  {c.is_lab && <span className="badge badge--warning" style={{ marginLeft: 8 }}>Practical Lab</span>}
+                  <strong style={{ fontSize: '0.94rem', color: 'var(--iiui-navy)' }}>{cleanCourseTitle(c.title)}</strong>
+                  {c.is_lab ? (
+                    <span className="badge badge--warning" style={{ marginLeft: 8 }}>Practical Lab</span>
+                  ) : (
+                    <span className="badge badge--secondary" style={{ marginLeft: 8, backgroundColor: '#f1f5f9', color: '#475569' }}>Theory Paper</span>
+                  )}
                 </td>
                 <td style={{ textAlign: 'center' }}>
                   <span
@@ -324,14 +352,36 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
             </small>
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <input
-              type="checkbox"
-              checked={Boolean(formData.is_lab)}
-              onChange={(e) => setFormData({ ...formData, is_lab: e.target.checked })}
-            />
-            Dedicated practical lab examination
-          </label>
+          <div className="form-group" style={{ background: '#f8fafc', padding: '14px 16px', borderRadius: '8px', border: '1.5px solid #cbd5e1' }}>
+            <label className="form-label" style={{ fontWeight: 700, color: 'var(--iiui-navy)', marginBottom: '0.45rem', display: 'block' }}>
+              Examination / Paper Type
+            </label>
+            <div style={{ display: 'flex', gap: '20px', marginTop: '0.35rem', flexWrap: 'wrap' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '0.9rem', color: !formData.is_lab ? 'var(--iiui-navy)' : '#64748b' }}>
+                <input
+                  type="radio"
+                  name="paper_type"
+                  checked={!formData.is_lab}
+                  onChange={() => setFormData({ ...formData, is_lab: false })}
+                />
+                Theory Paper (Examination Hall)
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '0.9rem', color: formData.is_lab ? '#b45309' : '#64748b' }}>
+                <input
+                  type="radio"
+                  name="paper_type"
+                  checked={Boolean(formData.is_lab)}
+                  onChange={() => setFormData({ ...formData, is_lab: true })}
+                />
+                Practical Lab (Computer Lab)
+              </label>
+            </div>
+            <small style={{ color: 'var(--itms-text-muted)', fontSize: '0.78rem', display: 'block', marginTop: '6px' }}>
+              {formData.is_lab
+                ? 'Scheduled in Computer Labs (Lab 2–7). Handled under lab-scheduling rules.'
+                : 'Scheduled in Standard Examination Halls (Room 26, 18, 21, 25, 27, 28) with alternate roll seating.'}
+            </small>
+          </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '1rem' }}>
             <button

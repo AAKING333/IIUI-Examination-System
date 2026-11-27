@@ -1,7 +1,7 @@
 """Pydantic schemas for Time Slots with date range, break, and days threshold validations."""
 import datetime
 from typing import List, Optional, Dict
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, model_validator, field_validator
 
 
 class TimeSlotIn(BaseModel):
@@ -43,9 +43,9 @@ class AutoGenerateSlotsIn(BaseModel):
     break_minutes: int = Field(15, ge=1, le=180, description="Break cannot be zero (minimum 15 mins).", json_schema_extra={"example": 15})
     sessions_per_day: Optional[int] = Field(
         None,
-        ge=2,
+        ge=1,
         le=4,
-        description="Fixed number of daily sessions: 4 for midterms, 2 for terminal exams. When set, the day end time is computed automatically.",
+        description="Number of daily sessions: minimum 1, maximum 4. When set, the day end time is computed automatically.",
     )
     long_break_minutes: Optional[int] = Field(
         None,
@@ -58,8 +58,22 @@ class AutoGenerateSlotsIn(BaseModel):
     lab_mode: Optional[str] = Field(
         None,
         pattern="^(separate_days|concurrent)$",
-        description="Separate: reserve the last 2 exam days for labs. Concurrent: labs share regular paper days.",
+        description="Separate: reserve the last exam days for labs. Concurrent: labs share regular paper days.",
     )
+    lab_days_count: Optional[int] = Field(
+        None,
+        description="Number of dedicated lab days (1 to 3).",
+    )
+
+    @field_validator("lab_days_count")
+    @classmethod
+    def validate_lab_days_threshold(cls, v):
+        if v is not None:
+            if v > 3:
+                raise ValueError("Maximum 3 days can be fixed for labs.")
+            if v < 1:
+                raise ValueError("Number of lab days must be at least 1.")
+        return v
 
     @model_validator(mode="after")
     def validate_dates_and_times(self):
@@ -87,9 +101,9 @@ class AutoGenerateSlotsIn(BaseModel):
             raise ValueError("Break duration between slots cannot be zero. Break must be at least 15 minutes (options: 15, 30, 45, or 60 minutes).")
 
         if self.sessions_per_day is not None:
-            if self.sessions_per_day not in (2, 4):
-                raise ValueError("Daily sessions must be 4 (midterms) or 2 (terminal exams).")
-            if self.long_break_minutes is None:
+            if not (1 <= self.sessions_per_day <= 4):
+                raise ValueError("Daily sessions must be between 1 and 4.")
+            if self.sessions_per_day >= 2 and self.long_break_minutes is None:
                 raise ValueError("A long break between the morning and afternoon sessions is required (30 to 120 minutes).")
 
         parts_s = self.start_time.split(":")
@@ -101,6 +115,12 @@ class AutoGenerateSlotsIn(BaseModel):
                 raise ValueError(f"Day end time ({self.end_time}) must be later than start time ({self.start_time}).")
             if (e_min - s_min) < self.duration_minutes:
                 raise ValueError(f"Daily exam window ({e_min - s_min} mins) is shorter than the paper duration ({self.duration_minutes} mins).")
+
+        if self.lab_mode == "separate_days" and self.lab_days_count is not None:
+            if self.lab_days_count > 3:
+                raise ValueError("Maximum 3 days can be fixed for labs.")
+            if self.lab_days_count < 1:
+                raise ValueError("Number of lab days must be at least 1.")
 
         return self
 
@@ -141,8 +161,22 @@ class SlotPresetIn(BaseModel):
     lab_mode: Optional[str] = Field(
         None,
         pattern="^(separate_days|concurrent)$",
-        description="Separate: reserve the last 2 exam days for labs. Concurrent: labs share regular paper days.",
+        description="Separate: reserve the last exam days for labs. Concurrent: labs share regular paper days.",
     )
+    lab_days_count: Optional[int] = Field(
+        None,
+        description="Number of dedicated lab days (1 to 3).",
+    )
+
+    @field_validator("lab_days_count")
+    @classmethod
+    def validate_lab_days_threshold(cls, v):
+        if v is not None:
+            if v > 3:
+                raise ValueError("Maximum 3 days can be fixed for labs.")
+            if v < 1:
+                raise ValueError("Number of lab days must be at least 1.")
+        return v
 
     @model_validator(mode="after")
     def validate_preset_threshold(self):
@@ -172,10 +206,17 @@ class SlotPresetIn(BaseModel):
         if self.requested_days is not None:
             if self.requested_days > 18:
                 raise ValueError(f"Exam duration exceeds the maximum allowed threshold of 18 days (requested: {self.requested_days} days).")
-            if self.preset == "midterm" and (self.requested_days < 7 or self.requested_days > 10):
-                raise ValueError(f"Midterm examination days threshold must be between 7 and 10 days (requested: {self.requested_days} days).")
+            if self.preset == "midterm" and (self.requested_days < 6 or self.requested_days > 9):
+                raise ValueError(f"Midterm examination days threshold must be between 6 and 9 days (requested: {self.requested_days} days).")
             if self.preset == "terminal" and (self.requested_days < 7 or self.requested_days > 18):
                 raise ValueError(f"Terminal/Final examination days threshold cannot exceed 18 days (must be between 7 and 18 days, requested: {self.requested_days} days).")
+
+        if self.lab_mode == "separate_days" and self.lab_days_count is not None:
+            if self.lab_days_count > 3:
+                raise ValueError("Maximum 3 days can be fixed for labs.")
+            if self.lab_days_count < 1:
+                raise ValueError("Number of lab days must be at least 1.")
+
         return self
 
 

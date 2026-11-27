@@ -10,11 +10,25 @@ Provides in-memory CRUD operations for:
 import copy
 import datetime
 import json
+import re
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from database import database
 
 _REAL_SEED_PATH = Path(__file__).with_name("seed_fall2026.json")
+
+
+def clean_course_title(title: str) -> str:
+    """Strip repeater/elective tags from course title so course names remain clean."""
+    if not title:
+        return ""
+    cleaned = re.sub(
+        r"\s*\((?:repeater(?:\s*class)?|repeater\s*\/\s*elective|elective)\)",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    )
+    return cleaned.strip()
 
 FIRST_NAMES = [
     "Ahmed", "Ayesha", "Bilal", "Fatima", "Hassan", "Hina", "Usman", "Zainab",
@@ -65,6 +79,7 @@ _DEFAULT_COURSES = [
     {"code": "MA201", "title": "Linear Algebra & Differential Equations", "credit_hours": 3},
     {"code": "MA301", "title": "Probability & Statistics for Computing", "credit_hours": 3},
     {"code": "IS101", "title": "Islamic Studies & Ethics", "credit_hours": 2},
+    {"code": "GEC 103 / GEC 104", "title": "Islamic Studies / Ethics (For Non-Muslims)", "credit_hours": 2},
     {"code": "HU201", "title": "Professional Ethics & Legal Issues", "credit_hours": 2},
 ]
 
@@ -367,7 +382,7 @@ _REFERENCE_COURSES = [
     ("CS342L", "Operating System Lab", [("BSCS", "F24"), ("BSIT", "F24")], ["Dr. Asim Munir", "Dr. Jibran Mir"], True),
     ("MAT221", "Linear Algebra", [("BSCS", "F25"), ("BSIT", "F25")], ["Dr. Muhammad Rehan", "Mr. Muhammad Musharaf", "Dr. Nasir Shehzad"], False),
     ("CS342", "Operating System", [("BSCS", "F24"), ("BSIT", "F24")], ["Dr. Asim Munir", "Dr. Jibran Mir"], False),
-    ("ISLAMIC1", "Islamic Studies / Ethics for Non-Muslims", [("BSCS", "F26")], ["Mr. Aftab Ahmad"], False),
+    ("GEC 103 / GEC 104", "Islamic Studies / Ethics (For Non-Muslims)", [("BSCS", "F26")], ["Mr. Aftab Ahmad"], False),
     ("CS411L", "Compiler Construction Lab", [("BSCS", "F23")], ["Dr. Zafar Mehmood", "Mr. Umer Aftab"], True),
     ("IT376", "Cyber Security", [("BSIT", "F23")], ["Dr. Sayed Qaiser Ali Shah", "Mr. Ahsan Tanveer"], False),
     ("M101", "Mathematics-I (Premedical)", [("BSCS", "F26"), ("BSIT", "F26")], ["Dr. Qamar Abbas"], False),
@@ -416,7 +431,7 @@ _TIMETABLE_ENROLMENTS = {
         ("CS111", "Dr. Sajid Ali Khan"),
         ("CS111L", "Dr. Sajid Ali Khan"),
         ("GEC102", "Mr. Kausar Mehmood"),
-        ("ISLAMIC1", "Mr. Aftab Ahmad"),
+        ("GEC 103 / GEC 104", "Mr. Aftab Ahmad"),
     ],
     ("BSCS", "F26", "B"): [
         ("GEC215", "Mr. Awais Sarwar"),
@@ -426,7 +441,7 @@ _TIMETABLE_ENROLMENTS = {
         ("CS111", "Dr. Sajid Ali Khan"),
         ("CS111L", "Dr. Sajid Ali Khan"),
         ("GEC102", "Mr. Atif Ur Rehman"),
-        ("ISLAMIC1", "Mr. Aftab Ahmad"),
+        ("GEC 103 / GEC 104", "Mr. Aftab Ahmad"),
     ],
     # BSIT F26
     ("BSIT", "F26", "A"): [
@@ -518,8 +533,8 @@ _TIMETABLE_ENROLMENTS = {
         ("CS323", "Dr. Syed Muhammad Saqlain"),
         ("CS342", "Dr. Jibran Mir"),
         ("CS342L", "Dr. Jibran Mir"),
-        ("CS352", "Mr. Ahsan Tanveer"),
-        ("CS352L", "Mr. Ahsan Tanveer"),
+        ("CS352", "Mr. Ahsan Tanvir"),
+        ("CS352L", "Mr. Ahsan Tanvir"),
         ("IT321", "Mr. Majid Bashir"),
         ("IT321L", "Mr. Majid Bashir"),
         ("IT341", "Mr. Iftikhar Ali Khan"),
@@ -530,8 +545,8 @@ _TIMETABLE_ENROLMENTS = {
         ("CS323", "Dr. Syed Muhammad Saqlain"),
         ("CS342", "Dr. Jibran Mir"),
         ("CS342L", "Mr. Umer Aftab"),
-        ("CS352", "Mr. Ahsan Tanveer"),
-        ("CS352L", "Mr. Ahsan Tanveer"),
+        ("CS352", "Mr. Ahsan Tanvir"),
+        ("CS352L", "Mr. Ahsan Tanvir"),
         ("IT321", "Mr. Majid Bashir"),
         ("IT321L", "Mr. Majid Bashir"),
         ("IT341", "Mr. Iftikhar Ali Khan"),
@@ -549,7 +564,7 @@ _TIMETABLE_ENROLMENTS = {
     ("BSCS", "F23", "B"): [
         ("CS363", "Dr. Tariq Sadad"),
         ("CS411L", "Mr. Umer Aftab"),
-        ("GC120", "Mr. Muhammad Taufail"),
+        ("GC120", "Mr. Muhammad Tufail"),
         ("GC152", "Mr. Adnan Khan"),
         ("IT332", "Dr. Muhammad Adeel"),
         ("CS324", "Dr. Asim Munir"),
@@ -557,7 +572,7 @@ _TIMETABLE_ENROLMENTS = {
     ("BSCS", "F23", "C"): [
         ("CS363", "Dr. Tariq Sadad"),
         ("CS411L", "Mr. Umer Aftab"),
-        ("GC120", "Mr. Muhammad Taufail"),
+        ("GC120", "Mr. Muhammad Tufail"),
         ("GC152", "Dr. Arif Saleem Cheema"),
         ("IT332", "Dr. Muhammad Adeel"),
         ("CS324", "Dr. Asim Munir"),
@@ -574,7 +589,7 @@ _TIMETABLE_ENROLMENTS = {
         ("SE345", "Mr. Tahir Hussain"),
         ("GC132", "Dr. Farrukh Nazir"),
         ("IT332", "Mr. Abid Jamil"),
-        ("IT376", "Mr. Ahsan Tanveer"),
+        ("IT376", "Mr. Ahsan Tanvir"),
         ("IT379", "Dr. Sayed Qaiser Ali Shah"),
     ],
 }
@@ -613,16 +628,18 @@ class DataStore:
         and instructor allocations are the real Fall 2026 records.
         """
         self.rooms = [
-            {"id": "R26", "name": "Room 26", "rows": 10, "columns": 7, "capacity": 65, "department": "CS", "reserve_capacity": 5, "invigilators_required": 3, "room_type": "hall"},
-            {"id": "R18", "name": "Room 18", "rows": 10, "columns": 6, "capacity": 55, "department": "IT", "reserve_capacity": 5, "invigilators_required": 2, "room_type": "hall"},
+            {"id": "R26", "name": "Room 26", "rows": 10, "columns": 7, "capacity": 70, "department": "CS", "reserve_capacity": 5, "invigilators_required": 3, "room_type": "hall"},
+            {"id": "R18", "name": "Room 18", "rows": 10, "columns": 6, "capacity": 60, "department": "IT", "reserve_capacity": 5, "invigilators_required": 2, "room_type": "hall"},
             {"id": "R21", "name": "Room 21", "rows": 7, "columns": 5, "capacity": 35, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
             {"id": "R25", "name": "Room 25", "rows": 7, "columns": 5, "capacity": 35, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
             {"id": "R27", "name": "Room 27", "rows": 7, "columns": 5, "capacity": 35, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
             {"id": "R28", "name": "Room 28", "rows": 7, "columns": 5, "capacity": 35, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
-            {"id": "LAB-2", "name": "Lab 2", "rows": 4, "columns": 8, "capacity": 32, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
-            {"id": "LAB-3", "name": "Lab 3", "rows": 4, "columns": 8, "capacity": 32, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
-            {"id": "LAB-4", "name": "Lab 4", "rows": 4, "columns": 8, "capacity": 32, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
-            {"id": "LAB-5", "name": "Lab 5", "rows": 4, "columns": 8, "capacity": 32, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
+            {"id": "LAB-2", "name": "Lab 2", "rows": 5, "columns": 8, "capacity": 40, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
+            {"id": "LAB-3", "name": "Lab 3", "rows": 5, "columns": 8, "capacity": 40, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
+            {"id": "LAB-4", "name": "Lab 4", "rows": 5, "columns": 8, "capacity": 40, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
+            {"id": "LAB-5", "name": "Lab 5", "rows": 5, "columns": 8, "capacity": 40, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
+            {"id": "LAB-6", "name": "Lab 6", "rows": 5, "columns": 8, "capacity": 40, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
+            {"id": "LAB-7", "name": "Lab 7", "rows": 5, "columns": 8, "capacity": 40, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
         ]
 
         seed = json.loads(_REAL_SEED_PATH.read_text(encoding="utf-8"))
@@ -630,7 +647,7 @@ class DataStore:
         self.courses = [
             {
                 "code": code,
-                "title": meta.get("title") or code,
+                "title": clean_course_title(meta.get("title") or code),
                 "credit_hours": int(meta.get("credit_hours", 3)),
                 "is_lab": bool(meta.get("is_lab")),
                 "student_roll_numbers": [],
@@ -702,6 +719,7 @@ class DataStore:
         # Sync student enrolments into course roll number arrays
         course_map = {c["code"]: c for c in self.courses}
         for c in self.courses:
+            c["title"] = clean_course_title(c.get("title", "") or c["code"])
             c["student_roll_numbers"] = []
             c["regular_roll_numbers"] = []
             c["back_roll_numbers"] = []
@@ -748,6 +766,9 @@ class DataStore:
     def get_instructors_for_course(self, course_code: str) -> List[str]:
         c_code = course_code.strip().upper()
         insts = [a["instructor"].strip() for a in self.instructor_assignments if a["course_code"].upper() == c_code and a["instructor"].strip()]
+        if not insts:
+            base_code = re.sub(r"-(BSCS|BSIT|CS|IT|T\d+|Sec[A-Z]|[AB]).*", "", c_code).strip()
+            insts = [a["instructor"].strip() for a in self.instructor_assignments if a["course_code"].upper() == base_code and a["instructor"].strip()]
         return list(dict.fromkeys(insts))
 
     def get_batches_for_course(self, course_code: str) -> str:
@@ -812,14 +833,14 @@ class DataStore:
             if a["program"].upper() == prog and a["batch"].upper() == batch and a["section"].upper() == sec:
                 return a["instructor"].strip()
 
-        # 2. Program and batch
+        # 2. Program and batch (or ALL batches/sections)
         for a in assgns:
-            if a["program"].upper() == prog and a["batch"].upper() == batch:
+            if a["program"].upper() == prog and (a["batch"].upper() == batch or a["batch"].upper() == "ALL"):
                 return a["instructor"].strip()
 
-        # 3. Program match (e.g. back-paper student from another batch)
+        # 3. Program match (e.g. back-paper student from another batch) or ALL/MISC program
         for a in assgns:
-            if a["program"].upper() == prog:
+            if a["program"].upper() == prog or a["program"].upper() in ("ALL", "MISC"):
                 return a["instructor"].strip()
 
         # 4. Fallback to first assigned instructor for this course
@@ -836,11 +857,13 @@ class DataStore:
             if a["program"].upper() == prog and a["batch"].upper() == bat and a["section"].upper() == sec:
                 return a["instructor"].strip()
         for a in assgns:
-            if a["program"].upper() == prog and a["batch"].upper() == bat:
+            if a["program"].upper() == prog and (a["batch"].upper() == bat or a["batch"].upper() == "ALL"):
                 return a["instructor"].strip()
         for a in assgns:
-            if a["program"].upper() == prog:
+            if a["program"].upper() == prog or a["program"].upper() in ("ALL", "MISC"):
                 return a["instructor"].strip()
+        if assgns:
+            return assgns[0]["instructor"].strip()
         return ""
 
     def get_paper_section(self, roll_no: str, course_code: str) -> Optional[Dict[str, str]]:
@@ -1005,7 +1028,7 @@ class DataStore:
 
     def add_course(self, code: str, title: str, credit_hours: int = 3, is_lab: bool = False) -> Dict[str, Any]:
         clean_code = code.strip().upper()
-        clean_title = title.strip()
+        clean_title = clean_course_title(title.strip())
         if len(clean_code) < 2 or not any(c.isalpha() for c in clean_code):
             raise ValueError("Validation Error: Course code must contain letters and be between 2 and 20 characters.")
         if len(clean_title) < 3 or not any(c.isalpha() for c in clean_title):
@@ -1039,7 +1062,7 @@ class DataStore:
         if not course:
             return None
         if title is not None:
-            clean_title = title.strip()
+            clean_title = clean_course_title(title.strip())
             if len(clean_title) < 3 or not any(c.isalpha() for c in clean_title):
                 raise ValueError("Validation Error: Course title must contain letters and be at least 3 characters.")
             course["title"] = clean_title
@@ -1516,13 +1539,13 @@ class DataStore:
         if duration_minutes <= 0:
             raise ValueError("Paper duration must be greater than 0 minutes.")
         if sessions_per_day is not None:
-            if sessions_per_day not in (2, 4):
-                raise ValueError("Daily sessions must be 4 (midterms) or 2 (terminal exams).")
-            if long_break_minutes is None:
+            if not (1 <= sessions_per_day <= 4):
+                raise ValueError("Daily sessions must be between 1 and 4.")
+            if sessions_per_day >= 2 and long_break_minutes is None:
                 raise ValueError("A long break between the morning and afternoon sessions is required (30 to 120 minutes).")
-            if not (30 <= long_break_minutes <= 120):
+            if sessions_per_day >= 2 and not (30 <= long_break_minutes <= 120):
                 raise ValueError("The long break between morning and afternoon sessions must be between 30 and 120 minutes.")
-            morning_sessions = sessions_per_day // 2
+            morning_sessions = (sessions_per_day + 1) // 2
             session_windows = []
             cursor = start_min
             for index in range(sessions_per_day):
@@ -1578,8 +1601,17 @@ class DataStore:
                 if overlapping and not exists:
                     raise ValueError(f"Generated slot {date_str} {s_start_str}-{s_end_str} overlaps an existing slot.")
                 if not exists:
-                    if sessions_per_day == 2:
+                    if sessions_per_day == 1:
+                        label = "Morning" if curr_slot_start < 13 * 60 else "Evening"
+                    elif sessions_per_day == 2:
                         label = "Morning" if session_num == 1 else "Afternoon"
+                    elif sessions_per_day == 3:
+                        if session_num == 1:
+                            label = "Morning 1"
+                        elif session_num == 2:
+                            label = "Morning 2"
+                        else:
+                            label = "Afternoon"
                     elif session_num == 1:
                         label = "Morning 1"
                     elif session_num == 2:

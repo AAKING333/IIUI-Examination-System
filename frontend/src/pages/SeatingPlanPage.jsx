@@ -25,21 +25,92 @@ const getCleanTeacher = (inst) => {
   return teachers.length > 0 ? teachers.join(' / ') : cleaned;
 };
 
-// Distinct Course Colors Palette (Imran's Note & PRD v3.0)
+// Distinct Course Pastel Palette (24 High-Contrast Pastel Themes for Clear Navigation)
 const COURSE_PALETTE = [
-  { bg: '#eff6ff', text: '#1e40af', border: '#93c5fd', chip: '#dbeafe' }, // Indigo/Blue
-  { bg: '#f0fdf4', text: '#166534', border: '#86efac', chip: '#dcfce7' }, // Emerald/Green
-  { bg: '#fdf4ff', text: '#86198f', border: '#f0abfc', chip: '#fae8ff' }, // Fuchsia/Purple
-  { bg: '#fff7ed', text: '#9a3412', border: '#fdba74', chip: '#ffedd5' }, // Amber/Orange
-  { bg: '#f0fdfa', text: '#115e59', border: '#5eead4', chip: '#ccfbf1' }, // Teal
-  { bg: '#fefce8', text: '#854d0e', border: '#fde047', chip: '#fef9c3' }, // Yellow
-  { bg: '#f5f3ff', text: '#5b21b6', border: '#c4b5fd', chip: '#ede9fe' }, // Violet
-  { bg: '#fff1f2', text: '#9f1239', border: '#fda4af', chip: '#ffe4e6' }, // Rose
-  { bg: '#ecfeff', text: '#155e75', border: '#67e8f9', chip: '#cffafe' }, // Sky/Cyan
+  { bg: '#eff6ff', text: '#1e40af', border: '#93c5fd', chip: '#dbeafe', badge: '#2563eb' }, // Soft Cobalt
+  { bg: '#f0fdf4', text: '#166534', border: '#86efac', chip: '#dcfce7', badge: '#16a34a' }, // Mint Emerald
+  { bg: '#fdf4ff', text: '#86198f', border: '#f0abfc', chip: '#fae8ff', badge: '#c026d3' }, // Soft Fuchsia
+  { bg: '#fff7ed', text: '#9a3412', border: '#fdba74', chip: '#ffedd5', badge: '#ea580c' }, // Pastel Peach
+  { bg: '#f0fdfa', text: '#115e59', border: '#5eead4', chip: '#ccfbf1', badge: '#0d9488' }, // Aqua Teal
+  { bg: '#fefce8', text: '#854d0e', border: '#fde047', chip: '#fef9c3', badge: '#ca8a04' }, // Buttercup Yellow
+  { bg: '#f5f3ff', text: '#5b21b6', border: '#c4b5fd', chip: '#ede9fe', badge: '#7c3aed' }, // Electric Lavender
+  { bg: '#fff1f2', text: '#9f1239', border: '#fda4af', chip: '#ffe4e6', badge: '#e11d48' }, // Rose Petal
+  { bg: '#ecfeff', text: '#155e75', border: '#67e8f9', chip: '#cffafe', badge: '#0891b2' }, // Sky Cyan
+  { bg: '#fdf2f8', text: '#9d174d', border: '#f9a8d4', chip: '#fce7f3', badge: '#db2777' }, // Soft Raspberry
+  { bg: '#f7fee7', text: '#3f6212', border: '#bef264', chip: '#ecfccb', badge: '#65a30d' }, // Lime Sorbet
+  { bg: '#e0e7ff', text: '#3730a3', border: '#a5b4fc', chip: '#c7d2fe', badge: '#4f46e5' }, // Periwinkle
+  { bg: '#fffbeb', text: '#92400e', border: '#fcd34d', chip: '#fef3c7', badge: '#d97706' }, // Warm Amber
+  { bg: '#e0f2fe', text: '#075985', border: '#7dd3fc', chip: '#bae6fd', badge: '#0284c7' }, // Ocean Mist
+  { bg: '#f3e8ff', text: '#6b21a8', border: '#d8b4fe', chip: '#e9d5ff', badge: '#9333ea' }, // Lilac Mist
+  { bg: '#fef2f2', text: '#991b1b', border: '#fca5a5', chip: '#fee2e2', badge: '#dc2626' }, // Soft Coral
+  { bg: '#ecfdf5', text: '#065f46', border: '#6ee7b7', chip: '#a7f3d0', badge: '#059669' }, // Forest Mint
+  { bg: '#faebd7', text: '#7c2d12', border: '#fed7aa', chip: '#ffedd5', badge: '#c2410c' }, // Antique Apricot
+  { bg: '#eef2ff', text: '#312e81', border: '#818cf8', chip: '#c7d2fe', badge: '#4338ca' }, // Deep Iris
+  { bg: '#f8fafc', text: '#334155', border: '#94a3b8', chip: '#e2e8f0', badge: '#475569' }, // Cool Slate
+  { bg: '#fefce8', text: '#713f12', border: '#fef08a', chip: '#fef9c3', badge: '#a16207' }, // Warm Gold
+  { bg: '#f0fdf4', text: '#14532d', border: '#4ade80', chip: '#bbf7d0', badge: '#15803d' }, // Crisp Shamrock
+  { bg: '#faf5ff', text: '#581c87', border: '#e9d5ff', chip: '#f3e8ff', badge: '#7e22ce' }, // Velvet Orchid
+  { bg: '#e0f7fa', text: '#006064', border: '#80deea', chip: '#b2ebf2', badge: '#00838f' }, // Deep Cyan
 ];
 
-function getCourseColor(code) {
+function getCellPaperCode(col, rowIdx) {
+  if (!col) return '';
+  const cp = Array.isArray(col.cell_papers) && rowIdx < col.cell_papers.length
+    ? col.cell_papers[rowIdx]
+    : '';
+  if (cp && cp !== 'Buffer') return cp;
+  return col.paper && col.paper !== '—' && !String(col.paper).includes('Vacant') ? col.paper : '';
+}
+
+function getColumnDistinctPapers(col) {
+  if (!col) return [];
+  const seen = [];
+  const addCode = (c) => {
+    const val = String(c || '').trim();
+    if (val && val !== '—' && val !== 'Buffer' && !val.includes('Vacant') && !seen.includes(val)) {
+      seen.push(val);
+    }
+  };
+  if (Array.isArray(col.cell_papers) && col.cell_papers.length > 0) {
+    (col.roll_nos || []).forEach((r, idx) => {
+      const rv = String(r || '').trim();
+      if (rv && rv.toLowerCase() !== 'buffer') {
+        addCode(col.cell_papers[idx] || col.paper);
+      }
+    });
+  }
+  if (seen.length === 0 && Array.isArray(col.papers) && col.papers.length > 0) {
+    col.papers.forEach(addCode);
+  }
+  if (seen.length === 0) {
+    addCode(col.paper);
+  }
+  return seen;
+}
+
+function orderRoomsCoursesFirst(planObj) {
+  if (!planObj || !Array.isArray(planObj.rooms)) return planObj;
+  const isLabRoom = (r) => {
+    if (r?.is_theory_in_lab) return false;
+    return /lab/i.test(r?.room_name || r?.name || '') || r?.room_type === 'lab';
+  };
+  return {
+    ...planObj,
+    rooms: [
+      ...planObj.rooms.filter((r) => !isLabRoom(r)),
+      ...planObj.rooms.filter((r) => isLabRoom(r)),
+    ],
+  };
+}
+
+function getCourseColor(code, roomCourses = []) {
   if (!code || code === '—' || code.includes('Vacant')) return null;
+  if (Array.isArray(roomCourses) && roomCourses.length > 0) {
+    const idx = roomCourses.indexOf(code);
+    if (idx >= 0) {
+      return COURSE_PALETTE[idx % COURSE_PALETTE.length];
+    }
+  }
   const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   let hash = 0;
   for (let i = 0; i < clean.length; i++) {
@@ -78,6 +149,18 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
   const [bulkScope, setBulkScope] = useState('date'); // 'date' | 'all'
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [printScope, setPrintScope] = useState('current'); // 'current' | 'date' | 'all'
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const seatingExportRef = useRef(null);
+
+  useEffect(() => {
+    const closeExportMenu = (e) => {
+      if (seatingExportRef.current && !seatingExportRef.current.contains(e.target)) {
+        setIsExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', closeExportMenu);
+    return () => document.removeEventListener('mousedown', closeExportMenu);
+  }, []);
 
   // Venue Directory States (Quick Navigation)
   const [venueFilter, setVenueFilter] = useState('all'); // 'all' | 'hall' | 'lab'
@@ -181,7 +264,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     });
   }, [activeRooms]);
 
-  // Room Utilization Alerts (< 50% capacity utilized)
+  // Room Utilization & Policy Alerts (< 50% capacity utilized OR Theory Paper in Lab)
   const roomAlerts = useMemo(() => {
     if (!activeRooms || activeRooms.length === 0) return [];
     return activeRooms
@@ -189,16 +272,19 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
         const seated = Number(r.seated || 0);
         const cap = Number(r.usable_capacity || r.capacity || (r.rows && r.columns ? r.rows * r.columns : 0) || 0);
         const pct = cap > 0 ? seated / cap : 1;
+        const isLab = /lab/i.test(r.room_name || '') || r.room_type === 'lab';
+        const isTheoryInLab = Boolean(r.is_theory_in_lab);
         return {
           roomId: r.room_id,
           roomName: r.room_name,
           seated,
           capacity: cap,
           utilization: pct,
-          isLab: /lab/i.test(r.room_name || '') || r.room_type === 'lab',
+          isLab,
+          isTheoryInLab,
         };
       })
-      .filter((item) => item.seated > 0 && item.capacity > 0 && item.utilization < 0.5);
+      .filter((item) => (item.seated > 0 && item.capacity > 0 && item.utilization < 0.5) || item.isTheoryInLab);
   }, [activeRooms]);
 
   const visibleAlerts = useMemo(() => {
@@ -226,11 +312,14 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     if (!room || !room.seating_sheet) return [];
     const courseCountMap = {};
     (room.seating_sheet.columns || []).forEach((col) => {
-      const paper = col.paper;
-      if (paper && paper !== '—' && !paper.includes('Vacant')) {
-        const seatedInCol = (col.roll_nos || []).filter((r) => (r || '').trim()).length;
-        courseCountMap[paper] = (courseCountMap[paper] || 0) + seatedInCol;
-      }
+      (col.roll_nos || []).forEach((r, rIdx) => {
+        const trimmed = (r || '').trim();
+        if (!trimmed || trimmed.toLowerCase() === 'buffer') return;
+        const paper = getCellPaperCode(col, rIdx);
+        if (paper) {
+          courseCountMap[paper] = (courseCountMap[paper] || 0) + 1;
+        }
+      });
     });
     return Object.entries(courseCountMap).map(([code, count]) => ({ code, count }));
   }, [plan, locatorRoomId]);
@@ -241,14 +330,13 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     if (!room || !room.seating_sheet) return [];
     const list = [];
     (room.seating_sheet.columns || []).forEach((col, cIdx) => {
-      if (col.paper === locatorCourseCode) {
-        (col.roll_nos || []).forEach((roll, rIdx) => {
-          const trimmed = (roll || '').trim();
-          if (trimmed && trimmed.toLowerCase() !== 'buffer') {
-            list.push({ roll: trimmed, colNo: col.column_no, rowNo: rIdx + 1, colIdx: cIdx, rowIdx: rIdx });
-          }
-        });
-      }
+      (col.roll_nos || []).forEach((roll, rIdx) => {
+        const trimmed = (roll || '').trim();
+        if (!trimmed || trimmed.toLowerCase() === 'buffer') return;
+        if (getCellPaperCode(col, rIdx) === locatorCourseCode) {
+          list.push({ roll: trimmed, colNo: col.column_no, rowNo: rIdx + 1, colIdx: cIdx, rowIdx: rIdx });
+        }
+      });
     });
     return list;
   }, [plan, locatorRoomId, locatorCourseCode]);
@@ -557,7 +645,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     setErrorMsg('');
     try {
       const data = await seatingService.getSeatingPlan(slotId);
-      setPlan(data);
+      setPlan(orderRoomsCoursesFirst(data));
       setSelectedSeat(null);
       setHasChanges(false);
     } catch (err) {
@@ -592,7 +680,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     setIsLoading(true);
     try {
       const data = await seatingService.regeneratePlan(selectedSlotId);
-      setPlan(data);
+      setPlan(orderRoomsCoursesFirst(data));
       setSelectedSeat(null);
       setHasChanges(false);
       setSaveSuccessMsg('Seating plan reset to algorithmic default.');
@@ -625,6 +713,29 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     }
   };
 
+  // Keyboard shortcut: Press Enter to save changes while in Edit Mode
+  useEffect(() => {
+    if (!isEditMode) return;
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Enter') {
+        const tag = (e.target?.tagName || '').toLowerCase();
+        if (tag === 'textarea' || (tag === 'input' && e.target.type !== 'button' && e.target.type !== 'submit')) {
+          return;
+        }
+        if (transferModal || isPrintModalOpen) return;
+
+        if (hasChanges && !isSaving) {
+          e.preventDefault();
+          handleSaveCustomPlan();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isEditMode, hasChanges, isSaving, transferModal, isPrintModalOpen, plan, selectedSlotId]);
+
   // Cell Click / Move / Swap logic
   const handleCellClick = (roomIdx, colIdx, rowIdx) => {
     if (!isEditMode) return;
@@ -645,8 +756,8 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
         roll,
         roomName: room.room_name,
         columnNo: col.column_no,
-        paper: col.paper,
-        instructor: col.instructor,
+        paper: getCellPaperCode(col, rowIdx) || col.paper,
+        instructor: (Array.isArray(col.cell_teachers) && col.cell_teachers[rowIdx]) || col.instructor,
         paper_header: col.paper_header,
       });
     } else {
@@ -673,15 +784,42 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
       const srcRoll = selectedSeat.roll;
       const dstRoll = (dstCol.roll_nos[rowIdx] || '').trim();
 
-      // Swap
+      // Swap roll numbers
       srcCol.roll_nos[selectedSeat.rowIdx] = dstRoll;
       dstCol.roll_nos[rowIdx] = srcRoll;
 
+      // Keep per-cell paper & teacher aligned when moving/swapping
+      const ensureCellArrays = (c) => {
+        if (!Array.isArray(c.cell_papers)) {
+          c.cell_papers = (c.roll_nos || []).map((r) => (String(r || '').trim() ? (c.paper || '') : ''));
+        }
+        if (!Array.isArray(c.cell_teachers)) {
+          c.cell_teachers = (c.roll_nos || []).map((r) => (String(r || '').trim() ? (c.instructor || '') : ''));
+        }
+        while (c.cell_papers.length < c.roll_nos.length) c.cell_papers.push('');
+        while (c.cell_teachers.length < c.roll_nos.length) c.cell_teachers.push('');
+      };
+      ensureCellArrays(srcCol);
+      ensureCellArrays(dstCol);
+      const srcCellPaper = srcCol.cell_papers[selectedSeat.rowIdx] || selectedSeat.paper || '';
+      const srcCellTeacher = srcCol.cell_teachers[selectedSeat.rowIdx] || selectedSeat.instructor || '';
+      const dstCellPaper = dstRoll ? (dstCol.cell_papers[rowIdx] || dstCol.paper || '') : '';
+      const dstCellTeacher = dstRoll ? (dstCol.cell_teachers[rowIdx] || dstCol.instructor || '') : '';
+      srcCol.cell_papers[selectedSeat.rowIdx] = dstCellPaper;
+      srcCol.cell_teachers[selectedSeat.rowIdx] = dstCellTeacher;
+      dstCol.cell_papers[rowIdx] = srcRoll ? srcCellPaper : '';
+      dstCol.cell_teachers[rowIdx] = srcRoll ? srcCellTeacher : '';
+
       // Metadata propagation for newly occupied destination column
       if ((!dstCol.paper || dstCol.paper === '—' || dstCol.paper.includes('Vacant')) && srcRoll) {
-        dstCol.paper = selectedSeat.paper;
-        dstCol.instructor = selectedSeat.instructor;
+        dstCol.paper = srcCellPaper || selectedSeat.paper;
+        dstCol.instructor = srcCellTeacher || selectedSeat.instructor;
         dstCol.paper_header = selectedSeat.paper_header;
+      }
+      dstCol.papers = getColumnDistinctPapers(dstCol);
+      srcCol.papers = getColumnDistinctPapers(srcCol);
+      if (srcCol.papers.length > 0 && (!srcCol.paper || srcCol.paper === '—' || String(srcCol.paper).includes('Vacant'))) {
+        srcCol.paper = srcCol.papers[0];
       }
 
       // If source column is now empty, mark as vacant
@@ -855,7 +993,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
           fetch(`/api/seating-plan?slot_id=${s.id}`).then((r) => (r.ok ? r.json() : null))
         )
       );
-      const loadedPlans = responses.filter(Boolean);
+      const loadedPlans = responses.filter(Boolean).map(orderRoomsCoursesFirst);
       if (!loadedPlans.length) {
         throw new Error('Unable to generate seating sheets for the selected slots.');
       }
@@ -902,9 +1040,31 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
       ? planData.rooms
       : planData.rooms.filter((r) => (r.seated || 0) > 0);
 
+    // Session-wide consistent color list across ALL rooms in this timeslot
+    const sessionCourses = [];
+    roomsToRender.forEach((rm) => {
+      const rmSheet = rm?.seating_sheet;
+      if (!rmSheet || !Array.isArray(rmSheet.columns)) return;
+      rmSheet.columns.forEach((col) => {
+        getColumnDistinctPapers(col).forEach((code) => {
+          if (!sessionCourses.includes(code)) {
+            sessionCourses.push(code);
+          }
+        });
+      });
+    });
+
     return roomsToRender.map((room, roomIdx) => {
       const sheet = room.seating_sheet;
       if (!sheet || !sheet.columns) return null;
+      const roomCourses = [];
+      (sheet.columns || []).forEach((col) => {
+        getColumnDistinctPapers(col).forEach((code) => {
+          if (!roomCourses.includes(code)) {
+            roomCourses.push(code);
+          }
+        });
+      });
       const maxRows = Math.max(room.rows || 0, ...sheet.columns.map((c) => c.roll_nos.length), 0);
       const isRoomEmpty = (room.seated || 0) === 0;
 
@@ -929,10 +1089,6 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
           : (room.invigilation || []).length > 0
             ? room.invigilation
             : (room.invigilators || []).map((name) => ({ instructor: name, duty_type: 'hall' }));
-      const roomRepeaterCount = (sheet.columns || []).reduce(
-        (acc, col) => acc + (col.repeater_rolls || []).length,
-        0
-      );
 
       return (
         <div
@@ -952,12 +1108,17 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
               {' '}&bull; <strong>Capacity:</strong>{' '}
               {Number(room.capacity || (room.rows || 0) * (room.columns || 0))}
               {planData.ecr_slot_incharge && (
+                <>
+                  {' '}&bull; <strong>ECR Incharge:</strong> {planData.ecr_slot_incharge}
+                </>
+              )}
+              {Boolean(room.is_theory_in_lab) && (
                 <span
                   style={{
-                    marginLeft: '0.75rem',
-                    background: '#fef3c7',
-                    color: '#92400e',
-                    border: '1px solid #f59e0b',
+                    marginLeft: '0.5rem',
+                    background: '#fee2e2',
+                    color: '#991b1b',
+                    border: '1px solid #f87171',
                     borderRadius: '4px',
                     padding: '2px 8px',
                     fontSize: '0.76rem',
@@ -966,8 +1127,9 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                     alignItems: 'center',
                     gap: '4px',
                   }}
+                  title="Theory exam placed in computer lab due to examination halls reaching maximum capacity."
                 >
-                  🛡️ ECR Incharge: {planData.ecr_slot_incharge}
+                  ⚠️ Overflow: Theory Paper in Lab
                 </span>
               )}
             </p>
@@ -993,126 +1155,93 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
             </div>
 
             {/* Course Color Legend for this Room (Imran's Note & PRD v3.0) */}
-            {(() => {
-              const roomCourses = Array.from(
-                new Set(
-                  (sheet.columns || [])
-                    .map((c) => c.paper)
-                    .filter((p) => p && p !== '—' && !p.includes('Vacant'))
-                )
-              );
-              if (!roomCourses.length) return null;
-              return (
-                <div
-                  className="dcs-seating-sheet__legend"
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    gap: '0.45rem',
-                    marginTop: '0.45rem',
-                    padding: '4px 8px',
-                    background: '#f8fafc',
-                    borderRadius: '4px',
-                    border: '1px solid #e2e8f0',
-                  }}
-                >
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--iiui-navy)' }}>
-                    Courses in this Room:
+            {roomCourses.length > 0 && (
+              <div
+                className="dcs-seating-sheet__legend"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  marginTop: '0.45rem',
+                  padding: '4px 8px',
+                  background: '#f8fafc',
+                  borderRadius: '4px',
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--iiui-navy)' }}>
+                  Courses in this Room:
+                </span>
+                {roomCourses.map((cCode) => {
+                  const theme = getCourseColor(cCode, sessionCourses);
+                  const studentCount = sheet.columns.reduce((acc, col) => {
+                    const colCnt = (col.roll_nos || []).filter((r, rIdx) => {
+                      const rv = (r || '').trim();
+                      if (!rv || rv.toLowerCase() === 'buffer') return false;
+                      return getCellPaperCode(col, rIdx) === cCode;
+                    }).length;
+                    return acc + colCnt;
+                  }, 0);
+                  return (
+                    <span
+                      key={cCode}
+                      style={{
+                        background: theme?.bg || '#f1f5f9',
+                        color: theme?.text || '#0f172a',
+                        border: `1px solid ${theme?.border || '#cbd5e1'}`,
+                        padding: '2px 9px',
+                        borderRadius: '9999px',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: '8px',
+                          height: '8px',
+                          borderRadius: '50%',
+                          background: theme?.badge || theme?.text || '#0f172a',
+                          display: 'inline-block',
+                        }}
+                      />
+                      {cCode.replace(/-(BSCS|BSIT)([AB])?$/, ' ($1 $2)').replace(/-Sec([A-Z])$/, ' (Sec $1)')} ({studentCount} students)
+                    </span>
+                  );
+                })}
+                {hasBufferRow && bufferSeatsCount > 0 && (
+                  <span
+                    style={{
+                      background: '#e2e8f0',
+                      color: '#334155',
+                      border: '1px solid #94a3b8',
+                      padding: '1px 8px',
+                      borderRadius: '10px',
+                      fontSize: '0.7rem',
+                      fontWeight: 800,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: '7px',
+                        height: '7px',
+                        borderRadius: '50%',
+                        background: '#475569',
+                        display: 'inline-block',
+                      }}
+                    />
+                    {bufferSeatsCount} buffer seat{bufferSeatsCount === 1 ? '' : 's'} reserved
                   </span>
-                  {roomCourses.map((cCode) => {
-                    const theme = getCourseColor(cCode);
-                    const colMatches = sheet.columns.filter((c) => c.paper === cCode);
-                    const studentCount = colMatches.reduce(
-                      (acc, col) => acc + (col.roll_nos || []).filter((r) => r && r.trim()).length,
-                      0
-                    );
-                    return (
-                      <span
-                        key={cCode}
-                        style={{
-                          background: theme?.bg || '#f1f5f9',
-                          color: theme?.text || '#0f172a',
-                          border: `1px solid ${theme?.border || '#cbd5e1'}`,
-                          padding: '1px 7px',
-                          borderRadius: '10px',
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: '7px',
-                            height: '7px',
-                            borderRadius: '50%',
-                            background: theme?.text || '#0f172a',
-                            display: 'inline-block',
-                          }}
-                        />
-                        {cCode} ({studentCount} students)
-                      </span>
-                    );
-                  })}
-                  {roomRepeaterCount > 0 && (
-                    <span
-                      style={{
-                        background: '#fde68a',
-                        color: '#78350f',
-                        border: '1px solid #f59e0b',
-                        padding: '1px 8px',
-                        borderRadius: '10px',
-                        fontSize: '0.7rem',
-                        fontWeight: 800,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: '7px',
-                          height: '7px',
-                          borderRadius: '50%',
-                          background: '#b45309',
-                          display: 'inline-block',
-                        }}
-                      />
-                      {roomRepeaterCount} repeater{roomRepeaterCount === 1 ? '' : 's'} &middot; gold seats
-                    </span>
-                  )}
-                  {hasBufferRow && bufferSeatsCount > 0 && (
-                    <span
-                      style={{
-                        background: '#e2e8f0',
-                        color: '#334155',
-                        border: '1px solid #94a3b8',
-                        padding: '1px 8px',
-                        borderRadius: '10px',
-                        fontSize: '0.7rem',
-                        fontWeight: 800,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: '7px',
-                          height: '7px',
-                          borderRadius: '50%',
-                          background: '#475569',
-                          display: 'inline-block',
-                        }}
-                      />
-                      {bufferSeatsCount} buffer seat{bufferSeatsCount === 1 ? '' : 's'} reserved
-                    </span>
-                  )}
-                </div>
-              );
-            })()}
+                )}
+              </div>
+            )}
           </div>
 
           {/* Interactive Room Edit Bar in Edit Mode */}
@@ -1172,9 +1301,9 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
             </div>
           )}
 
-          <div style={{ overflowX: 'auto' }}>
+          <div className="dcs-seating-sheet__tableWrap" style={{ overflowX: 'auto' }}>
             <table
-              className="data-table"
+              className="data-table dcs-seating-sheet__table"
               style={{
                 textAlign: 'center',
                 border: '1px solid #000',
@@ -1184,46 +1313,75 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
             >
               <thead>
                 <tr>
-                  {sheet.columns.map((col) => (
-                    <th
-                      key={col.column_no}
-                      style={{
-                        background: 'var(--iiui-green-50)',
-                        color: 'var(--iiui-green-900)',
-                        textAlign: 'center',
-                        borderRight: '1px solid #cbd5e1',
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                        padding: '6px 4px',
-                        minWidth: '85px',
-                        maxWidth: '120px',
-                      }}
-                    >
-                      Column {String(col.column_no).padStart(2, '0')}
-                    </th>
-                  ))}
+                  {sheet.columns.map((col) => {
+                    const colPapers = getColumnDistinctPapers(col);
+                    const isMixedCol = colPapers.length > 1;
+                    const courseTheme = getCourseColor(colPapers[0] || col.paper, sessionCourses);
+                    const secondTheme = isMixedCol ? getCourseColor(colPapers[1], sessionCourses) : null;
+                    const isVacant = colPapers.length === 0;
+                    const headerBg = isVacant
+                      ? 'var(--itms-surface-muted, #f8fafc)'
+                      : isMixedCol && courseTheme && secondTheme
+                        ? `linear-gradient(90deg, ${courseTheme.chip || courseTheme.bg} 50%, ${secondTheme.chip || secondTheme.bg} 50%)`
+                        : courseTheme
+                          ? (courseTheme.chip || courseTheme.bg)
+                          : 'var(--iiui-green-50)';
+                    return (
+                      <th
+                        key={col.column_no}
+                        style={{
+                          background: headerBg,
+                          color: isVacant
+                            ? 'var(--itms-text-muted, #64748b)'
+                            : courseTheme
+                              ? courseTheme.text
+                              : 'var(--iiui-green-900)',
+                          textAlign: 'center',
+                          borderRight: '1px solid #cbd5e1',
+                          borderBottom: courseTheme ? `1px solid ${courseTheme.border}` : '1px solid #cbd5e1',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          padding: '6px 4px',
+                          minWidth: '85px',
+                          maxWidth: '120px',
+                        }}
+                      >
+                        Column {String(col.column_no).padStart(2, '0')}
+                      </th>
+                    );
+                  })}
                 </tr>
                 <tr>
                   {sheet.columns.map((col) => {
-                    const isVacant = !col.paper || col.paper === '—' || col.paper.includes('Vacant');
-                    const spacedCode = (col.paper || '').replace(/^([A-Za-z]+)(\d+)/, '$1 $2');
-                    const rawInst = col.instructor || courseMap[col.paper] || '';
+                    const colPapers = getColumnDistinctPapers(col);
+                    const isMixedCol = colPapers.length > 1;
+                    const isVacant = colPapers.length === 0;
+                    const primaryPaper = colPapers[0] || col.paper || '';
+                    const spacedCode = primaryPaper.replace(/^([A-Za-z]+)(\d+)/, '$1 $2');
+                    const rawInst = col.instructor || courseMap[primaryPaper] || '';
                     const cleanInst = getCleanTeacher(rawInst);
                     const rawHeader = isVacant
                       ? '— (Vacant)'
                       : col.paper_header || (cleanInst ? `${spacedCode} - ${cleanInst}` : spacedCode);
-                    const headerText = rawHeader.replace(/\s*\((?:BSCS|BSIT|BSSE|BS)[^)]*\)/gi, '').trim();
-                    const courseTheme = getCourseColor(col.paper);
+                    const headerText = rawHeader
+                      .replace(/\s*\((?:BSCS|BSIT|BSSE|BS|Sec|MISC)[^)]*\)/gi, '')
+                      .replace(/\s{2,}/g, ' ')
+                      .trim();
+                    const courseTheme = getCourseColor(primaryPaper, sessionCourses);
+                    const secondTheme = isMixedCol ? getCourseColor(colPapers[1], sessionCourses) : null;
+                    const subBg = isVacant
+                      ? 'var(--itms-surface-muted)'
+                      : isMixedCol && courseTheme && secondTheme
+                        ? `linear-gradient(90deg, ${courseTheme.bg} 50%, ${secondTheme.bg} 50%)`
+                        : courseTheme
+                          ? courseTheme.bg
+                          : 'var(--iiui-navy-50)';
 
                     return (
                       <th
                         key={col.column_no}
                         style={{
-                          background: isVacant
-                            ? 'var(--itms-surface-muted)'
-                            : courseTheme
-                              ? courseTheme.bg
-                              : 'var(--iiui-navy-50)',
+                          background: subBg,
                           color: isVacant
                             ? 'var(--itms-text-muted)'
                             : courseTheme
@@ -1267,7 +1425,8 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                         selectedSeat.colIdx === colIdx &&
                         selectedSeat.rowIdx === ri;
                       const isTargetVacant = selectedSeat && isVacant;
-                      const courseTheme = getCourseColor(col.paper);
+                      const cellPaper = !isVacant && !isBufferCell ? (getCellPaperCode(col, ri) || col.paper) : col.paper;
+                      const courseTheme = getCourseColor(cellPaper, sessionCourses);
                       const isThisHighlighted =
                         highlightedDesk &&
                         highlightedDesk.roomId === room.room_id &&
@@ -1288,6 +1447,9 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                       }
                       if (isRepeater) {
                         cellClass += ' seat-cell--repeater';
+                      }
+                      if (isThisHighlighted) {
+                        cellClass += ' seat-cell--highlighted';
                       }
 
                       return (
@@ -1382,63 +1544,69 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     <div className="itms-dash__main">
       <div
         className="itms-dash__pageHeader no-print"
-        style={{ flexDirection: 'column', alignItems: 'stretch', gap: '1rem', marginBottom: '1.5rem' }}
+        style={{ flexDirection: 'column', alignItems: 'stretch', gap: '1rem', marginBottom: '1.25rem' }}
       >
-        {/* Title row */}
-        <div>
-          <h1 className="itms-dash__pageTitle">Room Seating Plan Matrix &amp; Arrangements</h1>
-        </div>
-
-        {/* Filters and action buttons row */}
+        {/* Top Row: Title on Left, Edit (Pen) & Alert (Bell) Icons at screen end (Far Right) */}
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '0.85rem',
+            width: '100%',
           }}
         >
-          {/* Left filters: Date and Time */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--itms-text-muted)' }}>Exam Day &amp; Date:</span>
-              <select
-                className="form-control"
-                style={{ width: 'auto', fontWeight: 600, fontSize: '0.84rem', padding: '6px 10px' }}
-                value={selectedDate}
-                onChange={(e) => handleDateChange(e.target.value)}
-                title="Select examination day and date"
-              >
-                {distinctDates.map((d) => (
-                  <option key={d} value={d}>
-                    {dateOptionLabel(d)}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <h1 className="itms-dash__pageTitle" style={{ margin: 0 }}>
+            Room Seating Plan Matrix &amp; Arrangements
+          </h1>
 
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--itms-text-muted)' }}>Session:</span>
-              <select
-                className="form-control"
-                style={{ width: 'auto', fontWeight: 600, fontSize: '0.84rem', padding: '6px 10px' }}
-                value={selectedSlotId}
-                onChange={(e) => handleTimeChange(e.target.value)}
-                title="Select examination session slot"
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            {/* Edit Seating Plan Button (Pen Icon) */}
+            <button
+              type="button"
+              className={`btn ${isEditMode ? 'btn--primary' : 'btn--outline'}`}
+              onClick={() => {
+                if (isEditMode && hasChanges) {
+                  if (!window.confirm('You have unsaved changes. Discard them and exit edit mode?')) return;
+                  fetchPlan(selectedSlotId);
+                }
+                setIsEditMode(!isEditMode);
+                setSelectedSeat(null);
+                setHasChanges(false);
+              }}
+              disabled={isLoading || isPrintingAll || !plan}
+              style={{
+                position: 'relative',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: '38px',
+                height: '38px',
+                padding: 0,
+                borderRadius: '6px',
+                backgroundColor: isEditMode ? 'var(--iiui-navy, #0f3d3e)' : undefined,
+                color: isEditMode ? '#ffffff' : '#475569',
+                borderColor: isEditMode ? 'var(--iiui-navy, #0f3d3e)' : undefined,
+                boxShadow: isEditMode ? '0 0 0 2px rgba(15, 61, 62, 0.25)' : undefined,
+              }}
+              title={isEditMode ? 'Exit Edit Mode (Editing Active - Press Enter to Save)' : 'Edit Seating Plan (Interactive Mode)'}
+              aria-label={isEditMode ? 'Exit Edit Mode' : 'Edit Seating Plan'}
+            >
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
               >
-                {availableSlotsForDate.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label ? `${s.label} · ${formatTimeRange12(s.start_time, s.end_time)}` : formatTimeRange12(s.start_time, s.end_time)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+                <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                <path d="M15 5l4 4" />
+              </svg>
+            </button>
 
-          {/* Right actions */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-            {/* Room Utilization Notification Button */}
+            {/* Room Utilization & Policy Notification / Alerts Button (Bell Icon) */}
             <div style={{ position: 'relative' }} ref={notificationRef}>
               <button
                 type="button"
@@ -1453,17 +1621,21 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                   position: 'relative',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  padding: '6px 12px',
+                  justifyContent: 'center',
+                  width: '38px',
+                  height: '38px',
+                  padding: 0,
+                  borderRadius: '6px',
                   borderColor: !hasSeenNotifications && unreadAlertsCount > 0 ? '#ef4444' : undefined,
                   backgroundColor: !hasSeenNotifications && unreadAlertsCount > 0 ? '#fef2f2' : undefined,
-                  color: !hasSeenNotifications && unreadAlertsCount > 0 ? '#b91c1c' : undefined,
+                  color: !hasSeenNotifications && unreadAlertsCount > 0 ? '#b91c1c' : '#475569',
                 }}
-                title="Room Utilization Alerts (< 50% capacity)"
+                title={unreadAlertsCount > 0 ? `${unreadAlertsCount} Alert(s)` : 'Alerts & Notifications'}
+                aria-label="Alerts"
               >
                 <svg
-                  width="16"
-                  height="16"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -1474,17 +1646,16 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                   <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
                   <path d="M13.73 21a2 2 0 0 1-3.46 0" />
                 </svg>
-                <span>Alerts</span>
                 {!hasSeenNotifications && unreadAlertsCount > 0 && (
                   <span
                     style={{
                       position: 'absolute',
-                      top: '-6px',
-                      right: '-6px',
+                      top: '-5px',
+                      right: '-5px',
                       backgroundColor: '#ef4444',
                       color: '#ffffff',
                       borderRadius: '9999px',
-                      fontSize: '0.72rem',
+                      fontSize: '0.7rem',
                       fontWeight: 700,
                       minWidth: '18px',
                       height: '18px',
@@ -1505,7 +1676,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                 <div
                   style={{
                     position: 'absolute',
-                    left: 0,
+                    right: 0,
                     top: 'calc(100% + 8px)',
                     width: '380px',
                     maxHeight: '440px',
@@ -1614,6 +1785,23 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                               <strong>{alert.seated}</strong> of <strong>{alert.capacity}</strong> seats occupied
                             </div>
 
+                            {alert.isTheoryInLab && (
+                              <div
+                                style={{
+                                  fontSize: '0.74rem',
+                                  color: '#991b1b',
+                                  background: '#fee2e2',
+                                  border: '1px solid #fecaca',
+                                  padding: '3px 8px',
+                                  borderRadius: '4px',
+                                  fontWeight: 600,
+                                  marginTop: '4px',
+                                }}
+                              >
+                                ⚠️ Theory Paper placed in Computer Lab (Hall Capacity Overflow)
+                              </div>
+                            )}
+
                             {/* Mini progress bar */}
                             <div
                               style={{
@@ -1663,7 +1851,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                                 }}
                                 title="Locate and highlight this room's seating sheet"
                               >
-                                {isChecked ? '✓ Checked' : 'Check Room'}
+                                {isChecked ? 'Checked' : 'Check Room'}
                               </button>
 
                               <button
@@ -1681,7 +1869,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                                 }}
                                 title="Dismiss this alert"
                               >
-                                ✕ Dismiss
+                                Dismiss
                               </button>
                             </div>
                           </div>
@@ -1692,55 +1880,147 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                 </div>
               )}
             </div>
+          </div>
+        </div>
 
-            {/* Edit Seating Plan Toggle Button */}
-            <button
-              type="button"
-              className={`btn ${isEditMode ? 'btn--primary' : 'btn--outline'}`}
-              onClick={() => {
-                if (isEditMode && hasChanges) {
-                  if (!window.confirm('You have unsaved changes. Discard them and exit edit mode?')) return;
-                  fetchPlan(selectedSlotId);
-                }
-                setIsEditMode(!isEditMode);
-                setSelectedSeat(null);
-                setHasChanges(false);
-              }}
-              disabled={isLoading || isPrintingAll || !plan}
-              title={isEditMode ? 'Exit edit mode' : 'Customize & adjust seating arrangement'}
-            >
-              {isEditMode ? 'Exit Edit Mode' : 'Edit Seating Plan'}
-            </button>
+        {/* Second Row: All filters and action buttons in ONE single row */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'nowrap',
+            gap: '1rem',
+          }}
+        >
+          {/* Left filters: Date and Time */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexShrink: 0 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--itms-text-muted)', whiteSpace: 'nowrap' }}>Exam Day &amp; Date:</span>
+              <select
+                className="form-control"
+                style={{ width: 'auto', fontWeight: 600, fontSize: '0.84rem', padding: '6px 10px' }}
+                value={selectedDate}
+                onChange={(e) => handleDateChange(e.target.value)}
+                title="Select examination day and date"
+              >
+                {distinctDates.map((d) => (
+                  <option key={d} value={d}>
+                    {dateOptionLabel(d)}
+                  </option>
+                ))}
+              </select>
+            </div>
 
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--itms-text-muted)', whiteSpace: 'nowrap' }}>Session:</span>
+              <select
+                className="form-control"
+                style={{ width: 'auto', fontWeight: 600, fontSize: '0.84rem', padding: '6px 10px' }}
+                value={selectedSlotId}
+                onChange={(e) => handleTimeChange(e.target.value)}
+                title="Select examination session slot"
+              >
+                {availableSlotsForDate.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label ? `${s.label} · ${formatTimeRange12(s.start_time, s.end_time)}` : formatTimeRange12(s.start_time, s.end_time)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Right actions: Recalculate, Export Excel, Print Seating Plans... */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexShrink: 0 }}>
             <button
               type="button"
               className="btn btn--outline"
               onClick={handleRegenerate}
               disabled={isLoading || !selectedSlotId || isPrintingAll}
               title="Recalculate allocations for this slot"
+              style={{ whiteSpace: 'nowrap' }}
             >
               {isLoading ? 'Recalculating...' : 'Recalculate'}
             </button>
 
-            <a
-              href={seatingService.getExcelExportUrl(selectedSlotId)}
-              className={`btn btn--outline ${!plan ? 'disabled' : ''}`}
-              download
-              style={{
-                pointerEvents: !plan ? 'none' : 'auto',
-                opacity: !plan ? 0.6 : 1,
-              }}
-              title="Download Excel spreadsheet for this slot"
-            >
-              Export Excel
-            </a>
+            <div ref={seatingExportRef} style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="btn btn--outline"
+                disabled={!plan}
+                onClick={() => setIsExportMenuOpen((prev) => !prev)}
+                title="Download seating arrangement in Excel or PDF"
+                style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                Export <span style={{ fontSize: '0.7rem' }}>&#9662;</span>
+              </button>
+
+              {isExportMenuOpen && plan && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 4px)',
+                    right: 0,
+                    minWidth: '175px',
+                    background: '#ffffff',
+                    border: '1px solid var(--itms-border, #cbd5e1)',
+                    borderRadius: '8px',
+                    boxShadow: '0 8px 20px rgba(15, 23, 42, 0.12)',
+                    padding: '0.3rem',
+                    zIndex: 60,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px',
+                  }}
+                >
+                  <a
+                    href={seatingService.getExcelExportUrl(selectedSlotId, 'current')}
+                    download
+                    onClick={() => setIsExportMenuOpen(false)}
+                    style={{
+                      display: 'block',
+                      padding: '0.45rem 0.7rem',
+                      borderRadius: '6px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      color: '#166534',
+                      textDecoration: 'none',
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = '#f0fdf4'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    Download Excel (.xlsx)
+                  </a>
+                  <a
+                    href={seatingService.getPdfExportUrl(selectedSlotId, 'current')}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setIsExportMenuOpen(false)}
+                    style={{
+                      display: 'block',
+                      padding: '0.45rem 0.7rem',
+                      borderRadius: '6px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      color: '#1e3a8a',
+                      textDecoration: 'none',
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = '#eff6ff'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    Download PDF (.pdf)
+                  </a>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
               className="btn btn--primary"
               onClick={() => setIsPrintModalOpen(true)}
               disabled={isPrintingAll || !plan}
-              title="Open print options popup"
+              title="Open print / PDF options popup"
+              style={{ whiteSpace: 'nowrap' }}
             >
               {isPrintingAll ? 'Preparing Print...' : 'Print Seating Plans...'}
             </button>
@@ -1755,7 +2035,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
             <div>
               <strong>Interactive Seating Editor Active:</strong>
               <span style={{ marginLeft: '6px', fontSize: '0.84rem' }}>
-                Click any student to select, then click another cell to move/swap. Use <em>"Transfer All to..."</em> on a room to merge trailing students into another room.
+                Click any student to select, then click another cell to move/swap. Press <strong>Enter ↵</strong> on keyboard to save changes. Use <em>"Transfer All to..."</em> on a room to merge trailing students into another room.
               </span>
             </div>
           </div>
@@ -1783,8 +2063,9 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                 background: '#16a34a',
                 borderColor: '#15803d',
               }}
+              title="Save changes (Press Enter on keyboard)"
             >
-              {isSaving ? 'Saving...' : 'Save Changes'}
+              {isSaving ? 'Saving...' : 'Save Changes (Enter ↵)'}
             </button>
             <button
               type="button"
@@ -1837,7 +2118,6 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
             gap: '0.5rem',
           }}
         >
-          <span>✓</span>
           <strong>{saveSuccessMsg}</strong>
         </div>
       )}
@@ -1888,14 +2168,14 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
         </div>
       )}
 
+
       {/* ECR Slot Incharge Status Banner (Imran's Note & PRD v3.0 NR-08/NR-13) */}
       {plan && plan.ecr_slot_incharge && !bulkPlans.length && (
         <div
           className="no-print"
           style={{
-            background: 'linear-gradient(135deg, #fef3c7 0%, #fffbeb 100%)',
-            border: '1px solid #fde68a',
-            borderLeft: '5px solid #d97706',
+            background: '#ffffff',
+            border: '1px solid var(--itms-border, #e2e8f0)',
             borderRadius: '8px',
             padding: '0.65rem 1rem',
             marginBottom: '1rem',
@@ -1904,192 +2184,26 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: '0.5rem',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+            boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <span style={{ fontSize: '1.25rem' }}>🛡️</span>
             <div>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                 Examination Control Room (ECR) Administration
               </div>
-              <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#78350f' }}>
-                Designated Slot Incharge: <span style={{ color: '#b45309' }}>{plan.ecr_slot_incharge}</span>
+              <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>
+                Designated Slot Incharge: {plan.ecr_slot_incharge}
               </div>
             </div>
           </div>
-          <div style={{ fontSize: '0.78rem', color: '#92400e', background: '#fde68a', padding: '3px 10px', borderRadius: '4px', fontWeight: 600 }}>
+          <div style={{ fontSize: '0.78rem', color: '#475569', background: '#f8fafc', border: '1px solid #e2e8f0', padding: '3px 10px', borderRadius: '4px', fontWeight: 600 }}>
             Session: {currentSlot ? `${currentSlot.date} • ${formatTimeRange12(currentSlot.start_time, currentSlot.end_time)}` : 'Active'}
           </div>
         </div>
       )}
 
-      {/* Cascading Location Quick Locator (Imran's Note: Timeslot -> Room -> Course -> Student) */}
-      {plan && plan.rooms && plan.rooms.length > 0 && !bulkPlans.length && (
-        <div
-          className="card-table-wrapper no-print"
-          style={{
-            padding: '0.9rem 1.15rem',
-            marginBottom: '1.15rem',
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
-            borderRadius: '8px',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: '0.6rem',
-              flexWrap: 'wrap',
-              gap: '0.5rem',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span style={{ fontSize: '1rem' }}>📍</span>
-              <strong style={{ fontSize: '0.88rem', color: 'var(--iiui-navy)' }}>
-                Cascading Location Selector (Automated Desk Finder)
-              </strong>
-            </div>
-            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-              Sequence: <strong>Timeslot</strong> &rarr; <strong>Room</strong> &rarr; <strong>Course</strong> &rarr; <strong>Student Desk</strong>
-            </span>
-          </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-              gap: '0.75rem',
-            }}
-          >
-            {/* 1. Timeslot */}
-            <div>
-              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>
-                1. Timeslot:
-              </label>
-              <select
-                className="form-control"
-                style={{ fontSize: '0.78rem', height: '32px', border: '1px solid #cbd5e1', borderRadius: '4px' }}
-                value={selectedSlotId}
-                onChange={(e) => {
-                  setSelectedSlotId(e.target.value);
-                  setLocatorRoomId('');
-                  setLocatorCourseCode('');
-                  setLocatorStudentRoll('');
-                }}
-              >
-                {slots.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.date} ({formatTimeRange12(s.start_time, s.end_time)})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 2. Room */}
-            <div>
-              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>
-                2. Room:
-              </label>
-              <select
-                className="form-control"
-                style={{ fontSize: '0.78rem', height: '32px', border: '1px solid #cbd5e1', borderRadius: '4px' }}
-                value={locatorRoomId}
-                onChange={(e) => {
-                  setLocatorRoomId(e.target.value);
-                  setLocatorCourseCode('');
-                  setLocatorStudentRoll('');
-                }}
-                disabled={!plan || !plan.rooms || plan.rooms.length === 0}
-              >
-                <option value="">-- Choose Room --</option>
-                {(plan?.rooms || [])
-                  .filter((r) => (r.seated || 0) > 0)
-                  .map((r) => (
-                    <option key={r.room_id} value={r.room_id}>
-                      {r.room_name} ({r.seated || 0} seated)
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            {/* 3. Course */}
-            <div>
-              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>
-                3. Course:
-              </label>
-              <select
-                className="form-control"
-                style={{ fontSize: '0.78rem', height: '32px', border: '1px solid #cbd5e1', borderRadius: '4px' }}
-                value={locatorCourseCode}
-                onChange={(e) => {
-                  setLocatorCourseCode(e.target.value);
-                  setLocatorStudentRoll('');
-                }}
-                disabled={!locatorRoomId}
-              >
-                <option value="">-- Choose Course --</option>
-                {locatorAvailableCourses.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.code} ({c.count} students)
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 4. Student */}
-            <div>
-              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>
-                4. Student:
-              </label>
-              <select
-                className="form-control"
-                style={{ fontSize: '0.78rem', height: '32px', border: '1px solid #cbd5e1', borderRadius: '4px' }}
-                value={locatorStudentRoll}
-                onChange={(e) => {
-                  const roll = e.target.value;
-                  setLocatorStudentRoll(roll);
-                  if (roll) handleLocateStudent(roll);
-                }}
-                disabled={!locatorCourseCode}
-              >
-                <option value="">-- Choose Student --</option>
-                {locatorAvailableStudents.map((st) => (
-                  <option key={st.roll} value={st.roll}>
-                    {st.roll} &bull; Col {st.colNo}, Row {st.rowNo}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {highlightedDesk && (
-            <div
-              style={{
-                marginTop: '0.65rem',
-                padding: '6px 12px',
-                background: '#fef08a',
-                border: '1px solid #eab308',
-                borderRadius: '6px',
-                fontSize: '0.82rem',
-                color: '#713f12',
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-              }}
-            >
-              <span>🎯 Desk Highlighted:</span>
-              <span>
-                Room <strong>{highlightedDesk.roomName}</strong> &bull; Column <strong>{highlightedDesk.colNo}</strong> &bull; Row <strong>{highlightedDesk.rowNo}</strong> (Roll: {highlightedDesk.roll})
-              </span>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Slot Venues & Staffing Directory (Executive Overview & Quick Navigation) */}
       {plan && plan.rooms && plan.rooms.length > 0 && !bulkPlans.length && (
@@ -2172,173 +2286,169 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
               </div>
             </div>
 
-          {isVenueDirectoryOpen && (
-            <div className="slot-venues-directory__body">
-              {venueViewMode === 'grid' ? (
-                <div className="slot-venues-grid">
-                  {filteredRooms.map((r) => {
-                    const currentSlotId = plan.slot_id || selectedSlotId;
-                    const rDuties = duties.filter(
-                      (d) =>
-                        d.slot_id === currentSlotId &&
-                        (d.room_id === r.room_id ||
-                          (d.room_name &&
-                            r.room_name &&
-                            d.room_name.trim().toLowerCase() === r.room_name.trim().toLowerCase()))
-                    );
-                    const isLab = /lab/i.test(r.room_name || '') || r.room_type === 'lab';
+            {isVenueDirectoryOpen && (
+              <div className="slot-venues-directory__body">
+                {venueViewMode === 'grid' ? (
+                  <div className="slot-venues-grid">
+                    {filteredRooms.map((r) => {
+                      const currentSlotId = plan.slot_id || selectedSlotId;
+                      const rDuties = duties.filter(
+                        (d) =>
+                          d.slot_id === currentSlotId &&
+                          (d.room_id === r.room_id ||
+                            (d.room_name &&
+                              r.room_name &&
+                              d.room_name.trim().toLowerCase() === r.room_name.trim().toLowerCase()))
+                      );
+                      const isLab = /lab/i.test(r.room_name || '') || r.room_type === 'lab';
 
-                    return (
-                      <a
-                        key={r.room_id}
-                        href={`#room-sheet-${r.room_id}`}
-                        className="slot-venue-card"
-                        title={`Click to jump to ${r.room_name} seating sheet`}
-                      >
-                        <div className="slot-venue-card__top">
-                          <div className="slot-venue-card__title-row">
-                            <span className="slot-venue-card__name">{r.room_name}</span>
-                            <span
-                              className={`slot-venue-card__type ${
-                                isLab ? 'slot-venue-card__type--lab' : 'slot-venue-card__type--hall'
-                              }`}
-                            >
-                              {isLab ? 'Computer Lab' : 'Hall'}
+                      return (
+                        <a
+                          key={r.room_id}
+                          href={`#room-sheet-${r.room_id}`}
+                          className="slot-venue-card"
+                          title={`Click to jump to ${r.room_name} seating sheet`}
+                        >
+                          <div className="slot-venue-card__top">
+                            <div className="slot-venue-card__title-row">
+                              <span className="slot-venue-card__name">{r.room_name}</span>
+                              <span
+                                className={`slot-venue-card__type ${isLab ? 'slot-venue-card__type--lab' : 'slot-venue-card__type--hall'
+                                  }`}
+                              >
+                                {isLab ? 'Computer Lab' : 'Hall'}
+                              </span>
+                            </div>
+                            <span className="slot-venue-card__seated">
+                              <strong>{r.seated || 0}</strong> seated
                             </span>
                           </div>
-                          <span className="slot-venue-card__seated">
-                            <strong>{r.seated || 0}</strong> seated
-                          </span>
-                        </div>
 
-                        <div className="slot-venue-card__staff-box">
-                          <div className="slot-venue-card__staff-heading">
-                            <span>Invigilator(s)</span>
-                          </div>
-                          <div className="slot-venue-card__staff-list">
-                            {rDuties.length > 0 ? (
-                              rDuties.map((d, dIdx) => (
-                                <div key={d.id || dIdx} className="slot-venue-card__staff-row">
-                                  <span className="slot-venue-card__staff-name" title={d.instructor}>
-                                    {d.instructor}
-                                  </span>
-                                  <span
-                                    className={`slot-venue-card__staff-role ${
-                                      d.duty_type === 'own_subject'
+                          <div className="slot-venue-card__staff-box">
+                            <div className="slot-venue-card__staff-heading">
+                              <span>Invigilator(s)</span>
+                            </div>
+                            <div className="slot-venue-card__staff-list">
+                              {rDuties.length > 0 ? (
+                                rDuties.map((d, dIdx) => (
+                                  <div key={d.id || dIdx} className="slot-venue-card__staff-row">
+                                    <span className="slot-venue-card__staff-name" title={d.instructor}>
+                                      {d.instructor}
+                                    </span>
+                                    <span
+                                      className={`slot-venue-card__staff-role ${d.duty_type === 'own_subject'
                                         ? 'slot-venue-card__staff-role--own'
                                         : 'slot-venue-card__staff-role--hall'
-                                    }`}
-                                  >
-                                    {d.duty_type === 'own_subject' ? 'Course Teacher' : 'Invigilator'}
-                                  </span>
-                                </div>
-                              ))
-                            ) : (
-                              <div className="slot-venue-card__staff-empty">
-                                <span>No invigilator assigned</span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="slot-venue-card__footer">
-                          <span>Jump to sheet &darr;</span>
-                        </div>
-                      </a>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="slot-venues-table-wrapper">
-                  <table className="slot-venues-table">
-                    <thead>
-                      <tr>
-                        <th>Venue Name</th>
-                        <th>Category</th>
-                        <th>Seated Count</th>
-                        <th>Assigned Invigilators &amp; Role</th>
-                        <th style={{ textAlign: 'right' }}>Quick Jump</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredRooms.map((r) => {
-                        const currentSlotId = plan.slot_id || selectedSlotId;
-                        const rDuties = duties.filter(
-                          (d) =>
-                            d.slot_id === currentSlotId &&
-                            (d.room_id === r.room_id ||
-                              (d.room_name &&
-                                r.room_name &&
-                                d.room_name.trim().toLowerCase() === r.room_name.trim().toLowerCase()))
-                        );
-                        const isLab = /lab/i.test(r.room_name || '') || r.room_type === 'lab';
-
-                        return (
-                          <tr key={r.room_id}>
-                            <td>
-                              <strong style={{ color: 'var(--iiui-navy)', fontSize: '0.88rem' }}>
-                                {r.room_name}
-                              </strong>
-                            </td>
-                            <td>
-                              <span
-                                className={`slot-venue-card__type ${
-                                  isLab ? 'slot-venue-card__type--lab' : 'slot-venue-card__type--hall'
-                                }`}
-                              >
-                                {isLab ? 'Computer Lab' : 'Exam Hall'}
-                              </span>
-                            </td>
-                            <td>
-                              <span className="slot-venue-card__seated">
-                                <strong>{r.seated || 0}</strong> seated
-                              </span>
-                            </td>
-                            <td>
-                              {rDuties.length > 0 ? (
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                                  {rDuties.map((d, dIdx) => (
-                                    <span
-                                      key={d.id || dIdx}
-                                      className="dcs-invig-pill"
-                                      style={{ fontSize: '0.74rem', padding: '2px 7px' }}
-                                    >
-                                      <strong>{d.instructor}</strong>
-                                      <span
-                                        className={`dcs-invig-type ${
-                                          d.duty_type === 'own_subject' ? 'dcs-invig-type--own' : 'dcs-invig-type--hall'
                                         }`}
-                                      >
-                                        {d.duty_type === 'own_subject' ? 'Course Teacher' : 'Invigilator'}
-                                      </span>
+                                    >
+                                      {d.duty_type === 'own_subject' ? 'Course Teacher' : 'Invigilator'}
                                     </span>
-                                  ))}
-                                </div>
+                                  </div>
+                                ))
                               ) : (
-                                <span style={{ color: '#b45309', fontSize: '0.76rem', fontStyle: 'italic' }}>
-                                  No invigilator assigned
-                                </span>
+                                <div className="slot-venue-card__staff-empty">
+                                  <span>No invigilator assigned</span>
+                                </div>
                               )}
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <a
-                                href={`#room-sheet-${r.room_id}`}
-                                className="btn btn--sm btn--outline"
-                                style={{ fontSize: '0.74rem', padding: '3px 8px' }}
-                              >
-                                Jump to Sheet &darr;
-                              </a>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+                            </div>
+                          </div>
+
+                          <div className="slot-venue-card__footer">
+                            <span>Jump to sheet &darr;</span>
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="slot-venues-table-wrapper">
+                    <table className="slot-venues-table">
+                      <thead>
+                        <tr>
+                          <th>Venue Name</th>
+                          <th>Category</th>
+                          <th>Seated Count</th>
+                          <th>Assigned Invigilators &amp; Role</th>
+                          <th style={{ textAlign: 'right' }}>Quick Jump</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredRooms.map((r) => {
+                          const currentSlotId = plan.slot_id || selectedSlotId;
+                          const rDuties = duties.filter(
+                            (d) =>
+                              d.slot_id === currentSlotId &&
+                              (d.room_id === r.room_id ||
+                                (d.room_name &&
+                                  r.room_name &&
+                                  d.room_name.trim().toLowerCase() === r.room_name.trim().toLowerCase()))
+                          );
+                          const isLab = /lab/i.test(r.room_name || '') || r.room_type === 'lab';
+
+                          return (
+                            <tr key={r.room_id}>
+                              <td>
+                                <strong style={{ color: 'var(--iiui-navy)', fontSize: '0.88rem' }}>
+                                  {r.room_name}
+                                </strong>
+                              </td>
+                              <td>
+                                <span
+                                  className={`slot-venue-card__type ${isLab ? 'slot-venue-card__type--lab' : 'slot-venue-card__type--hall'
+                                    }`}
+                                >
+                                  {isLab ? 'Computer Lab' : 'Exam Hall'}
+                                </span>
+                              </td>
+                              <td>
+                                <span className="slot-venue-card__seated">
+                                  <strong>{r.seated || 0}</strong> seated
+                                </span>
+                              </td>
+                              <td>
+                                {rDuties.length > 0 ? (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                    {rDuties.map((d, dIdx) => (
+                                      <span
+                                        key={d.id || dIdx}
+                                        className="dcs-invig-pill"
+                                        style={{ fontSize: '0.74rem', padding: '2px 7px' }}
+                                      >
+                                        <strong>{d.instructor}</strong>
+                                        <span
+                                          className={`dcs-invig-type ${d.duty_type === 'own_subject' ? 'dcs-invig-type--own' : 'dcs-invig-type--hall'
+                                            }`}
+                                        >
+                                          {d.duty_type === 'own_subject' ? 'Course Teacher' : 'Invigilator'}
+                                        </span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span style={{ color: '#b45309', fontSize: '0.76rem', fontStyle: 'italic' }}>
+                                    No invigilator assigned
+                                  </span>
+                                )}
+                              </td>
+                              <td style={{ textAlign: 'right' }}>
+                                <a
+                                  href={`#room-sheet-${r.room_id}`}
+                                  className="btn btn--sm btn--outline"
+                                  style={{ fontSize: '0.74rem', padding: '3px 8px' }}
+                                >
+                                  Jump to Sheet &darr;
+                                </a>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </>
       )}
 
@@ -2483,6 +2593,25 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
             >
               Cancel
             </button>
+            <a
+              href={seatingService.getExcelExportUrl(selectedSlotId, printScope, selectedDate)}
+              download
+              className="btn btn--outline"
+              onClick={() => setIsPrintModalOpen(false)}
+              style={{ textDecoration: 'none' }}
+            >
+              Download Excel
+            </a>
+            <a
+              href={seatingService.getPdfExportUrl(selectedSlotId, printScope, selectedDate)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn--outline"
+              onClick={() => setIsPrintModalOpen(false)}
+              style={{ textDecoration: 'none' }}
+            >
+              Download PDF
+            </a>
             <button
               type="button"
               className="btn btn--primary"

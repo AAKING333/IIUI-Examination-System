@@ -140,6 +140,31 @@ class SQLiteDatabase:
                     notes TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL DEFAULT ''
                 );
+                CREATE TABLE IF NOT EXISTS teachers (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    designation TEXT NOT NULL DEFAULT 'Lecturer',
+                    department TEXT NOT NULL DEFAULT 'Computer Science',
+                    email TEXT NOT NULL DEFAULT '',
+                    phone TEXT NOT NULL DEFAULT '',
+                    is_active INTEGER NOT NULL DEFAULT 1
+                );
+                CREATE TABLE IF NOT EXISTS ecr_shift_overrides (
+                    exam_date TEXT NOT NULL,
+                    shift TEXT NOT NULL CHECK(shift IN ('morning', 'evening')),
+                    instructor TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY(exam_date, shift)
+                );
+                CREATE TABLE IF NOT EXISTS faculty_unavailability (
+                    id TEXT PRIMARY KEY,
+                    instructor TEXT NOT NULL,
+                    exam_date TEXT NOT NULL,
+                    shift TEXT NOT NULL DEFAULT 'all' CHECK(shift IN ('all', 'morning', 'evening')),
+                    reason TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT '',
+                    UNIQUE(instructor, exam_date, shift)
+                );
             """)
             columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(umc_reports)")
@@ -522,6 +547,84 @@ class SQLiteDatabase:
             )
             return cursor.rowcount > 0
 
+    # ------------------------------------------------------------------
+    # Manual ECR Shift Overrides & Faculty Leave / Unavailability
+    # ------------------------------------------------------------------
+
+    def list_ecr_shift_overrides(self) -> List[Dict[str, Any]]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT exam_date, shift, instructor, updated_at "
+                "FROM ecr_shift_overrides ORDER BY exam_date, shift"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def upsert_ecr_shift_override(
+        self, exam_date: str, shift: str, instructor: str, timestamp: str,
+    ) -> Dict[str, Any]:
+        with self.connect() as connection:
+            connection.execute(
+                "INSERT INTO ecr_shift_overrides (exam_date, shift, instructor, updated_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(exam_date, shift) DO UPDATE SET "
+                "instructor = excluded.instructor, updated_at = excluded.updated_at",
+                (exam_date, shift, instructor, timestamp),
+            )
+            row = connection.execute(
+                "SELECT exam_date, shift, instructor, updated_at "
+                "FROM ecr_shift_overrides WHERE exam_date = ? AND shift = ?",
+                (exam_date, shift),
+            ).fetchone()
+        return dict(row)
+
+    def delete_ecr_shift_override(self, exam_date: str, shift: str) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM ecr_shift_overrides WHERE exam_date = ? AND shift = ?",
+                (exam_date, shift),
+            )
+            return cursor.rowcount > 0
+
+    def list_faculty_unavailability(self) -> List[Dict[str, Any]]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT id, instructor, exam_date, shift, reason, created_at "
+                "FROM faculty_unavailability ORDER BY exam_date, instructor, shift"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def upsert_faculty_unavailability(self, entry: Dict[str, Any]) -> Dict[str, Any]:
+        with self.connect() as connection:
+            connection.execute(
+                "INSERT INTO faculty_unavailability "
+                "(id, instructor, exam_date, shift, reason, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(instructor, exam_date, shift) DO UPDATE SET "
+                "reason = excluded.reason, created_at = excluded.created_at",
+                (
+                    entry["id"],
+                    entry["instructor"],
+                    entry["exam_date"],
+                    entry.get("shift", "all"),
+                    entry.get("reason", ""),
+                    entry["created_at"],
+                ),
+            )
+            row = connection.execute(
+                "SELECT id, instructor, exam_date, shift, reason, created_at "
+                "FROM faculty_unavailability WHERE instructor = ? AND exam_date = ? AND shift = ?",
+                (entry["instructor"], entry["exam_date"], entry.get("shift", "all")),
+            ).fetchone()
+        return dict(row)
+
+    def delete_faculty_unavailability(self, entry_id: str) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM faculty_unavailability WHERE id = ?",
+                (entry_id,),
+            )
+            return cursor.rowcount > 0
+
     def create_umc_report(self, report: Dict[str, Any], timestamp: str) -> Dict[str, Any]:
         with self.connect() as connection:
             cursor = connection.execute(
@@ -567,9 +670,14 @@ class SQLiteDatabase:
 
     def update_umc_report(self, report_id: int, values: Dict[str, Any], timestamp: str):
         allowed = {
+            "slot_id", "room_id", "roll_no", "course_code", "invigilator",
+            "details", "evidence", "signature_data",
             "student_statement", "invigilator_remarks", "instructor_comments", "status",
         }
-        updates = {key: value for key, value in values.items() if key in allowed and value is not None}
+        updates = {}
+        for key, value in values.items():
+            if key in allowed and value is not None:
+                updates[key] = json.dumps(value) if key == "evidence" else value
         if not updates:
             return self.get_umc_report(report_id)
         updates["updated_at"] = timestamp
@@ -609,6 +717,75 @@ class SQLiteDatabase:
                 (slot_id,),
             )
             return cursor.rowcount > 0
+
+    def list_teachers(self) -> List[Dict[str, Any]]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM teachers ORDER BY name ASC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_teacher(self, teacher_id: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM teachers WHERE id = ?", (teacher_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_teacher_by_name(self, name: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM teachers WHERE LOWER(name) = LOWER(?)", (name.strip(),)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_teacher(self, teacher: Dict[str, Any]) -> Dict[str, Any]:
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO teachers (id, name, designation, department, email, phone, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    designation = excluded.designation,
+                    department = excluded.department,
+                    email = excluded.email,
+                    phone = excluded.phone,
+                    is_active = excluded.is_active
+                """,
+                (
+                    teacher["id"],
+                    teacher["name"].strip(),
+                    teacher.get("designation", "Lecturer").strip(),
+                    teacher.get("department", "Computer Science").strip(),
+                    teacher.get("email", "").strip(),
+                    teacher.get("phone", "").strip(),
+                    1 if teacher.get("is_active", True) else 0,
+                ),
+            )
+        return self.get_teacher(teacher["id"])
+
+    def delete_teacher(self, teacher_id: str) -> bool:
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM teachers WHERE id = ?", (teacher_id,)
+            )
+            return cursor.rowcount > 0
+
+    def rename_teacher_references(self, old_name: str, new_name: str):
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE instructor_assignments SET instructor = ? WHERE instructor = ?",
+                (new_name, old_name),
+            )
+            connection.execute(
+                "UPDATE invigilation_duties SET instructor = ? WHERE instructor = ?",
+                (new_name, old_name),
+            )
+            connection.execute(
+                "UPDATE faculty_policy SET instructor_name = ? WHERE instructor_name = ?",
+                (new_name, old_name),
+            )
 
 
 database = SQLiteDatabase()
