@@ -595,6 +595,7 @@
 .itms-dash__statHeader svg {
   flex-shrink: 0;
   margin-top: 1px;
+  color: var(--iiui-green);
   opacity: 0.95;
 }
 
@@ -759,6 +760,10 @@
   .itms-dash__main {
     padding: 1.35rem 1.5rem 2.5rem;
   }
+
+  .itms-dash__statGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 960px) {
@@ -922,9 +927,26 @@
 }
 
 @media (max-width: 420px) {
-  .itms-dash__stats,
-  .itms-dash__statGrid {
+  .itms-dash__stats {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .itms-dash__statGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+
+  .itms-dash__statGrid .itms-dash__statCard {
+    min-height: 104px;
+    padding: 0.8rem 0.85rem 0.75rem;
+  }
+
+  .itms-dash__statGrid .itms-dash__statValue {
+    font-size: 1.4rem;
+  }
+
+  .itms-dash__statGrid .itms-dash__statHelp {
+    font-size: 0.67rem;
   }
 
   .itms-topbar__subTitle {

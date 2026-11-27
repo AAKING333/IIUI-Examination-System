@@ -1,418 +1,693 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Modal from '../components/Modal.jsx';
+import { extractErrorMessage } from '../services/apiClient.js';
+import { BookIcon, CalendarIcon, ShieldIcon, UsersIcon } from '../components/icons.jsx';
+
+const STATUS = {
+  ready: { label: 'Ready', icon: 'check', tip: 'Inputs available — this step is ready.' },
+  warn: { label: 'Needs input', icon: 'warn', tip: 'Some inputs are missing — open this step to complete it.' },
+  blocked: { label: 'Blocked', icon: 'blocked', tip: 'Blocked — resolve the steps above first.' },
+  loading: { label: 'Checking', icon: 'clock', tip: 'Reading the current duty roster…' },
+};
+
+function StatusIcon({ name }) {
+  if (name === 'check') {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3.4 8.4 6.6 11.6 12.6 4.6" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (name === 'warn') {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 2.1 14.4 13.3H1.6Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d="M8 6.2v3.1M8 11.6v.1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (name === 'blocked') {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="m4.3 4.3 7.4 7.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (name === 'lock') {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="3.4" y="7.1" width="9.2" height="6.6" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M5.7 7.1V5.3a2.3 2.3 0 0 1 4.6 0v1.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      </svg>
+    );
+  }
+  if (name === 'clock') {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M8 4.9V8l2 1.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (name === 'shield') {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 1.8 13.4 3.6v4.1c0 3.2-2.2 5.4-5.4 6.5-3.2-1.1-5.4-3.3-5.4-6.5V3.6Z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+        <path d="m5.6 7.8 1.6 1.6 3.2-3.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return null;
+}
+
+const stepStatus = (state) => {
+  const meta = STATUS[state] || STATUS.warn;
+  return (
+    <span className={`genpage__pill genpage__pill--${state}`} data-tip={meta.tip}>
+      <StatusIcon name={meta.icon} />
+      {meta.label}
+    </span>
+  );
+};
+
+const plural = (count, singular, pluralForm = `${singular}s`) => `${count} ${count === 1 ? singular : pluralForm}`;
 
 export default function Dashboard({
-  health,
-  studentsCount = 0,
-  coursesCount = 0,
-  roomsCount = 0,
-  slotsCount = 0,
-  datesheetCount = 0,
-  totalCapacity = 0,
+  rooms = [],
+  courses = [],
+  students = [],
+  teachers = [],
+  instructorAssignments = [],
+  slots = [],
+  datesheet = { datesheet: [], unplaced: [] },
+  onRefresh,
+  showBanner,
   onNavigate,
-  onGenerateDatesheet,
-  isGenerating,
+  onOpenSlots,
+  onShowUnplaced,
 }) {
-  const [execSummary, setExecSummary] = useState(null);
-  const [summaryTab, setSummaryTab] = useState('day'); // 'day' | 'week' | 'session'
-  const [isLoadingSummary, setIsLoadingSummary] = useState(false);
+  const [roster, setRoster] = useState(null);
+  const [isRunning, setIsRunning] = useState(false);
+  const [activeStage, setActiveStage] = useState('');
+  const [lastRun, setLastRun] = useState(null);
+  const [runError, setRunError] = useState('');
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+
+  const loadRoster = useCallback(async () => {
+    try {
+      const res = await fetch('/api/invigilation/roster');
+      if (!res.ok) return null;
+      const data = await res.json();
+      setRoster(data);
+      return data;
+    } catch {
+      return null;
+    }
+  }, []);
 
   useEffect(() => {
-    const fetchSummary = async () => {
-      setIsLoadingSummary(true);
-      try {
-        const res = await fetch('/api/system/executive-summary');
-        if (res.ok) {
-          const data = await res.json();
-          setExecSummary(data);
-        }
-      } catch {
-        // silent fallback
-      } finally {
-        setIsLoadingSummary(false);
-      }
-    };
-    fetchSummary();
-  }, [datesheetCount]);
+    loadRoster();
+  }, [loadRoster]);
 
-  const stats = [
-    { label: 'Registered Students', value: studentsCount, nav: 'students' },
-    { label: 'Academic Courses', value: coursesCount, nav: 'courses' },
-    { label: 'Exam Rooms', value: `${roomsCount} (${totalCapacity} seats/slot)`, nav: 'rooms' },
-    { label: 'Time Slots', value: slotsCount, nav: 'slots' },
-    { label: 'Scheduled Papers', value: datesheetCount > 0 ? `${datesheetCount} placed` : 'Pending', nav: 'datesheet' },
+  const activeTeachers = useMemo(
+    () => teachers.filter((teacher) => teacher?.is_active !== false && teacher?.is_active !== 0),
+    [teachers]
+  );
+  const papers = datesheet?.datesheet?.length || 0;
+  const examDays = useMemo(
+    () => new Set((datesheet?.datesheet || []).map((entry) => entry.date).filter(Boolean)).size,
+    [datesheet]
+  );
+  const slotDays = useMemo(() => new Set(slots.map((slot) => slot.date).filter(Boolean)).size, [slots]);
+  const duties = roster?.duties?.length || 0;
+  const roomsWithoutCapacity = useMemo(
+    () => rooms.filter((room) => Number(room.capacity || 0) <= 0),
+    [rooms]
+  );
+  const totalSeats = useMemo(
+    () => rooms.reduce((sum, room) => sum + (Number(room.capacity) || 0), 0),
+    [rooms]
+  );
+
+  const dataReady = courses.length > 0 && students.length > 0 && instructorAssignments.length > 0;
+  const slotsReady = slots.length > 0;
+  const datesheetInputsReady = slotsReady && courses.length > 0 && students.length > 0 && rooms.length > 0;
+
+  const missingData = useMemo(() => {
+    const missing = [];
+    if (!courses.length) missing.push('courses');
+    if (!students.length) missing.push('students');
+    if (!instructorAssignments.length) missing.push('course allocations');
+    return missing;
+  }, [courses.length, students.length, instructorAssignments.length]);
+
+  const dependencyNote = !slotsReady
+    ? 'Waiting on time slots.'
+    : !rooms.length
+      ? 'Waiting on examination rooms.'
+      : !courses.length || !students.length
+        ? 'Waiting on academic data.'
+        : '';
+
+  const steps = useMemo(() => {
+    const dataMeta = dataReady
+      ? `<b>${courses.length}</b> courses · <b>${students.length}</b> students · <b>${instructorAssignments.length}</b> allocations`
+      : `Missing ${missingData.join(', ')}.`;
+
+    const slotsMeta = slotsReady
+      ? `<b>${slots.length}</b> slots across <b>${slotDays}</b> exam days`
+      : 'No exam slots configured for this term.';
+
+    const datesheetMeta = !datesheetInputsReady
+      ? dependencyNote
+      : papers
+        ? `<b>${papers}</b> papers · <b>${examDays}</b> exam days`
+        : 'Not generated yet · created in this run.';
+
+    const seatingMeta = !datesheetInputsReady
+      ? dependencyNote
+      : roomsWithoutCapacity.length
+        ? `<b>${roomsWithoutCapacity.length}</b> rooms have no seat capacity set.`
+        : `<b>${rooms.length}</b> halls · <b>${totalSeats}</b> seats available`;
+
+    const facultyMeta = !datesheetInputsReady
+      ? dependencyNote
+      : roster === null
+        ? 'Reading the current duty roster…'
+        : duties
+          ? `<b>${duties}</b> duties currently assigned${activeTeachers.length ? ` · <b>${activeTeachers.length}</b> faculty` : ''}`
+          : activeTeachers.length
+            ? `<b>${activeTeachers.length}</b> faculty ready · duties are created with the datesheet`
+            : 'No active faculty available for invigilation.';
+
+    return [
+      {
+        id: 'data',
+        name: 'Academic data',
+        state: dataReady ? 'ready' : 'warn',
+        meta: dataMeta,
+        action: { label: 'Review data', view: 'students' },
+        blocker: !dataReady && {
+          title: 'Academic data',
+          text: `Add the missing ${missingData.join(', ')} before generating.`,
+          link: 'Open Students',
+          view: 'students',
+        },
+      },
+      {
+        id: 'slots',
+        name: 'Time slots',
+        state: slotsReady ? 'ready' : 'warn',
+        meta: slotsMeta,
+        action: slotsReady
+          ? { label: 'Edit slots', view: 'slots' }
+          : { label: 'Open Exam Slots', openSlots: true },
+        blocker: !slotsReady && {
+          title: 'Time slots',
+          text: 'Set a preset and exam dates for this term.',
+          link: 'Open Exam Slots',
+          openSlots: true,
+        },
+      },
+      {
+        id: 'datesheet',
+        name: 'Datesheet',
+        state: datesheetInputsReady ? 'ready' : 'blocked',
+        meta: datesheetMeta,
+        action: papers && datesheetInputsReady ? { label: 'Open datesheet', view: 'datesheet' } : null,
+        blockedLabel: dependencyNote ? 'Unlocks when dependencies are resolved' : 'Waiting on dependencies',
+      },
+      {
+        id: 'seating',
+        name: 'Seating plan',
+        state: !datesheetInputsReady ? 'blocked' : roomsWithoutCapacity.length ? 'warn' : 'ready',
+        meta: seatingMeta,
+        action:
+          datesheetInputsReady && roomsWithoutCapacity.length
+            ? { label: 'Add capacity', view: 'rooms' }
+            : datesheetInputsReady
+              ? { label: 'Open seating', view: 'seating' }
+              : null,
+        blocker:
+          datesheetInputsReady && roomsWithoutCapacity.length
+            ? {
+                title: 'Seating plan',
+                text: `${roomsWithoutCapacity.length} rooms still lack seat capacity.`,
+                link: 'Open Rooms',
+                view: 'rooms',
+              }
+            : null,
+        blockedLabel: 'Unlocks after the datesheet is ready',
+      },
+      {
+        id: 'invig',
+        name: 'Invigilation',
+        state: !datesheetInputsReady
+          ? 'blocked'
+          : roster === null
+            ? 'loading'
+            : activeTeachers.length || duties
+              ? 'ready'
+              : 'warn',
+        meta: facultyMeta,
+        action: { label: 'Review roster', view: 'invigilators' },
+        blocker:
+          datesheetInputsReady && roster !== null && !activeTeachers.length && !duties
+            ? {
+                title: 'Invigilation',
+                text: 'No active faculty are available for duty assignment.',
+                link: 'Open Faculty',
+                view: 'teachers',
+              }
+            : null,
+        blockedLabel: 'Unlocks after the datesheet is ready',
+      },
+    ];
+  }, [
+    activeTeachers.length,
+    courses.length,
+    dataReady,
+    datesheetInputsReady,
+    dependencyNote,
+    duties,
+    examDays,
+    instructorAssignments.length,
+    missingData,
+    papers,
+    rooms.length,
+    roomsWithoutCapacity.length,
+    roster,
+    slotDays,
+    slots.length,
+    slotsReady,
+    students.length,
+    totalSeats,
+  ]);
+
+  const blockers = steps.filter((step) => step.blocker);
+  const readyCount = steps.filter((step) => step.state === 'ready').length;
+  const allReady = readyCount === steps.length;
+  const isChecking = datesheetInputsReady && roster === null;
+  const overviewState = isRunning
+    ? 'running'
+    : lastRun
+      ? 'done'
+      : allReady
+        ? 'ready'
+        : 'waiting';
+
+  const overviewValue = isRunning
+    ? 'Generating examination plan'
+    : isChecking
+      ? 'Checking readiness'
+      : lastRun
+        ? 'Plan generated'
+        : allReady
+          ? 'All 5 steps ready'
+          : `${readyCount} of ${steps.length} steps ready`;
+
+  const overviewHint = isRunning
+    ? activeStage === 'invigilation'
+      ? 'Building the invigilation roster…'
+      : 'Scheduling papers and assigning rooms…'
+    : isChecking
+      ? 'Reading the current duty roster…'
+      : lastRun
+        ? `${lastRun.papers} papers · ${lastRun.duties} duties · ${lastRun.at.toLocaleString('en-GB', {
+            day: '2-digit',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          })}`
+        : allReady
+          ? 'Dependencies resolved. Generation can start.'
+          : `${blockers.length} ${blockers.length === 1 ? 'blocker' : 'blockers'} must be resolved first.`;
+
+  const triggerAction = (action) => {
+    if (!action || isRunning) return;
+    if (action.openSlots) onOpenSlots?.();
+    else if (action.view) onNavigate?.(action.view);
+  };
+
+  const runPlan = async () => {
+    setIsConfirmOpen(false);
+    setRunError('');
+    setIsRunning(true);
+    setActiveStage('datesheet');
+    try {
+      const res = await fetch('/api/datesheet/generate', { method: 'POST' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const detail = body?.detail;
+        if (detail && typeof detail === 'object' && Array.isArray(detail.unplaced)) {
+          onShowUnplaced?.({
+            message: detail.message || 'Some papers could not be placed in the current exam days.',
+            unplaced: detail.unplaced,
+            daysCount: detail.exam_days || slotDays,
+          });
+        }
+        const message = extractErrorMessage(body, 'Plan generation failed.');
+        setRunError(message);
+        showBanner?.(message, 'danger');
+        return;
+      }
+
+      const data = await res.json();
+      setActiveStage('invigilation');
+      const rosterData = await loadRoster();
+      const paperCount = data?.datesheet?.length || 0;
+      const dayCount = new Set((data?.datesheet || []).map((entry) => entry.date).filter(Boolean)).size;
+      const dutyCount = rosterData?.stats?.total_duties ?? rosterData?.duties?.length ?? 0;
+
+      await onRefresh?.();
+      setLastRun({
+        at: new Date(),
+        papers: paperCount,
+        days: dayCount,
+        duties: dutyCount,
+        halls: rooms.length,
+        seats: totalSeats,
+      });
+      showBanner?.(
+        `Plan generated: ${paperCount} papers placed and ${dutyCount} invigilation duties assigned.`,
+        'success'
+      );
+    } catch (err) {
+      const message = err?.message || 'Plan generation failed.';
+      setRunError(message);
+      showBanner?.(message, 'danger');
+    } finally {
+      setIsRunning(false);
+      setActiveStage('');
+    }
+  };
+
+  const requestRun = () => {
+    if (!allReady || isRunning) return;
+    if (papers > 0 || duties > 0) {
+      setIsConfirmOpen(true);
+      return;
+    }
+    runPlan();
+  };
+
+  const kpis = [
+    {
+      id: 'courses',
+      label: 'Courses',
+      value: courses.length,
+      hint: 'In the academic catalog',
+      icon: BookIcon,
+    },
+    {
+      id: 'students',
+      label: 'Students',
+      value: students.length,
+      hint: 'Registered for this term',
+      icon: UsersIcon,
+    },
+    {
+      id: 'papers',
+      label: 'Papers placed',
+      value: papers,
+      hint: papers ? `${plural(examDays, 'exam day')} scheduled` : 'Datesheet not generated',
+      icon: CalendarIcon,
+    },
+    {
+      id: 'duties',
+      label: 'Invigilation duties',
+      value: roster === null ? '—' : duties,
+      hint: roster === null
+        ? 'Reading the duty roster…'
+        : duties
+          ? 'Assigned on the duty roster'
+          : 'Assigned with the datesheet',
+      icon: ShieldIcon,
+    },
   ];
 
   return (
-    <div className="itms-dash__main">
-      <div className="itms-dash__pageHeader">
+    <div className="itms-dash__main genpage">
+      <div className="itms-dash__pageHeader no-print">
         <div>
-          <h1 className="itms-dash__pageTitle">Executive Examination Console</h1>
+          <h1 className="itms-dash__pageTitle">Examination Dashboard</h1>
           <p className="itms-dash__pageSub">
-            International Islamic University Islamabad &bull; Examination Operations &amp; Resource Allocation
+            Term status and readiness, with the whole plan generated from one place.
           </p>
-        </div>
-        <div className="toolbar__actions">
-          <button
-            type="button"
-            className="btn btn--primary"
-            onClick={onGenerateDatesheet}
-            disabled={isGenerating}
-          >
-            {isGenerating ? 'Generating Datesheet...' : 'Generate Datesheet'}
-          </button>
         </div>
       </div>
 
-      <section className="itms-dash__stats" aria-label="Key performance indicators">
-        {stats.map(({ label, value, nav }) => (
-          <article
-            key={label}
-            className="itms-dash__statCard"
-            style={{ cursor: 'pointer' }}
-            onClick={() => onNavigate(nav)}
-            title={`View ${label}`}
-          >
-            <div className="itms-dash__statBody">
-              <span className="itms-dash__statLabel">{label}</span>
-              <span className="itms-dash__statValue">{value}</span>
+      {runError && (
+        <div className="genpage__alert" role="alert">
+          <StatusIcon name="blocked" />
+          <div>
+            <strong>Plan generation stopped.</strong> {runError}
+          </div>
+          <button type="button" className="genpage__link" onClick={onOpenSlots}>
+            Open Exam Slots
+          </button>
+        </div>
+      )}
+
+      <section className="itms-dash__statGrid" aria-label="Term totals">
+        {kpis.map(({ id, label, value, hint, icon: Icon }) => (
+          <article className="itms-dash__statCard" key={id}>
+            <div className="itms-dash__statHeader">
+              <div className="itms-dash__statBody">
+                <span className="itms-dash__statLabel">{label}</span>
+                <span className="itms-dash__statValue">{value}</span>
+              </div>
+              <Icon size={20} strokeWidth={1.7} aria-hidden="true" />
             </div>
+            <div className="itms-dash__statHelp">{hint}</div>
           </article>
         ))}
       </section>
 
-      {/* Executive Examination Summary & ECR Console (Imran's Note & PRD v3.0) */}
-      <section className="itms-dash__panel" style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '1.25rem' }}>
-        <div className="itms-dash__panelHead" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
-          <div>
-            <h2 className="itms-dash__panelTitle" style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
-              <span>📊</span>
-              <span>Executive Examination Summary &amp; ECR Console</span>
-            </h2>
-            <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
-              Whole-exam analytics, daily candidate turnout, duty teacher allocation, UMC cheating monitoring, and ECR slot incharge roster.
-            </p>
-          </div>
+      <div className="genpage__layout">
+        <div>
+          <section className="genpage__overview" data-state={overviewState} aria-live="polite">
+            <div>
+              <div className="genpage__eyebrow">{lastRun ? 'Status' : 'Readiness'}</div>
+              <div className="genpage__value">{overviewValue}</div>
+              <div className="genpage__hint">{overviewHint}</div>
+              <div className="genpage__progress" role="img" aria-label={steps.map((step) => `${step.name}: ${step.state}`).join('. ')}>
+                {steps.map((step) => (
+                  <span
+                    key={step.id}
+                    className={`genpage__seg genpage__seg--${lastRun ? 'done' : step.state}`}
+                    data-tip={`${step.name} — ${lastRun ? 'generated' : STATUS[step.state]?.label}`}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="genpage__cta">
+              <button
+                type="button"
+                className={`btn ${isRunning ? 'btn--outline' : 'btn--primary'}`}
+                onClick={requestRun}
+                disabled={!allReady || isRunning}
+                data-tip={
+                  isChecking
+                    ? 'Checking the current duty roster'
+                    : allReady
+                      ? 'Builds the datesheet, seating and invigilation roster in one pass'
+                      : 'Resolve the blockers below to enable generation'
+                }
+              >
+                {isRunning ? 'Generating…' : lastRun ? 'Regenerate all' : 'Generate all'}
+              </button>
+            </div>
+          </section>
 
-          {/* Tab Selector */}
-          <div style={{ display: 'flex', gap: '4px', background: '#f1f5f9', padding: '3px', borderRadius: '6px' }}>
-            <button
-              type="button"
-              className={`btn btn--sm ${summaryTab === 'day' ? 'btn--primary' : 'btn--ghost'}`}
-              onClick={() => setSummaryTab('day')}
-              style={{ fontSize: '0.78rem', padding: '4px 10px', height: '28px' }}
-            >
-              Day-wise Summary
-            </button>
-            <button
-              type="button"
-              className={`btn btn--sm ${summaryTab === 'week' ? 'btn--primary' : 'btn--ghost'}`}
-              onClick={() => setSummaryTab('week')}
-              style={{ fontSize: '0.78rem', padding: '4px 10px', height: '28px' }}
-            >
-              Week-wise Summary
-            </button>
-            <button
-              type="button"
-              className={`btn btn--sm ${summaryTab === 'session' ? 'btn--primary' : 'btn--ghost'}`}
-              onClick={() => setSummaryTab('session')}
-              style={{ fontSize: '0.78rem', padding: '4px 10px', height: '28px' }}
-            >
-              Session-wise Summary
-            </button>
-          </div>
+          <ol className="genpage__flow" aria-label="Generation steps">
+            {steps.map((step, index) => (
+              <li className="genpage__item" key={step.id} data-state={step.state}>
+                <div className="genpage__rail">
+                  <span className="genpage__node" aria-hidden="true">{index + 1}</span>
+                </div>
+                <div className={`genpage__stepCard${step.state === 'blocked' ? ' genpage__stepCard--blocked' : ''}`}>
+                  <div className="genpage__stepBody">
+                    <div className="genpage__stepRow">
+                      <span className="genpage__stepName">{step.name}</span>
+                      {stepStatus(step.state)}
+                    </div>
+                    <div
+                      className="genpage__stepMeta"
+                      dangerouslySetInnerHTML={{ __html: step.meta }}
+                    />
+                  </div>
+                  <div className="genpage__stepAction">
+                    {step.action ? (
+                      <button
+                        type="button"
+                        className={`btn btn--outline genpage__act${step.id === 'slots' && !slotsReady ? ' genpage__act--accent' : ''}`}
+                        onClick={() => triggerAction(step.action)}
+                        disabled={isRunning}
+                      >
+                        {step.action.label}
+                      </button>
+                    ) : step.state === 'blocked' ? (
+                      <span className="genpage__locked">
+                        <StatusIcon name="lock" />
+                        {step.blockedLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+
+          {lastRun && (
+            <section className="genpage__results" aria-live="polite" aria-label="Generation results">
+              <div className="genpage__resultsHead">
+                <h2>Generation results</h2>
+                <span>
+                  {lastRun.at.toLocaleString('en-GB', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+
+              <div className="genpage__result">
+                <span className="genpage__resultCheck"><StatusIcon name="check" /></span>
+                <div>
+                  <div className="genpage__resultName">Datesheet</div>
+                  <div className="genpage__resultOut">
+                    {plural(lastRun.papers, 'paper')} placed · {plural(lastRun.days, 'exam day')}
+                  </div>
+                </div>
+                <button type="button" className="btn btn--outline genpage__act" onClick={() => onNavigate?.('datesheet')}>
+                  Open
+                </button>
+              </div>
+
+              <div className="genpage__result">
+                <span className="genpage__resultCheck"><StatusIcon name="check" /></span>
+                <div>
+                  <div className="genpage__resultName">Seating plan</div>
+                  <div className="genpage__resultOut">
+                    Built from this datesheet · {plural(lastRun.halls, 'hall')} · {lastRun.seats} seats
+                  </div>
+                </div>
+                <button type="button" className="btn btn--outline genpage__act" onClick={() => onNavigate?.('seating')}>
+                  Open
+                </button>
+              </div>
+
+              <div className="genpage__result">
+                <span className="genpage__resultCheck"><StatusIcon name="check" /></span>
+                <div>
+                  <div className="genpage__resultName">Invigilation</div>
+                  <div className="genpage__resultOut">
+                    {plural(lastRun.duties, 'duty', 'duties')} assigned
+                    {activeTeachers.length ? ` · ${plural(activeTeachers.length, 'faculty member')}` : ''}
+                  </div>
+                </div>
+                <button type="button" className="btn btn--outline genpage__act" onClick={() => onNavigate?.('invigilators')}>
+                  Open
+                </button>
+              </div>
+            </section>
+          )}
+
+          <p className="genpage__foot">
+            Regenerating replaces the current datesheet and reassigns invigilation duties.
+          </p>
         </div>
 
-        {/* Executive KPI Micro-Cards */}
-        {execSummary?.whole_exam && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' }}>
-            <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '0.75rem 1rem' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#166534', textTransform: 'uppercase' }}>Total Candidates</div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#14532d', marginTop: '2px' }}>
-                {(execSummary.whole_exam.total_candidates || 0).toLocaleString()}
-              </div>
+        <aside className="genpage__side">
+          <section className="genpage__panel">
+            <div className="genpage__panelHead">
+              <h2>Dependencies</h2>
+              <span className={`genpage__count${blockers.length === 0 ? ' genpage__count--zero' : ''}`}>
+                {blockers.length}
+              </span>
             </div>
-            <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '0.75rem 1rem' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#1e40af', textTransform: 'uppercase' }}>Papers Placed</div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#1e3a8a', marginTop: '2px' }}>
-                {execSummary.whole_exam.total_papers || 0}
-              </div>
+            <div className="genpage__blockers">
+              {isChecking ? (
+                <div className="genpage__clear genpage__clear--muted">
+                  <StatusIcon name="clock" />
+                  Reading the current duty roster…
+                </div>
+              ) : blockers.length === 0 ? (
+                <div className="genpage__clear">
+                  <StatusIcon name="check" />
+                  No blockers. Ready to generate.
+                </div>
+              ) : (
+                blockers.map((step) => (
+                  <div className="genpage__blocker" key={step.id}>
+                    <span className="genpage__blockerIcon"><StatusIcon name="warn" /></span>
+                    <div className="genpage__blockerText">
+                      <b>{step.blocker.title}:</b> {step.blocker.text}
+                      <br />
+                      <button
+                        type="button"
+                        className="genpage__link"
+                        onClick={() => triggerAction(step.blocker)}
+                        disabled={isRunning}
+                      >
+                        {step.blocker.link} →
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
-            <div style={{ background: '#fdf4ff', border: '1px solid #f5d0fe', borderRadius: '8px', padding: '0.75rem 1rem' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#86198f', textTransform: 'uppercase' }}>Duty Teachers</div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#701a75', marginTop: '2px' }}>
-                {execSummary.whole_exam.total_duty_teachers || 0}
-              </div>
-            </div>
-            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '0.75rem 1rem' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#991b1b', textTransform: 'uppercase' }}>UMC Cheating Cases</div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#7f1d1d', marginTop: '2px' }}>
-                {execSummary.whole_exam.total_umc_cases || 0}
-              </div>
-            </div>
-            <div style={{ background: '#fefce8', border: '1px solid #fef08a', borderRadius: '8px', padding: '0.75rem 1rem' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#854d0e', textTransform: 'uppercase' }}>ECR Incharges</div>
-              <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#713f12', marginTop: '4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={execSummary.whole_exam.unique_ecr_incharges?.join(', ') || ''}>
-                {execSummary.whole_exam.unique_ecr_incharges?.join(', ') || 'Tariq Sadad, Jibran, Musharraf'}
-              </div>
-            </div>
-          </div>
-        )}
+          </section>
 
-        {/* Tab Content Tables */}
-        {isLoadingSummary ? (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>Loading executive summary...</div>
-        ) : !execSummary ? (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>Generate datesheet to display executive metrics.</div>
-        ) : (
-          <div className="table-responsive" style={{ maxHeight: '380px', overflowY: 'auto' }}>
-            {summaryTab === 'day' && (
-              <table className="data-table" style={{ width: '100%', fontSize: '0.82rem', textAlign: 'center' }}>
-                <thead>
-                  <tr style={{ background: '#f8fafc' }}>
-                    <th style={{ textAlign: 'center', width: '8%' }}>Day</th>
-                    <th style={{ textAlign: 'left', width: '18%' }}>Exam Date</th>
-                    <th style={{ textAlign: 'center', width: '16%' }}>Candidates Appearing</th>
-                    <th style={{ textAlign: 'center', width: '14%' }}>Papers Placed</th>
-                    <th style={{ textAlign: 'center', width: '15%' }}>Duty Teachers</th>
-                    <th style={{ textAlign: 'center', width: '11%' }}>UMC Cases</th>
-                    <th style={{ textAlign: 'left', width: '18%' }}>ECR Slot Incharge</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(execSummary.day_wise || []).map((d) => (
-                    <tr key={d.date}>
-                      <td style={{ fontWeight: 700 }}>Day {d.day_idx}</td>
-                      <td style={{ textAlign: 'left', fontWeight: 600 }}>
-                        {d.date} <span style={{ color: '#64748b', fontSize: '0.75rem' }}>({d.day_name})</span>
-                      </td>
-                      <td style={{ fontWeight: 700, color: '#166534' }}>
-                        {(d.candidates || 0).toLocaleString()}
-                      </td>
-                      <td style={{ fontWeight: 600 }}>{d.papers || 0}</td>
-                      <td style={{ fontWeight: 600 }}>{d.duty_teachers || 0}</td>
-                      <td style={{ fontWeight: 700, color: d.umc_cases > 0 ? '#dc2626' : '#64748b' }}>
-                        {d.umc_cases || 0}
-                      </td>
-                      <td style={{ textAlign: 'left', fontWeight: 600, color: '#92400e' }}>
-                        <span style={{ background: '#fef3c7', padding: '2px 8px', borderRadius: '4px', border: '1px solid #fde68a', fontSize: '0.75rem' }}>
-                          🛡️ {d.ecr_incharge || 'Assigned'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+          <section className="genpage__panel">
+            <div className="genpage__panelHead">
+              <h2>Run order</h2>
+            </div>
+            <ol className="genpage__order">
+              {steps.map((step, index) => (
+                <li key={step.id}>
+                  <span className="genpage__orderNum" aria-hidden="true">{index + 1}</span>
+                  <span>{step.name}</span>
+                  <span className={`genpage__orderDot genpage__orderDot--${lastRun ? 'ready' : step.state}`} aria-hidden="true" />
+                </li>
+              ))}
+            </ol>
+          </section>
 
-            {summaryTab === 'week' && (
-              <table className="data-table" style={{ width: '100%', fontSize: '0.82rem', textAlign: 'center' }}>
-                <thead>
-                  <tr style={{ background: '#f8fafc' }}>
-                    <th style={{ textAlign: 'center', width: '12%' }}>Week</th>
-                    <th style={{ textAlign: 'left', width: '32%' }}>Exam Dates Span</th>
-                    <th style={{ textAlign: 'center', width: '18%' }}>Candidates Appearing</th>
-                    <th style={{ textAlign: 'center', width: '14%' }}>Papers Placed</th>
-                    <th style={{ textAlign: 'center', width: '14%' }}>Duty Teachers</th>
-                    <th style={{ textAlign: 'center', width: '10%' }}>UMC Cases</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(execSummary.week_wise || []).map((w) => (
-                    <tr key={w.week}>
-                      <td style={{ fontWeight: 700 }}>Week {w.week}</td>
-                      <td style={{ textAlign: 'left', fontWeight: 600 }}>
-                        {w.dates?.join(', ') || '—'}
-                      </td>
-                      <td style={{ fontWeight: 700, color: '#166534' }}>
-                        {(w.candidates || 0).toLocaleString()}
-                      </td>
-                      <td style={{ fontWeight: 600 }}>{w.papers || 0}</td>
-                      <td style={{ fontWeight: 600 }}>{w.duty_teachers || 0}</td>
-                      <td style={{ fontWeight: 700, color: w.umc_cases > 0 ? '#dc2626' : '#64748b' }}>
-                        {w.umc_cases || 0}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+          <section className="genpage__panel genpage__safe">
+            <StatusIcon name="shield" />
+            <span>Existing data is not edited. Only the datesheet and its derived duty roster are replaced.</span>
+          </section>
+        </aside>
+      </div>
 
-            {summaryTab === 'session' && (
-              <table className="data-table" style={{ width: '100%', fontSize: '0.82rem', textAlign: 'center' }}>
-                <thead>
-                  <tr style={{ background: '#f8fafc' }}>
-                    <th style={{ textAlign: 'center', width: '10%' }}>Slot</th>
-                    <th style={{ textAlign: 'left', width: '22%' }}>Date &amp; Time</th>
-                    <th style={{ textAlign: 'center', width: '12%' }}>Session Band</th>
-                    <th style={{ textAlign: 'center', width: '15%' }}>Candidates</th>
-                    <th style={{ textAlign: 'center', width: '10%' }}>Papers</th>
-                    <th style={{ textAlign: 'center', width: '11%' }}>Invigilators</th>
-                    <th style={{ textAlign: 'center', width: '8%' }}>UMC</th>
-                    <th style={{ textAlign: 'left', width: '12%' }}>ECR Incharge</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(execSummary.session_wise || []).map((s) => (
-                    <tr key={s.slot_id}>
-                      <td style={{ fontWeight: 700 }}>{s.slot_id}</td>
-                      <td style={{ textAlign: 'left', fontWeight: 600 }}>
-                        {s.date} <span style={{ color: '#475569', fontSize: '0.74rem' }}>({s.time_str})</span>
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span
-                          style={{
-                            background: s.session_type === 'Morning' ? '#fffbeb' : '#f5f3ff',
-                            color: s.session_type === 'Morning' ? '#92400e' : '#5b21b6',
-                            border: `1px solid ${s.session_type === 'Morning' ? '#fde68a' : '#ddd6fe'}`,
-                            padding: '2px 8px',
-                            borderRadius: '4px',
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {s.session_type === 'Morning' ? '☀️ Morning' : '🌙 Evening'}
-                        </span>
-                      </td>
-                      <td style={{ fontWeight: 700, color: '#166534' }}>
-                        {(s.candidates || 0).toLocaleString()}
-                      </td>
-                      <td style={{ fontWeight: 600 }}>{s.papers || 0}</td>
-                      <td style={{ fontWeight: 600 }}>{s.duty_teachers || 0}</td>
-                      <td style={{ fontWeight: 700, color: s.umc_cases > 0 ? '#dc2626' : '#64748b' }}>
-                        {s.umc_cases || 0}
-                      </td>
-                      <td style={{ textAlign: 'left', fontWeight: 600, color: '#92400e' }}>
-                        <span style={{ background: '#fef3c7', padding: '2px 6px', borderRadius: '4px', fontSize: '0.72rem' }}>
-                          🛡️ {s.ecr_incharge || 'Assigned'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        )}
-      </section>
-
-      <section className="itms-dash__panel">
-        <div className="itms-dash__panelHead">
-          <h2 className="itms-dash__panelTitle">System Status &amp; Policy Compliance</h2>
-          <span className="itms-dash__verifiedChip">
-            DCS EXAM CONTROLLER
-          </span>
-        </div>
-        <p className="itms-dash__panelText">
-          Automated timetable and room allocation algorithms adhere to the{' '}
-          <strong>IIUI Repeater Examination Rule (v2)</strong>:
+      <Modal
+        isOpen={isConfirmOpen}
+        title="Regenerate examination plan"
+        onClose={() => setIsConfirmOpen(false)}
+        busy={isRunning}
+        footer={
+          <>
+            <button type="button" className="btn btn--outline" onClick={() => setIsConfirmOpen(false)} disabled={isRunning}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn--primary" onClick={runPlan} disabled={isRunning}>
+              Generate plan
+            </button>
+          </>
+        }
+      >
+        <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--itms-text)' }}>
+          The current datesheet will be replaced and invigilation duties reassigned.
         </p>
-        <ul style={{ fontSize: '0.86rem', color: 'var(--itms-text-secondary)', lineHeight: '1.7', margin: '0.6rem 0 1rem 1.25rem' }}>
-          <li>
-            <strong>Single Slot Integrity:</strong> A student is never scheduled for two papers in the same time slot.
-          </li>
-          <li>
-            <strong>Regular Paper Quota:</strong> At most 1 REGULAR paper per student per calendar day.
-          </li>
-          <li>
-            <strong>Daily Limit:</strong> At most 2 papers total per day (1 regular + 1 repeater paper in different sessions).
-          </li>
-          <li>
-            <strong>Room Seating Alternation:</strong> Adjacent columns in an examination hall never host the same paper (column rotation enforcement).
-          </li>
-        </ul>
-      </section>
-
-      <section className="itms-dash__panel">
-        <h2 className="itms-dash__panelTitle" style={{ marginBottom: '1rem' }}>
-          Administrative Workflow (Standard Operating Sequence)
-        </h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
-          <div
-            className="card-table-wrapper"
-            style={{ padding: '1.15rem', cursor: 'pointer', margin: 0 }}
-            onClick={() => onNavigate('rooms')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--iiui-navy)' }}>1. Rooms &amp; Capacity</span>
-              <span style={{ color: 'var(--iiui-green)', fontWeight: 700 }}>&rarr;</span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
-              Configure hall dimensions (rows &times; cols) and verify total seat capacity.
-            </p>
-          </div>
-
-          <div
-            className="card-table-wrapper"
-            style={{ padding: '1.15rem', cursor: 'pointer', margin: 0 }}
-            onClick={() => onNavigate('slots')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--iiui-navy)' }}>2. Time Slots</span>
-              <span style={{ color: 'var(--iiui-green)', fontWeight: 700 }}>&rarr;</span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
-              Review or add exam dates and official IIUI midterm session timings.
-            </p>
-          </div>
-
-          <div
-            className="card-table-wrapper"
-            style={{ padding: '1.15rem', cursor: 'pointer', margin: 0 }}
-            onClick={() => onNavigate('students')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--iiui-navy)' }}>3. Students &amp; Enrolments</span>
-              <span style={{ color: 'var(--iiui-green)', fontWeight: 700 }}>&rarr;</span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
-              Manage student cohorts, enroll in courses, and designate regular or repeater papers.
-            </p>
-          </div>
-
-          <div
-            className="card-table-wrapper"
-            style={{ padding: '1.15rem', cursor: 'pointer', margin: 0 }}
-            onClick={() => onNavigate('datesheet')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--iiui-navy)' }}>4. Datesheet Engine</span>
-              <span style={{ color: 'var(--iiui-green)', fontWeight: 700 }}>&rarr;</span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
-              Execute collision-free datesheet generation and export formatted IIUI Excel.
-            </p>
-          </div>
-
-          <div
-            className="card-table-wrapper"
-            style={{ padding: '1.15rem', cursor: 'pointer', margin: 0 }}
-            onClick={() => onNavigate('seating')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--iiui-navy)' }}>5. Seating Plan Matrix</span>
-              <span style={{ color: 'var(--iiui-green)', fontWeight: 700 }}>&rarr;</span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
-              View room grids or official DCS seating sheets with column alternation audit.
-            </p>
-          </div>
-
-          <div
-            className="card-table-wrapper"
-            style={{ padding: '1.15rem', cursor: 'pointer', margin: 0 }}
-            onClick={() => onNavigate('verification')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--iiui-navy)' }}>6. Exam Allocations</span>
-              <span style={{ color: 'var(--iiui-green)', fontWeight: 700 }}>&rarr;</span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
-              Administrative verification of student allocated rooms and seats across sessions.
-            </p>
-          </div>
-        </div>
-      </section>
+        <p style={{ marginTop: '0.5rem', fontSize: '0.82rem', color: 'var(--itms-danger)' }}>
+          Unsaved seating adjustments on the current plan will be cleared.
+        </p>
+      </Modal>
     </div>
   );
 }
-

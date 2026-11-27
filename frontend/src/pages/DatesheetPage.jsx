@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { formatTimeRange12 } from '../utils/timeFormat.js';
+import { SearchIcon } from '../components/icons.jsx';
 
 export default function DatesheetPage({
   datesheet = { datesheet: [], unplaced: [] },
@@ -428,10 +429,10 @@ export default function DatesheetPage({
             <button
               type="button"
               className="btn btn--sm btn--danger"
-              style={{ fontWeight: 700 }}
+              style={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
               onClick={() => onOpenUnplacedDetails?.(generationError)}
             >
-              🔍 View Unscheduled Details ({generationError.unplaced.length})
+              <SearchIcon size={14} /> View Unscheduled Details ({generationError.unplaced.length})
             </button>
           )}
         </div>
@@ -550,6 +551,19 @@ export default function DatesheetPage({
                     const k = session.courses.length;
                     return (
                       <React.Fragment key={`${dayGroup.date}-${session.slot_id}-${sIdx}`}>
+                        {sIdx > 0 && (
+                          <tr
+                            className={`datesheet-session-band-row ${
+                              session.is_morning
+                                ? 'datesheet-session-band-row--morning'
+                                : 'datesheet-session-band-row--evening'
+                            }`}
+                          >
+                            <td colSpan={7}>
+                              {session.is_morning ? 'Morning Session' : 'Evening Session'} · {session.time_str}
+                            </td>
+                          </tr>
+                        )}
                         {session.courses.map((c, cIdx) => (
                           <tr key={`${session.slot_id}-${c.course_code}-${cIdx}`} className="datesheet-row">
                             {/* Col 1: Date (Day) / Time Slot (Morning vs Evening Bands) */}
@@ -680,11 +694,6 @@ export default function DatesheetPage({
                             )}
                           </tr>
                         ))}
-
-                        {/* Blank separator row between sessions (Matches Reference Rows 9, 12, 16) */}
-                        <tr className="datesheet-session-spacer-row">
-                          <td colSpan={7} />
-                        </tr>
                       </React.Fragment>
                     );
                   })}

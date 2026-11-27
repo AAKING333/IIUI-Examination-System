@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import Modal from '../components/Modal.jsx';
 import { seatingService } from '../services/index.js';
 import { formatTime12, formatTimeRange12 } from '../utils/timeFormat.js';
+import { AlertIcon, SearchIcon, CloseIcon } from '../components/icons.jsx';
 
 const getCleanTeacher = (inst) => {
   if (!inst) return '';
@@ -129,10 +130,10 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Cascading Quick-Locator (Imran's Note: Timeslot -> Room -> Course -> Student)
-  const [locatorRoomId, setLocatorRoomId] = useState('');
-  const [locatorCourseCode, setLocatorCourseCode] = useState('');
-  const [locatorStudentRoll, setLocatorStudentRoll] = useState('');
+  // Student finder (roll no, name, batch or section) and roll-slip preview
+  const [findQuery, setFindQuery] = useState('');
+  const [isFindOpen, setIsFindOpen] = useState(false);
+  const [slipModal, setSlipModal] = useState(null); // { roll, loading, data, error }
   const [highlightedDesk, setHighlightedDesk] = useState(null); // { roomId, roomName, colIdx, colNo, rowIdx, rowNo, roll }
 
   // Interactive Editing State
@@ -293,57 +294,85 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
 
   const unreadAlertsCount = visibleAlerts.length;
 
-  // Reset alert seen/dismissed states when slot changes
+  // Reset alert and finder states when slot changes
   useEffect(() => {
     setHasSeenNotifications(false);
     setCheckedAlerts({});
     setDismissedAlerts({});
     setIsNotificationOpen(false);
-    setLocatorRoomId('');
-    setLocatorCourseCode('');
-    setLocatorStudentRoll('');
+    setFindQuery('');
+    setIsFindOpen(false);
     setHighlightedDesk(null);
   }, [selectedSlotId]);
 
-  // Cascading quick locator course & student options (Imran's Note)
-  const locatorAvailableCourses = useMemo(() => {
-    if (!plan || !locatorRoomId) return [];
-    const room = (plan.rooms || []).find((r) => r.room_id === locatorRoomId);
-    if (!room || !room.seating_sheet) return [];
-    const courseCountMap = {};
-    (room.seating_sheet.columns || []).forEach((col) => {
-      (col.roll_nos || []).forEach((r, rIdx) => {
-        const trimmed = (r || '').trim();
-        if (!trimmed || trimmed.toLowerCase() === 'buffer') return;
-        const paper = getCellPaperCode(col, rIdx);
-        if (paper) {
-          courseCountMap[paper] = (courseCountMap[paper] || 0) + 1;
-        }
-      });
+  // Add student lookup by roll number for seat tooltips and roll-slip preview
+  const studentByRoll = useMemo(() => {
+    const map = {};
+    (students || []).forEach((s) => {
+      if (s && s.roll_no) map[String(s.roll_no).trim().toUpperCase()] = s;
     });
-    return Object.entries(courseCountMap).map(([code, count]) => ({ code, count }));
-  }, [plan, locatorRoomId]);
+    return map;
+  }, [students]);
 
-  const locatorAvailableStudents = useMemo(() => {
-    if (!plan || !locatorRoomId || !locatorCourseCode) return [];
-    const room = (plan.rooms || []).find((r) => r.room_id === locatorRoomId);
-    if (!room || !room.seating_sheet) return [];
+  const planSeatIndex = useMemo(() => {
+    if (!plan) return [];
     const list = [];
-    (room.seating_sheet.columns || []).forEach((col, cIdx) => {
-      (col.roll_nos || []).forEach((roll, rIdx) => {
-        const trimmed = (roll || '').trim();
-        if (!trimmed || trimmed.toLowerCase() === 'buffer') return;
-        if (getCellPaperCode(col, rIdx) === locatorCourseCode) {
-          list.push({ roll: trimmed, colNo: col.column_no, rowNo: rIdx + 1, colIdx: cIdx, rowIdx: rIdx });
-        }
+    (plan.rooms || []).forEach((room) => {
+      const sheet = room.seating_sheet;
+      if (!sheet) return;
+      const hasBufferRow =
+        (Number(room.reserve_capacity || 0) > 0 || room.has_buffer_row) &&
+        Number(room.capacity || 0) >= 50;
+      const maxRows = Math.max(
+        room.rows || 0,
+        ...(sheet.columns || []).map((c) => (c.roll_nos || []).length),
+        0
+      );
+      (sheet.columns || []).forEach((col, cIdx) => {
+        (col.roll_nos || []).forEach((roll, rIdx) => {
+          const rv = String(roll || '').trim();
+          if (!rv || rv.toLowerCase() === 'buffer') return;
+          if (hasBufferRow && rIdx === maxRows - 1) return;
+          list.push({
+            roll: rv,
+            roomId: room.room_id,
+            roomName: room.room_name,
+            colIdx: cIdx,
+            colNo: col.column_no,
+            rowIdx: rIdx,
+            rowNo: rIdx + 1,
+            paper: getCellPaperCode(col, rIdx) || col.paper || '',
+          });
+        });
       });
     });
     return list;
-  }, [plan, locatorRoomId, locatorCourseCode]);
+  }, [plan]);
 
-  const handleLocateStudent = (roll) => {
-    if (!plan || !locatorRoomId || !roll) return;
-    const room = (plan.rooms || []).find((r) => r.room_id === locatorRoomId);
+  const findResults = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return planSeatIndex
+      .filter((seat) => {
+        const stu = studentByRoll[seat.roll.toUpperCase()] || {};
+        return (
+          seat.roll.toLowerCase().includes(q) ||
+          (stu.name || '').toLowerCase().includes(q) ||
+          (stu.father_name || '').toLowerCase().includes(q) ||
+          `${stu.program || ''} ${stu.batch || ''} ${stu.section || ''}`.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 12);
+  }, [findQuery, planSeatIndex, studentByRoll]);
+
+  const resetFinder = () => {
+    setFindQuery('');
+    setIsFindOpen(false);
+  };
+
+  const focusSeat = (roomId, roll) => {
+    if (!plan || !roomId || !roll) return;
+    const room = (plan.rooms || []).find((r) => r.room_id === roomId);
     if (!room || !room.seating_sheet) return;
 
     for (let cIdx = 0; cIdx < room.seating_sheet.columns.length; cIdx++) {
@@ -355,7 +384,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
         setHighlightedDesk({
           roomId: room.room_id,
           roomName: room.room_name,
-          colIdx,
+          colIdx: cIdx,
           colNo: col.column_no,
           rowIdx: rIdx,
           rowNo: rIdx + 1,
@@ -363,7 +392,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
         });
 
         setTimeout(() => {
-          const elem = document.getElementById(`cell-${room.room_id}-${colIdx}-${rIdx}`);
+          const elem = document.getElementById(`cell-${room.room_id}-${cIdx}-${rIdx}`);
           if (elem) {
             elem.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
@@ -376,6 +405,23 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
       }
     }
   };
+
+  const openRollSlip = useCallback(async (roll) => {
+    if (!roll) return;
+    setSlipModal({ roll, loading: true, data: null, error: '' });
+    try {
+      const res = await fetch(`/api/roll-slip/${encodeURIComponent(roll)}`);
+      if (!res.ok) {
+        throw new Error(
+          res.status === 404 ? 'No roll slip found for this student.' : `Roll slip could not be loaded (${res.status}).`
+        );
+      }
+      const data = await res.json();
+      setSlipModal({ roll, loading: false, data, error: '' });
+    } catch (err) {
+      setSlipModal({ roll, loading: false, data: null, error: err.message || 'Roll slip could not be loaded.' });
+    }
+  }, []);
 
   // Click outside to close notification popup
   useEffect(() => {
@@ -1103,9 +1149,11 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
             <h3>DEPARTMENT OF COMPUTER SCIENCE &amp; INFORMATION TECHNOLOGY</h3>
             <h4>OFFICIAL EXAMINATION SEATING ARRANGEMENT SHEET</h4>
             <p>
-              <strong>Date:</strong> {planData.date} &bull; <strong>Time Slot:</strong>{' '}
-              {formatTimeRange12(planData.start_time, planData.end_time)} &bull; <strong>Room:</strong> {room.room_name}
-              {' '}&bull; <strong>Capacity:</strong>{' '}
+              <strong>Date:</strong> {planData.date} &bull; <strong>Session:</strong>{' '}
+              {parseInt(String(planData.start_time || '').split(':')[0], 10) < 12 ? 'Morning' : 'Evening'} &bull;{' '}
+              <strong>Time Slot:</strong> {formatTimeRange12(planData.start_time, planData.end_time)} &bull;{' '}
+              <strong>Room:</strong> <span style={{ fontWeight: 400 }}>{room.room_name}</span>{' '}
+              &bull; <strong>Capacity:</strong>{' '}
               {Number(room.capacity || (room.rows || 0) * (room.columns || 0))}
               {planData.ecr_slot_incharge && (
                 <>
@@ -1129,7 +1177,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                   }}
                   title="Theory exam placed in computer lab due to examination halls reaching maximum capacity."
                 >
-                  ⚠️ Overflow: Theory Paper in Lab
+                  <AlertIcon size={13} /> Overflow: Theory Paper in Lab
                 </span>
               )}
             </p>
@@ -1315,30 +1363,20 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                 <tr>
                   {sheet.columns.map((col) => {
                     const colPapers = getColumnDistinctPapers(col);
-                    const isMixedCol = colPapers.length > 1;
                     const courseTheme = getCourseColor(colPapers[0] || col.paper, sessionCourses);
-                    const secondTheme = isMixedCol ? getCourseColor(colPapers[1], sessionCourses) : null;
                     const isVacant = colPapers.length === 0;
-                    const headerBg = isVacant
-                      ? 'var(--itms-surface-muted, #f8fafc)'
-                      : isMixedCol && courseTheme && secondTheme
-                        ? `linear-gradient(90deg, ${courseTheme.chip || courseTheme.bg} 50%, ${secondTheme.chip || secondTheme.bg} 50%)`
-                        : courseTheme
-                          ? (courseTheme.chip || courseTheme.bg)
-                          : 'var(--iiui-green-50)';
+                    const dotColor = isVacant
+                      ? '#cbd5e1'
+                      : courseTheme?.badge || courseTheme?.border || '#94a3b8';
                     return (
                       <th
                         key={col.column_no}
                         style={{
-                          background: headerBg,
-                          color: isVacant
-                            ? 'var(--itms-text-muted, #64748b)'
-                            : courseTheme
-                              ? courseTheme.text
-                              : 'var(--iiui-green-900)',
+                          background: 'var(--itms-surface-muted, #f8fafc)',
+                          color: isVacant ? 'var(--itms-text-muted, #64748b)' : '#0f172a',
                           textAlign: 'center',
                           borderRight: '1px solid #cbd5e1',
-                          borderBottom: courseTheme ? `1px solid ${courseTheme.border}` : '1px solid #cbd5e1',
+                          borderBottom: '1px solid #cbd5e1',
                           fontSize: '0.75rem',
                           fontWeight: 700,
                           padding: '6px 4px',
@@ -1346,7 +1384,19 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                           maxWidth: '120px',
                         }}
                       >
-                        Column {String(col.column_no).padStart(2, '0')}
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              width: '7px',
+                              height: '7px',
+                              borderRadius: '50%',
+                              background: dotColor,
+                              display: 'inline-block',
+                            }}
+                          />
+                          Column {String(col.column_no).padStart(2, '0')}
+                        </span>
                       </th>
                     );
                   })}
@@ -1354,7 +1404,6 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                 <tr>
                   {sheet.columns.map((col) => {
                     const colPapers = getColumnDistinctPapers(col);
-                    const isMixedCol = colPapers.length > 1;
                     const isVacant = colPapers.length === 0;
                     const primaryPaper = colPapers[0] || col.paper || '';
                     const spacedCode = primaryPaper.replace(/^([A-Za-z]+)(\d+)/, '$1 $2');
@@ -1367,44 +1416,41 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                       .replace(/\s*\((?:BSCS|BSIT|BSSE|BS|Sec|MISC)[^)]*\)/gi, '')
                       .replace(/\s{2,}/g, ' ')
                       .trim();
-                    const courseTheme = getCourseColor(primaryPaper, sessionCourses);
-                    const secondTheme = isMixedCol ? getCourseColor(colPapers[1], sessionCourses) : null;
-                    const subBg = isVacant
-                      ? 'var(--itms-surface-muted)'
-                      : isMixedCol && courseTheme && secondTheme
-                        ? `linear-gradient(90deg, ${courseTheme.bg} 50%, ${secondTheme.bg} 50%)`
-                        : courseTheme
-                          ? courseTheme.bg
-                          : 'var(--iiui-navy-50)';
+                    const batchLabel = (() => {
+                      if (isVacant) return '';
+                      const m = String(col.paper_header || '').match(/\(([^)]+)\)/);
+                      return m ? m[1].replace(/\s+/g, ' ').trim() : '';
+                    })();
 
                     return (
                       <th
                         key={col.column_no}
                         style={{
-                          background: subBg,
-                          color: isVacant
-                            ? 'var(--itms-text-muted)'
-                            : courseTheme
-                              ? courseTheme.text
-                              : 'var(--iiui-navy)',
+                          background: '#ffffff',
+                          color: isVacant ? 'var(--itms-text-muted)' : '#0f172a',
                           textAlign: 'center',
                           fontSize: '0.73rem',
-                          fontWeight: 700,
+                          fontWeight: 600,
                           borderRight: '1px solid #cbd5e1',
-                          borderBottom: courseTheme ? `3px solid ${courseTheme.border}` : '1px solid #cbd5e1',
+                          borderBottom: '2px solid #cbd5e1',
                           padding: '5px 4px',
                           minWidth: '85px',
                           maxWidth: '120px',
                           whiteSpace: 'normal',
                           lineHeight: 1.25,
                         }}
-                        title={headerText}
+                        title={[headerText, batchLabel, primaryPaper].filter(Boolean).join(' · ')}
                       >
                         {isVacant ? (
                           <span style={{ color: 'var(--itms-text-muted)' }}>&mdash; (Vacant)</span>
                         ) : (
                           <div style={{ maxWidth: '115px', margin: '0 auto', wordBreak: 'break-word' }}>
-                            {headerText}
+                            <div>{headerText}</div>
+                            {batchLabel && (
+                              <div style={{ marginTop: '2px', fontSize: '0.66rem', fontWeight: 500, color: '#475569' }}>
+                                {batchLabel}
+                              </div>
+                            )}
                           </div>
                         )}
                       </th>
@@ -1435,6 +1481,9 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                       const isRepeater = Boolean(
                         rollVal && !isBufferCell && (col.repeater_rolls || []).includes(rollVal)
                       );
+                      const cellStudent = rollVal && !isBufferCell
+                        ? studentByRoll[rollVal.toUpperCase()]
+                        : null;
 
                       let cellClass = '';
                       if (isEditMode) {
@@ -1457,13 +1506,27 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                           key={col.column_no}
                           id={`cell-${room.room_id}-${colIdx}-${ri}`}
                           className={cellClass.trim()}
-                          onClick={() => isEditMode && !isBufferCell && handleCellClick(roomIdx, colIdx, ri)}
+                          onClick={() => {
+                            if (isEditMode && !isBufferCell) {
+                              handleCellClick(roomIdx, colIdx, ri);
+                            } else if (rollVal && !isBufferCell) {
+                              openRollSlip(rollVal);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (!isEditMode && rollVal && !isBufferCell && (e.key === 'Enter' || e.key === ' ')) {
+                              e.preventDefault();
+                              openRollSlip(rollVal);
+                            }
+                          }}
+                          tabIndex={!isEditMode && rollVal && !isBufferCell ? 0 : undefined}
                           style={{
                             borderRight: '1px solid #cbd5e1',
                             borderLeft: !isVacant && !isBufferCell && courseTheme ? `3px solid ${courseTheme.border}` : undefined,
                             fontWeight: rollVal ? 700 : 400,
                             fontSize: '0.74rem',
                             fontFamily: rollVal || isBufferCell ? 'monospace' : 'inherit',
+                            cursor: !isEditMode && rollVal && !isBufferCell ? 'pointer' : undefined,
                             background: isSelected
                               ? undefined
                               : isThisHighlighted
@@ -1497,14 +1560,23 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                           title={
                             isBufferCell
                               ? 'Buffer seat (reserved in last row for repeaters and exam contingency)'
-                              : isRepeater
-                                ? `Repeater (back paper) - ${rollVal}`
+                              : rollVal
+                                ? [
+                                    isRepeater ? `${rollVal} (Repeater)` : rollVal,
+                                    cellStudent?.name,
+                                    [cellStudent?.program, cellStudent?.batch, cellStudent?.section ? `Sec ${cellStudent.section}` : '']
+                                      .filter(Boolean)
+                                      .join(' · '),
+                                    `Seat: Row ${ri + 1}, Column ${String(col.column_no).padStart(2, '0')}`,
+                                    cellPaper ? `Paper: ${cellPaper}` : '',
+                                    isEditMode ? 'Click to select for move/swap' : 'Click to view roll slip',
+                                  ]
+                                    .filter(Boolean)
+                                    .join('\n')
                                 : isEditMode
-                                  ? rollVal
-                                    ? `Click to select ${rollVal} for move/swap`
-                                    : selectedSeat
-                                      ? `Click to move ${selectedSeat.roll} here`
-                                      : 'Empty seat'
+                                  ? selectedSeat
+                                    ? `Click to move ${selectedSeat.roll} here`
+                                    : 'Empty seat'
                                   : undefined
                           }
                         >
@@ -1798,7 +1870,8 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                                   marginTop: '4px',
                                 }}
                               >
-                                ⚠️ Theory Paper placed in Computer Lab (Hall Capacity Overflow)
+                                <AlertIcon size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                                Theory Paper placed in Computer Lab (Hall Capacity Overflow)
                               </div>
                             )}
 
@@ -2452,6 +2525,85 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
         </>
       )}
 
+      {/* Global student finder for the selected session */}
+      {plan && !bulkPlans.length && (
+        <div className="seat-finder no-print">
+          <div className="seat-finder__head">
+            <SearchIcon size={15} />
+            <label htmlFor="seat-finder-input" className="seat-finder__label">
+              Find a student
+            </label>
+          </div>
+          <div className="seat-finder__control">
+            <input
+              id="seat-finder-input"
+              className="seat-finder__input"
+              type="search"
+              value={findQuery}
+              onChange={(e) => {
+                setFindQuery(e.target.value);
+                setIsFindOpen(true);
+              }}
+              onFocus={() => setIsFindOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setIsFindOpen(false);
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Reg no, name, batch or section"
+              autoComplete="off"
+            />
+            {findQuery && (
+              <button
+                type="button"
+                className="seat-finder__clear"
+                onClick={resetFinder}
+                aria-label="Clear student search"
+              >
+                <CloseIcon size={13} />
+              </button>
+            )}
+            {isFindOpen && findQuery.trim().length >= 2 && (
+              <div className="seat-finder__results" role="listbox" aria-label="Seated students">
+                {findResults.length === 0 ? (
+                  <div className="seat-finder__empty">
+                    No student in this session matches “{findQuery.trim()}”.
+                  </div>
+                ) : (
+                  findResults.map((seat) => {
+                    const stu = studentByRoll[seat.roll.toUpperCase()] || {};
+                    const cohort = [stu.program, stu.batch, stu.section ? `Sec ${stu.section}` : '']
+                      .filter(Boolean)
+                      .join(' · ');
+                    return (
+                      <button
+                        key={`${seat.roomId}-${seat.roll}`}
+                        type="button"
+                        className="seat-finder__result"
+                        role="option"
+                        aria-selected="false"
+                        onClick={() => {
+                          focusSeat(seat.roomId, seat.roll);
+                          setIsFindOpen(false);
+                        }}
+                      >
+                        <span className="seat-finder__roll">{seat.roll}</span>
+                        <span className="seat-finder__name">{stu.name || '—'}</span>
+                        <span className="seat-finder__meta">{cohort || seat.paper}</span>
+                        <span className="seat-finder__seat">
+                          {seat.roomName} · R{seat.rowNo} C{String(seat.colNo).padStart(2, '0')}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* DCS Seating Sheets */}
       <div className="dcs-sheets-container">
         {bulkPlans.length > 0 ? (
@@ -2717,6 +2869,105 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
             </div>
           </div>
         </div>
+      </Modal>
+
+      {/* Roll Slip Preview (opened from a seat) */}
+      <Modal
+        isOpen={Boolean(slipModal)}
+        onClose={() => setSlipModal(null)}
+        title={
+          slipModal?.data?.student
+            ? `Roll Slip · ${slipModal.data.student.roll_no}`
+            : 'Roll Slip'
+        }
+        size="lg"
+        footer={
+          slipModal?.data?.student ? (
+            <>
+              <button type="button" className="btn btn--outline" onClick={() => setSlipModal(null)}>
+                Close
+              </button>
+              <a
+                className="btn btn--primary"
+                href={`/api/roll-slip/${encodeURIComponent(slipModal.data.student.roll_no)}/pdf`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ textDecoration: 'none' }}
+              >
+                Open Printable PDF
+              </a>
+            </>
+          ) : null
+        }
+      >
+        {slipModal?.loading && (
+          <p style={{ margin: 0, fontWeight: 600, color: 'var(--itms-text-muted)' }}>Loading roll slip…</p>
+        )}
+        {slipModal?.error && (
+          <div className="itms-form-alert" role="alert">{slipModal.error}</div>
+        )}
+        {slipModal?.data?.student && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div className="slip-preview__student">
+              {[
+                ['Name', slipModal.data.student.name],
+                ['Reg No', slipModal.data.student.roll_no],
+                ['Program', slipModal.data.student.program],
+                ['Batch', slipModal.data.student.batch],
+                ['Section', slipModal.data.student.section || '—'],
+                ['Father Name', slipModal.data.student.father_name || '—'],
+              ].map(([label, value]) => (
+                <div key={label} className="slip-preview__field">
+                  <span className="slip-preview__label">{label}</span>
+                  <span className="slip-preview__value">{value || '—'}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="table-responsive">
+              <table className="data-table" style={{ fontSize: '0.8rem' }}>
+                <thead>
+                  <tr>
+                    <th style={{ textAlign: 'left' }}>Course</th>
+                    <th>Date</th>
+                    <th>Time</th>
+                    <th>Room</th>
+                    <th>Seat</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(slipModal.data.exams || []).map((exam, idx) => (
+                    <tr key={`${exam.course_code}-${idx}`}>
+                      <td style={{ textAlign: 'left' }}>
+                        <strong>{exam.course_code}</strong>
+                        <span style={{ display: 'block', color: 'var(--itms-text-muted)', fontSize: '0.75rem' }}>
+                          {exam.course_title}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>{exam.date || '—'}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        {formatTimeRange12(exam.start_time, exam.end_time)}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        {exam.seat_released === false ? 'Locked' : exam.room || '—'}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        {exam.seat_released === false ? 'Revealed 30 min prior' : exam.seat || '—'}
+                      </td>
+                    </tr>
+                  ))}
+                  {(slipModal.data.exams || []).length === 0 && (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'center', padding: '1.25rem', color: 'var(--itms-text-muted)' }}>
+                        No examination rows on this roll slip.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

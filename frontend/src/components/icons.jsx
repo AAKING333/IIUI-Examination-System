@@ -30,6 +30,17 @@ export function CalendarClockIcon(props) {
   );
 }
 
+export function DashboardIcon(props) {
+  return (
+    <Svg {...props}>
+      <rect x="3.5" y="3.5" width="7.5" height="6.2" rx="1.4" />
+      <rect x="3.5" y="12.7" width="7.5" height="7.8" rx="1.4" />
+      <rect x="14" y="3.5" width="6.5" height="7.6" rx="1.4" />
+      <rect x="14" y="14.1" width="6.5" height="6.4" rx="1.4" />
+    </Svg>
+  );
+}
+
 export function DoorIcon(props) {
   return (
     <Svg {...props}>
@@ -155,6 +166,25 @@ export function CloseIcon(props) {
   return (
     <Svg {...props}>
       <path d="M6 6l12 12M18 6 6 18" />
+    </Svg>
+  );
+}
+
+export function AccessibilityIcon(props) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="4.2" r="1.8" />
+      <path d="M4.5 8.2 12 10l7.5-1.8" />
+      <path d="M12 10v4.2M12 14.2l-3 6.3M12 14.2l3 6.3" />
+    </Svg>
+  );
+}
+
+export function SearchIcon(props) {
+  return (
+    <Svg {...props}>
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="m15.3 15.3 5 5" />
     </Svg>
   );
 }

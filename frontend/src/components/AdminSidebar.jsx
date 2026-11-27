@@ -8,6 +8,7 @@ import {
   CalendarIcon,
   ChevronDownIcon,
   CollapseIcon,
+  DashboardIcon,
   DoorIcon,
   ExpandIcon,
   GraduationIcon,
@@ -19,6 +20,11 @@ import {
 } from './icons.jsx';
 
 const NAV_GROUPS = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    items: [{ id: 'dashboard', label: 'Dashboard', icon: DashboardIcon }],
+  },
   {
     id: 'setup',
     label: 'Academic & Schedule Setup',

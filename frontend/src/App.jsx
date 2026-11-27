@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { extractErrorMessage } from './services/apiClient.js';
@@ -18,12 +18,29 @@ import RollSlipPage from './pages/RollSlipPage.jsx';
 import StudentVerificationPage from './pages/StudentVerificationPage.jsx';
 import InvigilatorsPage from './pages/InvigilatorsPage.jsx';
 import UMCPage from './pages/UMCPage.jsx';
+import { CalendarIcon, ChevronLeftIcon, SearchIcon } from './components/icons.jsx';
 import './styles/tokens.css';
 import './styles/dashboard.css';
 import './styles/admin.css';
 
+// Views reachable from the dashboard that offer a way back to it.
+const DASHBOARD_DRILL_VIEWS = [
+  'slots',
+  'rooms',
+  'teachers',
+  'students',
+  'datesheet',
+  'verification',
+  'seating',
+  'invigilators',
+  'invigilation',
+  'operations',
+  'reports',
+];
+
 export default function App() {
-  const [currentView, setCurrentView] = useState('slots');
+  const [currentView, setCurrentView] = useState('dashboard');
+  const contentRef = useRef(null);
   const [invigilatorSubView, setInvigilatorSubView] = useState('assignments');
   const [invigilatorIssueStats, setInvigilatorIssueStats] = useState({ total: 0, errors: 0 });
   const [isNavExpanded, setIsNavExpanded] = useState(true);
@@ -45,6 +62,7 @@ export default function App() {
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [unplacedModalData, setUnplacedModalData] = useState(null);
   const [generationError, setGenerationError] = useState(null);
+  const [openSlotsGeneratorSignal, setOpenSlotsGeneratorSignal] = useState(0);
 
   const showBanner = useCallback((message, type = 'info', options = {}) => {
     const toastType = type === 'danger' ? 'error' : type;
@@ -92,6 +110,12 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMobileNavOpen]);
+
+  // Each view starts at the top of the content pane
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [currentView]);
 
   // Generate Datesheet
   const handleGenerateDatesheet = async () => {
@@ -162,7 +186,7 @@ export default function App() {
                     setUnplacedModalData(errPayload);
                   }}
                 >
-                  🔍 View Unscheduled Details ({count} course{count === 1 ? '' : 's'})
+                  <SearchIcon size={13} /> View Unscheduled Details ({count} course{count === 1 ? '' : 's'})
                 </button>
               </div>
             </div>,
@@ -214,8 +238,6 @@ export default function App() {
       setIsResetting(false);
     }
   };
-
-  const totalCapacity = rooms.reduce((acc, r) => acc + (r.capacity || 0), 0);
 
   return (
     <div className="itms-portal-shell">
@@ -321,29 +343,46 @@ export default function App() {
           mobileOpen={isMobileNavOpen}
         />
 
-        <main id="main-content" tabIndex={-1} className="itms-portal-content">
-          {/* Dashboard code is preserved in src/pages/Dashboard.jsx but excluded from active portal */}
-          {false && currentView === 'dashboard' && (
-            <Dashboard
-              health={health}
-              studentsCount={students.length}
-              coursesCount={courses.length}
-              roomsCount={rooms.length}
-              slotsCount={slots.length}
-              datesheetCount={datesheet.datesheet?.length || 0}
-              totalCapacity={totalCapacity}
-              onNavigate={setCurrentView}
-              onGenerateDatesheet={handleGenerateDatesheet}
-              isGenerating={isGenerating}
-            />
+        <main id="main-content" tabIndex={-1} ref={contentRef} className="itms-portal-content">
+          {DASHBOARD_DRILL_VIEWS.includes(currentView) && (
+            <nav className="itms-backbar" aria-label="Page origin">
+              <button
+                type="button"
+                className="itms-backbar__btn"
+                onClick={() => setCurrentView('dashboard')}
+              >
+                <ChevronLeftIcon size={15} aria-hidden="true" />
+                Dashboard
+              </button>
+            </nav>
           )}
 
+          {currentView === 'dashboard' && (
+            <Dashboard
+              rooms={rooms}
+              courses={courses}
+              students={students}
+              teachers={teachers}
+              instructorAssignments={instructorAssignments}
+              slots={slots}
+              datesheet={datesheet}
+              onRefresh={loadInitialData}
+              showBanner={showBanner}
+              onNavigate={setCurrentView}
+              onOpenSlots={() => {
+                setCurrentView('slots');
+                setOpenSlotsGeneratorSignal((n) => n + 1);
+              }}
+              onShowUnplaced={(payload) => setUnplacedModalData(payload)}
+            />
+          )}
 
           {currentView === 'slots' && (
             <TimeSlotsManagement
               slots={slots}
               onRefresh={loadInitialData}
               showBanner={showBanner}
+              openGeneratorSignal={openSlotsGeneratorSignal}
             />
           )}
 
@@ -492,9 +531,11 @@ export default function App() {
               onClick={() => {
                 setUnplacedModalData(null);
                 setCurrentView('slots');
+                setOpenSlotsGeneratorSignal((n) => n + 1);
               }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
             >
-              📅 Go to Exam Slots (+ Add More Dates)
+              <CalendarIcon size={15} /> Go to Exam Slots (+ Add More Dates)
             </button>
             <button
               type="button"

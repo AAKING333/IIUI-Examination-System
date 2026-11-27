@@ -68,6 +68,8 @@ export default function UMCPage({
   const [photos, setPhotos] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isAdvancing, setIsAdvancing] = useState(false);
+  const [touchedFields, setTouchedFields] = useState({});
+  const [submitAttempted, setSubmitAttempted] = useState(false);
 
   // Signature canvas
   const canvasRef = useRef(null);
@@ -564,38 +566,47 @@ export default function UMCPage({
       signature_data: item.signature_data || '',
     });
     setPhotos(Array.isArray(item.evidence) ? item.evidence : []);
+    setTouchedFields({});
+    setSubmitAttempted(false);
     setIsAddOpen(true);
   };
+
+  // Inline field-level validation (same required rules, shown as the user works)
+  const formErrors = useMemo(() => {
+    const errs = {};
+    if (!newReport.slot_id) errs.slot_id = 'Select the session.';
+    if (!newReport.room_id) errs.room_id = 'Select the hall or lab.';
+    if (!newReport.course_code) errs.course_code = 'Select the paper.';
+    if (!newReport.roll_no?.trim()) errs.roll_no = 'Select the student.';
+    if (!newReport.invigilator?.trim()) errs.invigilator = 'Enter the reporting invigilator.';
+    if (!newReport.signature_data) errs.signature_data = 'Signature is required before filing.';
+    if (!newReport.evidence || newReport.evidence.length === 0) errs.evidence = 'Attach at least one evidence photo.';
+    return errs;
+  }, [newReport]);
+
+  const showFieldError = (name) =>
+    Boolean((submitAttempted || touchedFields[name]) && formErrors[name]);
+
+  const markTouched = (name) => setTouchedFields((curr) => ({ ...curr, [name]: true }));
 
   // Submit new or edited UMC report
   const handleCreateReport = async (e) => {
     e.preventDefault();
-    if (!newReport.slot_id) {
-      showBanner?.('Validation Error: Examination slot is required.', 'danger');
-      return;
-    }
-    if (!newReport.room_id) {
-      showBanner?.('Validation Error: Examination room is required.', 'danger');
-      return;
-    }
-    if (!newReport.roll_no?.trim()) {
-      showBanner?.('Validation Error: Student Roll Number is required.', 'danger');
-      return;
-    }
-    if (!newReport.course_code?.trim()) {
-      showBanner?.('Validation Error: Examination course is required.', 'danger');
-      return;
-    }
-    if (!newReport.invigilator?.trim()) {
-      showBanner?.('Validation Error: Reporting invigilator name is required.', 'danger');
-      return;
-    }
-    if (!newReport.signature_data) {
-      showBanner?.('Validation Error: Invigilator digital signature is required before filing.', 'danger');
-      return;
-    }
-    if (!newReport.evidence || newReport.evidence.length === 0) {
-      showBanner?.('Validation Error: Please attach at least one photo or scan of the physical evidence / answer script.', 'danger');
+    setSubmitAttempted(true);
+    const firstError = Object.values(formErrors)[0];
+    if (firstError) {
+      showBanner?.(`Validation Error: ${firstError}`, 'danger');
+      const firstKey = Object.keys(formErrors)[0];
+      const fieldId = {
+        slot_id: 'umc-slot',
+        room_id: 'umc-room',
+        course_code: 'umc-course',
+        roll_no: 'umc-roll',
+        invigilator: 'umc-invigilator',
+      }[firstKey];
+      if (fieldId) {
+        setTimeout(() => document.getElementById(fieldId)?.focus(), 0);
+      }
       return;
     }
     setIsSubmitting(true);
@@ -615,6 +626,8 @@ export default function UMCPage({
       setReportDate('');
       setPhotos([]);
       clearSignature();
+      setTouchedFields({});
+      setSubmitAttempted(false);
       setIsAddOpen(false);
       await loadReports();
       showBanner?.(
@@ -702,6 +715,8 @@ export default function UMCPage({
             setNewReport(EMPTY_REPORT);
             setReportDate('');
             setPhotos([]);
+            setTouchedFields({});
+            setSubmitAttempted(false);
             setIsAddOpen(true);
           }}
           style={{ fontSize: '0.84rem' }}
@@ -1097,10 +1112,14 @@ export default function UMCPage({
             <label className="form-label">
               Session <span style={{ color: 'var(--itms-danger)' }}>*</span>
               <select
+                id="umc-slot"
                 className="form-control"
                 value={newReport.slot_id}
                 required
                 disabled={!reportDate}
+                aria-invalid={showFieldError('slot_id')}
+                aria-describedby={showFieldError('slot_id') ? 'umc-slot-error' : undefined}
+                onBlur={() => markTouched('slot_id')}
                 onChange={(e) =>
                   setNewReport((curr) => ({
                     ...curr,
@@ -1120,15 +1139,22 @@ export default function UMCPage({
                   </option>
                 ))}
               </select>
+              {showFieldError('slot_id') && (
+                <span id="umc-slot-error" className="form-error-text">{formErrors.slot_id}</span>
+              )}
             </label>
 
             <label className="form-label">
               Hall / Lab <span style={{ color: 'var(--itms-danger)' }}>*</span>
               <select
+                id="umc-room"
                 className="form-control"
                 value={newReport.room_id}
                 required
                 disabled={!newReport.slot_id}
+                aria-invalid={showFieldError('room_id')}
+                aria-describedby={showFieldError('room_id') ? 'umc-room-error' : undefined}
+                onBlur={() => markTouched('room_id')}
                 onChange={(e) =>
                   setNewReport((curr) => ({
                     ...curr,
@@ -1148,15 +1174,22 @@ export default function UMCPage({
                   </option>
                 ))}
               </select>
+              {showFieldError('room_id') && (
+                <span id="umc-room-error" className="form-error-text">{formErrors.room_id}</span>
+              )}
             </label>
 
             <label className="form-label">
               Course Paper <span style={{ color: 'var(--itms-danger)' }}>*</span>
               <select
+                id="umc-course"
                 className="form-control"
                 value={newReport.course_code}
                 required
                 disabled={!newReport.room_id}
+                aria-invalid={showFieldError('course_code')}
+                aria-describedby={showFieldError('course_code') ? 'umc-course-error' : undefined}
+                onBlur={() => markTouched('course_code')}
                 onChange={(e) =>
                   setNewReport((curr) => ({
                     ...curr,
@@ -1174,15 +1207,22 @@ export default function UMCPage({
                   </option>
                 ))}
               </select>
+              {showFieldError('course_code') && (
+                <span id="umc-course-error" className="form-error-text">{formErrors.course_code}</span>
+              )}
             </label>
 
             <label className="form-label">
               Student Examinee <span style={{ color: 'var(--itms-danger)' }}>*</span>
               <select
+                id="umc-roll"
                 className="form-control"
                 value={newReport.roll_no}
                 required
                 disabled={!newReport.course_code}
+                aria-invalid={showFieldError('roll_no')}
+                aria-describedby={showFieldError('roll_no') ? 'umc-roll-error' : undefined}
+                onBlur={() => markTouched('roll_no')}
                 onChange={(e) => setNewReport((curr) => ({ ...curr, roll_no: e.target.value }))}
               >
                 <option value="">{newReport.course_code ? 'Select Student' : 'Select Course first'}</option>
@@ -1192,15 +1232,22 @@ export default function UMCPage({
                   </option>
                 ))}
               </select>
+              {showFieldError('roll_no') && (
+                <span id="umc-roll-error" className="form-error-text">{formErrors.roll_no}</span>
+              )}
             </label>
 
             <label className="form-label">
               Reporting Invigilator <span style={{ color: 'var(--itms-danger)' }}>*</span>
               {invigilatorOptions.length > 1 ? (
                 <select
+                  id="umc-invigilator"
                   className="form-control"
                   value={newReport.invigilator}
                   required
+                  aria-invalid={showFieldError('invigilator')}
+                  aria-describedby={showFieldError('invigilator') ? 'umc-invigilator-error' : undefined}
+                  onBlur={() => markTouched('invigilator')}
                   onChange={(e) => setNewReport((curr) => ({ ...curr, invigilator: e.target.value }))}
                 >
                   <option value="">Select Invigilator</option>
@@ -1212,6 +1259,7 @@ export default function UMCPage({
                 </select>
               ) : invigilatorOptions.length === 1 ? (
                 <input
+                  id="umc-invigilator"
                   type="text"
                   className="form-control"
                   value={invigilatorOptions[0]}
@@ -1220,13 +1268,20 @@ export default function UMCPage({
                 />
               ) : (
                 <input
+                  id="umc-invigilator"
                   type="text"
                   className="form-control"
                   placeholder="Invigilator name"
                   value={newReport.invigilator}
                   required
+                  aria-invalid={showFieldError('invigilator')}
+                  aria-describedby={showFieldError('invigilator') ? 'umc-invigilator-error' : undefined}
+                  onBlur={() => markTouched('invigilator')}
                   onChange={(e) => setNewReport((curr) => ({ ...curr, invigilator: e.target.value }))}
                 />
+              )}
+              {showFieldError('invigilator') && (
+                <span id="umc-invigilator-error" className="form-error-text">{formErrors.invigilator}</span>
               )}
             </label>
           </div>
@@ -1353,6 +1408,9 @@ export default function UMCPage({
                 ))}
               </div>
             )}
+            {submitAttempted && formErrors.evidence && (
+              <span className="form-error-text">{formErrors.evidence}</span>
+            )}
           </div>
 
           {/* Digital Signature */}
@@ -1405,6 +1463,9 @@ export default function UMCPage({
                 Clear Signature
               </button>
             </div>
+            {submitAttempted && formErrors.signature_data && (
+              <span className="form-error-text">{formErrors.signature_data}</span>
+            )}
           </div>
         </form>
       </Modal>

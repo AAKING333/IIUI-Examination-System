@@ -14,7 +14,10 @@ import {
   toISODate,
 } from '../utils/date.js';
 
-const LONG_BREAK_OPTIONS = [30, 45, 60, 75, 90, 105, 120];
+const MIN_EXAM_DAYS = 6;
+const MIN_LONG_BREAK_MINUTES = 30;
+const MAX_LONG_BREAK_MINUTES = 240;
+const MAX_SESSION_BREAK_MINUTES = 60;
 const DURATION_OPTIONS = [
   { minutes: 60, label: '1 hour' },
   { minutes: 75, label: '1 hr 15 min' },
@@ -24,7 +27,6 @@ const DURATION_OPTIONS = [
   { minutes: 150, label: '2 hr 30 min' },
   { minutes: 180, label: '3 hours' },
 ];
-const SESSION_BREAK_OPTIONS = [15, 30, 45, 60];
 
 const minutesFromTime = (value) => {
   if (!value || !value.includes(':')) return 0;
@@ -112,7 +114,7 @@ const presetBreakSummary = (template) => {
   return `${longBreakLabel(minutes)} · ${formatTime12(sessions[split - 1].end_time)} – ${formatTime12(sessions[split].start_time)}`;
 };
 
-export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner }) {
+export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner, openGeneratorSignal = 0 }) {
   const todayISO = getTodayISO();
 
   // Auto-generate modal state
@@ -122,7 +124,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
     const start = getTodayISO();
     return {
       from_date: start,
-      to_date: addDaysISO(start, 2),
+      to_date: addDaysISO(start, 11),
       start_time: '08:30',
       end_time: '17:40',
       duration_minutes: 90,
@@ -150,6 +152,14 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
   const [labMode, setLabMode] = useState('separate_days'); // 'separate_days' | 'concurrent'
   const [fixLabDays, setFixLabDays] = useState(true);
   const [labDaysCount, setLabDaysCount] = useState(2);
+
+  // Opened from the datesheet "unscheduled papers" modal: jump straight into the custom generator
+  useEffect(() => {
+    if (openGeneratorSignal > 0) {
+      setGenerateMode('custom');
+      setIsAutoModalOpen(true);
+    }
+  }, [openGeneratorSignal]);
 
   // Editable Preset Templates
   const [presetTemplates, setPresetTemplates] = useState({
@@ -185,7 +195,9 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
           const normalize = (key) => {
             const tpl = data[key];
             const storedBreak = Number(tpl?.long_break_minutes);
-            const breakMinutes = LONG_BREAK_OPTIONS.includes(storedBreak) ? storedBreak : 120;
+            const breakMinutes = Number.isFinite(storedBreak) && storedBreak >= MIN_LONG_BREAK_MINUTES && storedBreak <= MAX_LONG_BREAK_MINUTES
+              ? storedBreak
+              : 120;
             const sessions = (tpl?.sessions || []).map((session) => ({ ...session }));
             return {
               ...tpl,
@@ -251,8 +263,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       return;
     }
     const breakMinutes = Number(presetEditForm.long_break_minutes);
-    if (!LONG_BREAK_OPTIONS.includes(breakMinutes)) {
-      showBanner?.('Validation Error: The long break must be between 30 minutes and 2 hours.', 'danger');
+    if (!Number.isFinite(breakMinutes) || breakMinutes < MIN_LONG_BREAK_MINUTES || breakMinutes > MAX_LONG_BREAK_MINUTES) {
+      showBanner?.('Validation Error: The long break must be between 30 minutes and 4 hours.', 'danger');
       return;
     }
     let previousEnd = -1;
@@ -402,17 +414,23 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
       if (sessionsPerDay < 1 || sessionsPerDay > 4) {
         return { valid: false, error: 'Validation Error: Daily sessions must be between 1 and 4 (minimum 1, maximum 4).' };
       }
-      if (sessionsPerDay > 1 && breakMin <= 0) {
+      if (breakMin < 0) {
         return {
           valid: false,
-          error: 'Validation Error: Break duration cannot be zero. Break must be at least 15 minutes (options: 15, 30, 45, or 60 minutes).',
+          error: 'Validation Error: Break duration cannot be negative.',
+        };
+      }
+      if (breakMin > MAX_SESSION_BREAK_MINUTES) {
+        return {
+          valid: false,
+          error: `Validation Error: The break between sessions cannot exceed ${MAX_SESSION_BREAK_MINUTES} minutes.`,
         };
       }
       if (duration <= 0) {
         return { valid: false, error: 'Validation Error: Paper duration must be greater than 0.' };
       }
-      if (sessionsPerDay >= 2 && (longBreak < 30 || longBreak > 120)) {
-        return { valid: false, error: 'Validation Error: The long break must be between 30 minutes and 2 hours.' };
+      if (sessionsPerDay >= 2 && (longBreak < MIN_LONG_BREAK_MINUTES || longBreak > MAX_LONG_BREAK_MINUTES)) {
+        return { valid: false, error: 'Validation Error: The long break must be between 30 minutes and 4 hours.' };
       }
 
       const morningCount = Math.ceil(sessionsPerDay / 2);
@@ -449,7 +467,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
         curr = slotEnd;
       }
 
-      // Count dates
+      // Count actual exam dates (weekends excluded when skipped)
       let dateCount = 0;
       const sampleDates = [];
       const curDate = new Date(dStart);
@@ -463,6 +481,15 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
           }
         }
         curDate.setDate(curDate.getDate() + 1);
+      }
+
+      if (dateCount < MIN_EXAM_DAYS) {
+        return {
+          valid: false,
+          error: `Validation Error: A minimum of ${MIN_EXAM_DAYS} exam days is required (this range gives ${dateCount} exam day${dateCount === 1 ? '' : 's'}${
+            autoForm.skip_weekends ? ' after skipping weekends' : ''
+          }). Extend the To Date to add more days.`,
+        };
       }
 
       return {
@@ -1198,6 +1225,11 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
           </div>
         ) : (
           <form onSubmit={handleAutoGenerateSubmit}>
+            {!previewCalculation.valid && previewCalculation.error && (
+              <div className="itms-form-alert" role="alert" style={{ marginBottom: '0.9rem' }}>
+                {previewCalculation.error}
+              </div>
+            )}
             <div className="form-row">
               <div className="form-group">
                 <label className="form-label">From Date</label>
@@ -1273,16 +1305,25 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
 
               {Number(autoForm.sessions_per_day) >= 3 && (
                 <div className="form-group">
-                  <label className="form-label">Break Between Sessions</label>
-                  <select
+                  <label className="form-label" htmlFor="auto-break-minutes">
+                    Break Between Sessions (minutes)
+                  </label>
+                  <input
+                    id="auto-break-minutes"
+                    type="number"
+                    min={0}
+                    max={MAX_SESSION_BREAK_MINUTES}
+                    step={5}
                     className="form-control"
                     value={autoForm.break_minutes}
-                    onChange={(e) => setAutoForm({ ...autoForm, break_minutes: Number(e.target.value) })}
-                  >
-                    {SESSION_BREAK_OPTIONS.map((minutes) => (
-                      <option key={minutes} value={minutes}>{longBreakLabel(minutes)}</option>
-                    ))}
-                  </select>
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setAutoForm({
+                        ...autoForm,
+                        break_minutes: raw === '' ? '' : Math.min(MAX_SESSION_BREAK_MINUTES, Math.max(0, Number(raw))),
+                      });
+                    }}
+                  />
                 </div>
               )}
             </div>
@@ -1290,16 +1331,27 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
             <div className="form-row">
               {Number(autoForm.sessions_per_day) >= 2 && (
                 <div className="form-group">
-                  <label className="form-label">Long Break (Morning → Afternoon)</label>
-                  <select
+                  <label className="form-label" htmlFor="auto-long-break-minutes">
+                    Long Break &mdash; Morning to Afternoon (minutes)
+                  </label>
+                  <input
+                    id="auto-long-break-minutes"
+                    type="number"
+                    min={MIN_LONG_BREAK_MINUTES}
+                    max={MAX_LONG_BREAK_MINUTES}
+                    step={5}
                     className="form-control"
                     value={autoForm.long_break_minutes}
-                    onChange={(e) => setAutoForm({ ...autoForm, long_break_minutes: Number(e.target.value) })}
-                  >
-                    {LONG_BREAK_OPTIONS.map((minutes) => (
-                      <option key={minutes} value={minutes}>{longBreakLabel(minutes)}</option>
-                    ))}
-                  </select>
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setAutoForm({
+                        ...autoForm,
+                        long_break_minutes: raw === ''
+                          ? ''
+                          : Math.min(MAX_LONG_BREAK_MINUTES, Math.max(0, Number(raw))),
+                      });
+                    }}
+                  />
                 </div>
               )}
               <div className="form-group">
@@ -1557,24 +1609,33 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner 
                     <label htmlFor="preset-long-break" style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--iiui-navy)' }}>
                       Morning &rarr; Evening Break
                     </label>
-                    <select
+                    <input
                       id="preset-long-break"
+                      type="number"
+                      min={MIN_LONG_BREAK_MINUTES}
+                      max={MAX_LONG_BREAK_MINUTES}
+                      step={5}
                       className="form-control"
-                      style={{ width: 'auto', fontSize: '0.78rem', padding: '4px 8px' }}
+                      style={{ width: '92px', fontSize: '0.78rem', padding: '4px 8px' }}
                       value={presetEditForm.long_break_minutes}
                       onChange={(e) => {
-                        const breakMinutes = Number(e.target.value);
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setPresetEditForm({ ...presetEditForm, long_break_minutes: '' });
+                          return;
+                        }
+                        const breakMinutes = Math.min(MAX_LONG_BREAK_MINUTES, Math.max(0, Number(raw)));
                         setPresetEditForm({
                           ...presetEditForm,
                           long_break_minutes: breakMinutes,
-                          sessions: applyLongBreak(presetEditForm.sessions, breakMinutes),
+                          sessions: breakMinutes >= MIN_LONG_BREAK_MINUTES
+                            ? applyLongBreak(presetEditForm.sessions, breakMinutes)
+                            : presetEditForm.sessions,
                         });
                       }}
-                    >
-                      {LONG_BREAK_OPTIONS.map((minutes) => (
-                        <option key={minutes} value={minutes}>{longBreakLabel(minutes)}</option>
-                      ))}
-                    </select>
+                      aria-label="Long break in minutes (30 to 240)"
+                    />
+                    <span style={{ fontSize: '0.7rem', color: 'var(--itms-text-muted)' }}>min</span>
                   </div>
                 )}
               </div>
