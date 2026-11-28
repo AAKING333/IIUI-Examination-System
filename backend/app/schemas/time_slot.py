@@ -50,8 +50,8 @@ class AutoGenerateSlotsIn(BaseModel):
     long_break_minutes: Optional[int] = Field(
         None,
         ge=30,
-        le=120,
-        description="Break between the morning and afternoon sessions (30 to 120 minutes).",
+        le=240,
+        description="Break between the morning and afternoon sessions (30 to 240 minutes).",
     )
     skip_weekends: bool = Field(True, json_schema_extra={"example": True})
     replace_existing: bool = False
@@ -94,6 +94,8 @@ class AutoGenerateSlotsIn(BaseModel):
             raise ValueError("Start date (From Date) cannot be greater than End date (To Date). From date must be earlier than or equal to To date.")
 
         diff_days = (d_end - d_start).days + 1
+        if diff_days < 6:
+            raise ValueError(f"Exam duration must be at least 6 days (selected range is {diff_days} days).")
         if diff_days > 18:
             raise ValueError(f"Exam duration exceeds the maximum allowed threshold of 18 days (selected range is {diff_days} days). Maximum allowed duration is 18 days.")
 
@@ -104,7 +106,7 @@ class AutoGenerateSlotsIn(BaseModel):
             if not (1 <= self.sessions_per_day <= 4):
                 raise ValueError("Daily sessions must be between 1 and 4.")
             if self.sessions_per_day >= 2 and self.long_break_minutes is None:
-                raise ValueError("A long break between the morning and afternoon sessions is required (30 to 120 minutes).")
+                raise ValueError("A long break between the morning and afternoon sessions is required (30 to 240 minutes).")
 
         parts_s = self.start_time.split(":")
         parts_e = self.end_time.split(":")
@@ -140,8 +142,8 @@ class PresetTemplateIn(BaseModel):
     long_break_minutes: int = Field(
         120,
         ge=30,
-        le=120,
-        description="Break between the morning and afternoon sessions (30 to 120 minutes).",
+        le=240,
+        description="Break between the morning and afternoon sessions (30 to 240 minutes).",
     )
 
 
@@ -155,8 +157,8 @@ class SlotPresetIn(BaseModel):
     long_break_minutes: Optional[int] = Field(
         None,
         ge=30,
-        le=120,
-        description="Optional override for the morning-to-afternoon break (30 to 120 minutes).",
+        le=240,
+        description="Optional override for the morning-to-afternoon break (30 to 240 minutes).",
     )
     lab_mode: Optional[str] = Field(
         None,

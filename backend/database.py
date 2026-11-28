@@ -121,6 +121,7 @@ class SQLiteDatabase:
                     details TEXT NOT NULL,
                     evidence TEXT NOT NULL DEFAULT '[]',
                     signature_data TEXT NOT NULL DEFAULT '',
+                    student_signature TEXT NOT NULL DEFAULT '',
                     student_statement TEXT NOT NULL DEFAULT '',
                     invigilator_remarks TEXT NOT NULL DEFAULT '',
                     instructor_comments TEXT NOT NULL DEFAULT '',
@@ -172,6 +173,10 @@ class SQLiteDatabase:
             if "signature_data" not in columns:
                 connection.execute(
                     "ALTER TABLE umc_reports ADD COLUMN signature_data TEXT NOT NULL DEFAULT ''"
+                )
+            if "student_signature" not in columns:
+                connection.execute(
+                    "ALTER TABLE umc_reports ADD COLUMN student_signature TEXT NOT NULL DEFAULT ''"
                 )
             enrolment_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(enrolments)")
@@ -630,11 +635,12 @@ class SQLiteDatabase:
             cursor = connection.execute(
                 "INSERT INTO umc_reports "
                 "(slot_id, room_id, roll_no, course_code, invigilator, details, evidence, "
-                "signature_data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "signature_data, student_signature, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     report["slot_id"], report["room_id"], report["roll_no"],
                     report["course_code"], report["invigilator"], report["details"],
                     json.dumps(report.get("evidence", [])), report.get("signature_data", ""),
+                    report.get("student_signature", "") or "",
                     timestamp, timestamp,
                 ),
             )
@@ -671,7 +677,7 @@ class SQLiteDatabase:
     def update_umc_report(self, report_id: int, values: Dict[str, Any], timestamp: str):
         allowed = {
             "slot_id", "room_id", "roll_no", "course_code", "invigilator",
-            "details", "evidence", "signature_data",
+            "details", "evidence", "signature_data", "student_signature",
             "student_statement", "invigilator_remarks", "instructor_comments", "status",
         }
         updates = {}

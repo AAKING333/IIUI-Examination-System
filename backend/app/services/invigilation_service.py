@@ -757,6 +757,7 @@ def _validate_duty(
     require_room_capacity: bool = True,
     shift_ecr_by_key: Optional[Dict[Tuple[str, str], str]] = None,
     unavail_set: Optional[set] = None,
+    allow_soft_override: bool = False,
 ) -> List[str]:
     """Validate one duty and return a list of human-readable hard errors."""
     errors: List[str] = []
@@ -797,61 +798,85 @@ def _validate_duty(
     own_subject = _is_own_subject(instructor, context.get("entries", []))
     role = _faculty_role(instructor)
 
+    # Chairman/HOD and ECR duties are hard departmental rules.  A manual
+    # "force" request cannot bypass them.
+    if role == "chairman" and not own_subject:
+        errors.append(
+            f"{instructor} is the Chairman/HOD and may only hold the duty of "
+            "their own exam. This rule cannot be overridden."
+        )
+    if role == "ecr" and not own_subject:
+        errors.append(
+            f"{instructor} has the ECR role and may only hold own-subject duties "
+            "or the designated ECR shift. Room/lab duty overrides are not allowed."
+        )
+    if role == "no_duty":
+        errors.append(
+            f"{instructor} has the no-duty role and cannot be allotted "
+            "invigilation duties. This rule cannot be overridden."
+        )
+    if role == "visiting" and not own_subject:
+        errors.append(
+            f"{instructor} (visiting staff) may only invigilate their own "
+            "teaching exams. This rule cannot be overridden."
+        )
+
     # Rule: An active ECR Shift Incharge cannot invigilate a room/lab in that same shift.
     slot_meta = context.get("slot") or {}
     slot_date = slot_meta.get("date", "")
     slot_shift = "morning" if context.get("is_morning") else "evening"
-    if slot_date and _is_unavailable(instructor, slot_date, bool(context.get("is_morning")), unavail_set):
-        errors.append(
-            f"{instructor} is marked unavailable on {slot_date} ({slot_shift} shift)."
-        )
-    if shift_ecr_by_key is None and slot_date:
-        try:
-            sched_rows = _compute_ecr_schedule()
-            shift_ecr_by_key = {
-                (row["date"], sh): row[f"{sh}_ecr"]
-                for row in sched_rows
-                for sh in ("morning", "evening")
-                if row.get(f"{sh}_ecr") and row.get(f"{sh}_ecr") != "—"
-            }
-        except Exception:
-            shift_ecr_by_key = {}
-    active_shift_ecr = (shift_ecr_by_key or {}).get((slot_date, slot_shift), "")
-    if active_shift_ecr and normalize_name(active_shift_ecr) == normalized:
-        errors.append(
-            f"{instructor} is assigned as ECR Shift Incharge for this shift and cannot invigilate a room/lab at the same time."
-        )
-
-    if role == "no_duty":
-        errors.append(
-            f"{instructor} has the no-duty role and cannot be allotted "
-            "invigilation duties."
-        )
-    elif role == "visiting" and not own_subject:
-        errors.append(
-            f"{instructor} (visiting staff) may only invigilate their own "
-            "teaching exams."
-        )
-    elif role == "chairman" and not own_subject:
-        errors.append(
-            f"{instructor} is the Chairman/HOD and may only hold the duty of "
-            "their own exam."
-        )
-
-    # Own-subject placement: a teacher whose paper runs in this slot must be
-    # in the room / hall where their taught course is seated.
-    if own_subject and not is_lab and role != "no_duty":
-        own_rooms = _own_subject_rooms(context, instructor)
-        if own_rooms and room not in own_rooms:
+    if not allow_soft_override:
+        if slot_date and _is_unavailable(instructor, slot_date, bool(context.get("is_morning")), unavail_set):
             errors.append(
-                f"{instructor} must invigilate the room where their taught "
-                f"course is seated ({', '.join(item['room_name'] for item in own_rooms)})."
+                f"{instructor} is marked unavailable on {slot_date} ({slot_shift} shift)."
+            )
+        if shift_ecr_by_key is None and slot_date:
+            try:
+                sched_rows = _compute_ecr_schedule()
+                shift_ecr_by_key = {
+                    (row["date"], sh): row[f"{sh}_ecr"]
+                    for row in sched_rows
+                    for sh in ("morning", "evening")
+                    if row.get(f"{sh}_ecr") and row.get(f"{sh}_ecr") != "—"
+                }
+            except Exception:
+                shift_ecr_by_key = {}
+        active_shift_ecr = (shift_ecr_by_key or {}).get((slot_date, slot_shift), "")
+        if active_shift_ecr and normalize_name(active_shift_ecr) == normalized:
+            errors.append(
+                f"{instructor} is assigned as ECR Shift Incharge for this shift and cannot invigilate a room/lab at the same time."
             )
 
-    if not is_lab and normalized in _reserved_lab_teachers(context):
-        errors.append(
-            f"{instructor} is required as the course instructor for a lab in this slot."
-        )
+        if role == "no_duty":
+            errors.append(
+                f"{instructor} has the no-duty role and cannot be allotted "
+                "invigilation duties."
+            )
+        elif role == "visiting" and not own_subject:
+            errors.append(
+                f"{instructor} (visiting staff) may only invigilate their own "
+                "teaching exams."
+            )
+        elif role == "chairman" and not own_subject:
+            errors.append(
+                f"{instructor} is the Chairman/HOD and may only hold the duty of "
+                "their own exam."
+            )
+
+        # Own-subject placement: a teacher whose paper runs in this slot must be
+        # in the room / hall where their taught course is seated.
+        if own_subject and not is_lab and role != "no_duty":
+            own_rooms = _own_subject_rooms(context, instructor)
+            if own_rooms and room not in own_rooms:
+                errors.append(
+                    f"{instructor} must invigilate the room where their taught "
+                    f"course is seated ({', '.join(item['room_name'] for item in own_rooms)})."
+                )
+
+        if not is_lab and normalized in _reserved_lab_teachers(context):
+            errors.append(
+                f"{instructor} is required as the course instructor for a lab in this slot."
+            )
 
     for other in all_duties:
         if other.get("id") == ignore_id:
@@ -875,7 +900,7 @@ def _validate_duty(
 
     effective_cap = _faculty_cap(instructor, cap)
     _total, counted = _duty_load(instructor, all_duties, ignore_id)
-    if not own_subject and counted >= effective_cap and duty.get("source") == "manual":
+    if not allow_soft_override and not own_subject and counted >= effective_cap and duty.get("source") == "manual":
         if role == "senior":
             errors.append(
                 f"{instructor} has reached the {effective_cap}-extra-duty limit "
@@ -1213,6 +1238,7 @@ def _validate_roster(
             require_known_faculty=False, require_room_capacity=True,
             shift_ecr_by_key=shift_ecr_by_key,
             unavail_set=unavail_set,
+            allow_soft_override=(duty.get("source") == "manual"),
         ):
             issues.append(_issue("error", "invalid_duty", message, duty))
         duty_role = _faculty_role(duty.get("instructor", ""))
@@ -1948,7 +1974,9 @@ def create_manual_duty(payload: dict) -> dict:
         )
         errors = _validate_duty(
             duty, context, all_duties, MAX_EXTRA_DUTIES,
-            require_known_faculty=True, require_room_capacity=True,
+            require_known_faculty=True,
+            require_room_capacity=not bool(payload.get("force", False)),
+            allow_soft_override=bool(payload.get("force", False)),
         )
         _raise_validation(errors)
         try:
@@ -2001,6 +2029,7 @@ def update_manual_duty(duty_id: str, payload: dict) -> dict:
             updated, context, all_duties, MAX_EXTRA_DUTIES,
             ignore_id=duty_id, require_known_faculty=True,
             require_room_capacity=True,
+            allow_soft_override=bool(payload.get("force", False)),
         )
         _raise_validation(errors)
         try:
@@ -2388,6 +2417,7 @@ def generate_duties(
                 duty, context, working, cap,
                 ignore_id=duty["id"], require_known_faculty=True,
                 require_room_capacity=True,
+                allow_soft_override=True,
             )
             if errors:
                 manual_errors.extend(
@@ -2797,6 +2827,20 @@ def upsert_faculty_policy(payload: dict) -> dict:
                 status_code=400,
                 detail="max_extra_duties must be between 0 and 20.",
             )
+    designated_role = _default_faculty_role(instructor)
+    if designated_role in ("chairman", "ecr") and role != designated_role:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"{instructor} is designated as {designated_role.upper()} by the "
+                "department rules. This role cannot be changed or overridden."
+            ),
+        )
+    if role in ("chairman", "ecr") and max_extra is not None and int(max_extra) != 0:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{role.upper()} faculty must have max_extra_duties set to 0.",
+        )
     notes = (payload.get("notes") or "").strip()
     saved = database.upsert_faculty_policy({
         "instructor_name": instructor,

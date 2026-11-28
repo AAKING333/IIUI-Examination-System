@@ -31,98 +31,107 @@
 {\fbiminor\f31581\fbidi \froman\fcharset161\fprq2 Times New Roman Greek;}{\fbiminor\f31582\fbidi \froman\fcharset162\fprq2 Times New Roman Tur;}{\fbiminor\f31583\fbidi \froman\fcharset177\fprq2 Times New Roman (Hebrew);}
 {\fbiminor\f31584\fbidi \froman\fcharset178\fprq2 Times New Roman (Arabic);}{\fbiminor\f31585\fbidi \froman\fcharset186\fprq2 Times New Roman Baltic;}{\fbiminor\f31586\fbidi \froman\fcharset163\fprq2 Times New Roman (Vietnamese);}}
 {\colortbl;\red0\green0\blue0;\red0\green0\blue255;\red0\green255\blue255;\red0\green255\blue0;\red255\green0\blue255;\red255\green0\blue0;\red255\green255\blue0;\red255\green255\blue255;\red0\green0\blue128;\red0\green128\blue128;\red0\green128\blue0;
-\red128\green0\blue128;\red128\green0\blue0;\red128\green128\blue0;\red128\green128\blue128;\red192\green192\blue192;\red0\green0\blue0;\red0\green0\blue0;\red20\green65\blue35;\red71\green85\blue105;\red30\green41\blue59;}{\*\defchp 
-\fs24\kerning2\loch\af31506\hich\af31506\dbch\af31505 }{\*\defpap \ql \li0\ri0\sa160\sl278\slmult1\widctlpar\wrapdefault\aspalpha\aspnum\faauto\adjustright\rin0\lin0\itap0 }\noqfpromote {\upr{\stylesheet{\ql \li0\ri0\sa160\sl278\slmult1
+\red128\green0\blue128;\red128\green0\blue0;\red128\green128\blue0;\red128\green128\blue128;\red192\green192\blue192;\red0\green0\blue0;\red0\green0\blue0;}{\*\defchp \fs24\kerning2\loch\af31506\hich\af31506\dbch\af31505 }{\*\defpap 
+\ql \li0\ri0\sa160\sl278\slmult1\widctlpar\wrapdefault\aspalpha\aspnum\faauto\adjustright\rin0\lin0\itap0 }\noqfpromote {\upr{\stylesheet{\ql \li0\ri0\sa160\sl278\slmult1\widctlpar\wrapdefault\aspalpha\aspnum\faauto\adjustright\rin0\lin0\itap0 
+\rtlch\fcs1 \af31507\afs24\alang1025 \ltrch\fcs0 \fs24\lang8192\langfe8192\kerning2\loch\f31506\hich\af31506\dbch\af31505\cgrid\langnp8192\langfenp8192 \snext0 \sqformat \spriority0 Normal;}{\*\cs10 \additive \ssemihidden \sunhideused \spriority1 
+Default Paragraph Font;}{\*\ts11\tsrowd\trftsWidthB3\trpaddl108\trpaddr108\trpaddfl3\trpaddft3\trpaddfb3\trpaddfr3\trcbpat1\trcfpat1\tblind0\tblindtype3\tsvertalt\tsbrdrt\tsbrdrl\tsbrdrb\tsbrdrr\tsbrdrdgl\tsbrdrdgr\tsbrdrh\tsbrdrv 
+\ql \li0\ri0\sa160\sl278\slmult1\widctlpar\wrapdefault\aspalpha\aspnum\faauto\adjustright\rin0\lin0\itap0 \rtlch\fcs1 \af31507\afs24\alang1025 \ltrch\fcs0 
+\fs24\lang8192\langfe8192\kerning2\loch\f31506\hich\af31506\dbch\af31505\cgrid\langnp8192\langfenp8192 \snext11 \ssemihidden \sunhideused Normal Table;}}{\*\ud\uc0{\stylesheet{\ql \li0\ri0\sa160\sl278\slmult1
 \widctlpar\wrapdefault\aspalpha\aspnum\faauto\adjustright\rin0\lin0\itap0 \rtlch\fcs1 \af31507\afs24\alang1025 \ltrch\fcs0 \fs24\lang8192\langfe8192\kerning2\loch\f31506\hich\af31506\dbch\af31505\cgrid\langnp8192\langfenp8192 
 \snext0 \sqformat \spriority0 Normal;}{\*\cs10 \additive \ssemihidden \sunhideused \spriority1 Default Paragraph Font;}{\*
 \ts11\tsrowd\trftsWidthB3\trpaddl108\trpaddr108\trpaddfl3\trpaddft3\trpaddfb3\trpaddfr3\trcbpat1\trcfpat1\tblind0\tblindtype3\tsvertalt\tsbrdrt\tsbrdrl\tsbrdrb\tsbrdrr\tsbrdrdgl\tsbrdrdgr\tsbrdrh\tsbrdrv \ql \li0\ri0\sa160\sl278\slmult1
 \widctlpar\wrapdefault\aspalpha\aspnum\faauto\adjustright\rin0\lin0\itap0 \rtlch\fcs1 \af31507\afs24\alang1025 \ltrch\fcs0 \fs24\lang8192\langfe8192\kerning2\loch\f31506\hich\af31506\dbch\af31505\cgrid\langnp8192\langfenp8192 
-\snext11 \ssemihidden \sunhideused Normal Table;}}{\*\ud\uc0{\stylesheet{\ql \li0\ri0\sa160\sl278\slmult1\widctlpar\wrapdefault\aspalpha\aspnum\faauto\adjustright\rin0\lin0\itap0 \rtlch\fcs1 \af31507\afs24\alang1025 \ltrch\fcs0 
-\fs24\lang8192\langfe8192\kerning2\loch\f31506\hich\af31506\dbch\af31505\cgrid\langnp8192\langfenp8192 \snext0 \sqformat \spriority0 Normal;}{\*\cs10 \additive \ssemihidden \sunhideused \spriority1 Default Paragraph Font;}{\*
-\ts11\tsrowd\trftsWidthB3\trpaddl108\trpaddr108\trpaddfl3\trpaddft3\trpaddfb3\trpaddfr3\trcbpat1\trcfpat1\tblind0\tblindtype3\tsvertalt\tsbrdrt\tsbrdrl\tsbrdrb\tsbrdrr\tsbrdrdgl\tsbrdrdgr\tsbrdrh\tsbrdrv \ql \li0\ri0\sa160\sl278\slmult1
-\widctlpar\wrapdefault\aspalpha\aspnum\faauto\adjustright\rin0\lin0\itap0 \rtlch\fcs1 \af31507\afs24\alang1025 \ltrch\fcs0 \fs24\lang8192\langfe8192\kerning2\loch\f31506\hich\af31506\dbch\af31505\cgrid\langnp8192\langfenp8192 
-\snext11 \ssemihidden \sunhideused Normal Table;}}}}{\*\rsidtbl \rsid3309508\rsid8796867\rsid9992920}{\mmathPr\mmathFont34\mbrkBin0\mbrkBinSub0\msmallFrac0\mdispDef1\mlMargin0\mrMargin0\mdefJc1\mwrapIndent1440\mintLim0\mnaryLim1}{\info
-{\upr{\operator Muhammad Wasiq Qureshi}{\*\ud\uc0{\operator Muhammad Wasiq Qureshi}}}{\creatim\yr2026\mo11\dy26\hr13\min1}{\revtim\yr2026\mo11\dy26\hr13\min1}{\version2}{\edmins0}{\nofpages2}{\nofwords675}{\nofchars3848}{\upr{\nofcharsws4514}
-{\*\ud\uc0{\nofcharsws4514}}}{\vern127}}{\*\xmlnstbl {\xmlns1 http://schemas.microsoft.com/office/word/2003/wordml}}\paperw12240\paperh15840\margl1440\margr1440\margt1440\margb1440\gutter0\ltrsect 
+\snext11 \ssemihidden \sunhideused Normal Table;}}}}{\*\rsidtbl \rsid659194\rsid3548134\rsid7997345}{\mmathPr\mmathFont34\mbrkBin0\mbrkBinSub0\msmallFrac0\mdispDef1\mlMargin0\mrMargin0\mdefJc1\mwrapIndent1440\mintLim0\mnaryLim1}{\info
+{\upr{\operator Muhammad Wasiq Qureshi}{\*\ud\uc0{\operator Muhammad Wasiq Qureshi}}}{\creatim\yr2026\mo11\dy28\hr13\min13}{\revtim\yr2026\mo11\dy28\hr13\min14}{\version2}{\edmins1}{\nofpages3}{\nofwords1084}{\nofchars6184}{\upr{\nofcharsws7254}
+{\*\ud\uc0{\nofcharsws7254}}}{\vern127}}{\*\xmlnstbl {\xmlns1 http://schemas.microsoft.com/office/word/2003/wordml}}\paperw12240\paperh15840\margl1440\margr1440\margt1440\margb1440\gutter0\ltrsect 
 \widowctrl\ftnbj\aenddoc\trackmoves0\trackformatting1\donotembedsysfont0\relyonvml0\donotembedlingdata1\grfdocevents0\validatexml0\showplaceholdtext0\ignoremixedcontent0\saveinvalidxml0\showxmlerrors0\horzdoc\dghspace120\dgvspace120\dghorigin1701
-\dgvorigin1984\dghshow0\dgvshow3\jcompress\viewkind1\viewscale130\rsidroot8796867 \fet0{\*\wgrffmtfilter 2450}\ilfomacatclnup0\ltrpar \sectd \ltrsect\linex0\sectdefaultcl\sftnbj {\*\pnseclvl1\pnucrm\pnstart1\pnindent720\pnhang {\pntxta .}}{\*\pnseclvl2
+\dgvorigin1984\dghshow0\dgvshow3\jcompress\viewkind1\viewscale110\rsidroot3548134 \fet0{\*\wgrffmtfilter 2450}\ilfomacatclnup0\ltrpar \sectd \ltrsect\linex0\sectdefaultcl\sftnbj {\*\pnseclvl1\pnucrm\pnstart1\pnindent720\pnhang {\pntxta .}}{\*\pnseclvl2
 \pnucltr\pnstart1\pnindent720\pnhang {\pntxta .}}{\*\pnseclvl3\pndec\pnstart1\pnindent720\pnhang {\pntxta .}}{\*\pnseclvl4\pnlcltr\pnstart1\pnindent720\pnhang {\pntxta )}}{\*\pnseclvl5\pndec\pnstart1\pnindent720\pnhang {\pntxtb (}{\pntxta )}}{\*\pnseclvl6
 \pnlcltr\pnstart1\pnindent720\pnhang {\pntxtb (}{\pntxta )}}{\*\pnseclvl7\pnlcrm\pnstart1\pnindent720\pnhang {\pntxtb (}{\pntxta )}}{\*\pnseclvl8\pnlcltr\pnstart1\pnindent720\pnhang {\pntxtb (}{\pntxta )}}{\*\pnseclvl9\pnlcrm\pnstart1\pnindent720\pnhang 
-{\pntxtb (}{\pntxta )}}\pard\plain \ltrpar\ql \li0\ri0\sa200\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin0\itap0 \rtlch\fcs1 \af31507\afs24\alang1025 \ltrch\fcs0 
-\fs24\lang8192\langfe8192\kerning2\loch\af31506\hich\af31506\dbch\af31505\cgrid\langnp8192\langfenp8192 {\rtlch\fcs1 \ab\af37\afs36 \ltrch\fcs0 \b\f37\fs36\cf19\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 IIUI Examination System - All Rules
-\hich\af37\dbch\af31505\loch\f37  
-\par }\pard \ltrpar\ql \li0\ri0\sa240\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin0\itap0 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf20\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Department of Computer Science & IT
-\par }\pard \ltrpar\ql \li0\ri0\sa160\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin0\itap0 {\rtlch\fcs1 \ab\af37\afs28 \ltrch\fcs0 \b\f37\fs28\cf19\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 1. Datesheet (Exam Schedule) Rules
-\par }\pard \ltrpar\ql \fi-360\li720\ri0\sa100\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin720\itap0 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 
-\ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 No Same-Time Clash for Students:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- A student can never have two exams in the same time slot.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Only 1 Regular Paper Per Day:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37  A student can have at most 1 regular paper in a day (except a few special university-approved general courses).
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Maximum 2 Papers Per Day:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37  In one day, a student can have at most 2 papers in total (1 regular paper + 1 back/repeater paper in different time slots, or 1 back paper alone).
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 No Teacher Clash:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 
-\hich\af37\dbch\af31505\loch\f37  One teacher cannot have two different course exams in the same time slot, even if they are for different batches o\hich\af37\dbch\af31505\loch\f37 r sections.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Room Space Check:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 
-\hich\af37\dbch\af31505\loch\f37  The total number of students taking exams in one time slot must fit inside the total seats available across all rooms.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Exam Timings (Midterm & Terminal):}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- Midterm has 4 slots per day (Morning 1: 08:45-10:15, Morning 2: 10:30-12:00, Evening 1: 14:00-15:30, Evening 2: 15:45-17:15). Terminal has 2 slots per day (Morning: 09:00-12:00, Evening: 14:00-17:00; Friday Morning: 08:45-11:45).
-\par }\pard \ltrpar\ql \fi-360\li720\ri0\sa200\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin720\itap0 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 
-\ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Lab Exams:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- Lab exams can be scheduled together with written exam days or on separate dedicat\hich\af37\dbch\af31505\loch\f37 ed lab days.
-\par }\pard \ltrpar\ql \li0\ri0\sa160\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin0\itap0 {\rtlch\fcs1 \ab\af37\afs28 \ltrch\fcs0 \b\f37\fs28\cf19\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 2. Seating Plan Rules
-\par }\pard \ltrpar\ql \fi-360\li720\ri0\sa100\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin720\itap0 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 
-\ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Maximum 2 Papers Per Hall:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- Only up to 2 different exam papers can be seated together in one examination hall. This makes it easy for invigilators to distribute and collect papers.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Alternating Columns (No Cheating):}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- If 2 papers (A and B) are in one hall, columns strictly alternate (Column 1 = Paper A, Column 2 = Paper B, Column 3 = Paper A, Column 4 = Paper B). If only 1 paper is in a hall, every second column is left empty (Paper A, Empty, Paper A, Empty).
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 No Side-by\hich\af37\dbch\af31505\loch\f37 -Side Same Paper:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37  Students sitting next to each other will never have the same course paper.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Computer Labs:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 
-\hich\af37\dbch\af31505\loch\f37  Only 1 lab exam is seated in a computer lab at a time (no alternating columns).
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Roll Number Order & Teacher Grouping:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- Roll numbers are placed from front to back in each column. Students of the same course and same teacher sit together in one group, with at least 5 empty buffer seats left after each teacher's group.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 One Seat Per Student:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 
-\hich\af37\dbch\af31505\loch\f37  A student's roll number can only be assigned to 1 seat in a\hich\af37\dbch\af31505\loch\f37  time slot (never duplicated in two rooms).
-\par }\pard \ltrpar\ql \fi-360\li720\ri0\sa200\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin720\itap0 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 
-\ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Room Capacity Limit:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- The number of students seated in a room can never exceed that room's usable seat limit.
-\par }\pard \ltrpar\ql \li0\ri0\sa160\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin0\itap0 {\rtlch\fcs1 \ab\af37\afs28 \ltrch\fcs0 \b\f37\fs28\cf19\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 3. Invigilation (Teacher Duty) Rules
-\par }\pard \ltrpar\ql \fi-360\li720\ri0\sa100\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin720\itap0 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 
-\ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Invigilators Needed Per Room:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- Room 26 always needs 3 invigilators, Room 18 needs 2 invigilators, and all other standard halls need 1 invigilator. Computer labs need 1 course instructor.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Own-Subject Duty:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 
-\hich\af37\dbch\af31505\loch\f37  A teacher whose course exam is happening must be present in the room where their students are sitting. If their \hich\af37\dbch\af31505\loch\f37 
-class is split into multiple rooms, they are placed in the room with the most students. Own-subject duties do not count toward the extra duty limit.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 One Room Per Slot:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 
-\hich\af37\dbch\af31505\loch\f37  A teacher cannot be assigned to two different rooms in the same time slot.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Morning Priority for Senior Teachers:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37  Senior professors in the regular duty pool are given priority for morning slots.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Regular Faculty Duty Limit:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37  Regular teachers have a maximum limit of 3 to 4 extra invigilation duties.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 ECR (Examination Control Room) Shift Rotation:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37  One ECR member is assigned for the Morning shift and one for the Evening shift on each exam day (rotating fairly among ECR members, stationed at Room 26). ECR du
-\hich\af37\dbch\af31505\loch\f37 ties are exempt from the extra duty limit, and a teacher with their own paper in a slot does not take ECR duty.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Chairman / HOD:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 
-\hich\af37\dbch\af31505\loch\f37  The Chairman only performs 1 duty (their own course exam) and does not get extra duties.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Most-Senior Professors:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37  Given at most 2 extra duties, and only when there is an urgent shortage after all other eligible teachers are assigned. Their own-paper duty is still required.
-\par \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 \ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Visiting & No-Duty Faculty:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37  Visiting teachers only attend their own exam. No-duty teachers are never assi\hich\af37\dbch\af31505\loch\f37 
-gned routine duties and only visit their exam room for student questions.
-\par }\pard \ltrpar\ql \fi-360\li720\ri0\sa200\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin720\itap0 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 
-\ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Manual Changes:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- Any manual duty change made by the admin is checked for clashes and saved safely during recalculation unless removed.
-\par }\pard \ltrpar\ql \li0\ri0\sa160\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin0\itap0 {\rtlch\fcs1 \ab\af37\afs28 \ltrch\fcs0 \b\f37\fs28\cf19\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 4. Roll Number Slips & UMC Rules
-\par }\pard \ltrpar\ql \fi-360\li720\ri0\sa100\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin720\itap0 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 
-\ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 Roll Number Slips:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- Each student's slip automatically shows their exam dates, timings, room name, and exact seat (Row and Column) from the published datesheet and seating plan.
-\par }\pard \ltrpar\ql \fi-360\li720\ri0\sa200\sl276\slmult1\nowidctlpar\wrapdefault\faauto\rin0\lin720\itap0 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \bullet \hich\af37\dbch\af31505\loch\f37  }{\rtlch\fcs1 \ab\af37\afs22 
-\ltrch\fcs0 \b\f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 UMC (Unfair Means Case) Reporting:}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\cf21\kerning0\insrsid3309508 \hich\af37\dbch\af31505\loch\f37 
- Before saving a UMC report or creating its PDF, the sy\hich\af37\dbch\af31505\loch\f37 stem checks that the student's roll number, course, time slot, room, and invigilator match the actual exam records.}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 
-\f37\fs22\cf21\kerning0\insrsid3309508 
+{\pntxtb (}{\pntxta )}}\pard\plain \ltrpar\qc \li0\ri0\nowidctlpar\wrapdefault\faauto\rin0\lin0\itap0 \rtlch\fcs1 \af31507\afs24\alang1025 \ltrch\fcs0 \fs24\lang8192\langfe8192\kerning2\loch\af31506\hich\af31506\dbch\af31505\cgrid\langnp8192\langfenp8192 
+{\rtlch\fcs1 \ab\af37\afs32 \ltrch\fcs0 \b\f37\fs32\kerning0\insrsid7997345 \hich\af37\dbch\af31505\loch\f37 IIUI Examination System - All Rules}{\rtlch\fcs1 \af37\afs32 \ltrch\fcs0 \f37\fs32\kerning0\insrsid7997345 
+\par }{\rtlch\fcs1 \ab\af37 \ltrch\fcs0 \b\f37\kerning0\insrsid7997345 \hich\af37\dbch\af31505\loch\f37 Department of Computer Science & IT}{\rtlch\fcs1 \af37 \ltrch\fcs0 \f37\kerning0\insrsid7997345 
+\par }\pard \ltrpar\ql \li0\ri0\nowidctlpar\wrapdefault\faauto\rin0\lin0\itap0\pararsid3548134 {\rtlch\fcs1 \ab\af37\afs26 \ltrch\fcs0 \b\f37\fs26\kerning0\insrsid7997345 \hich\af37\dbch\af31505\loch\f37 1. Datesheet (Exam Schedule) Rules}{\rtlch\fcs1 
+\af37\afs26 \ltrch\fcs0 \f37\fs26\kerning0\insrsid7997345 
+\par }\pard \ltrpar\ql \fi-180\li360\ri0\nowidctlpar\wrapdefault\faauto\rin0\lin360\itap0\pararsid3548134 {\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\kerning0\insrsid7997345 \bullet \tab \hich\af37\dbch\af31505\loch\f37 
+No Same-Slot Clash: A student cannot have two exams in the exact same time slot.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Only 1 Regular Paper per Day: A student can have at most 1 regular paper on one calendar day.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Maximum 2 Papers per Day: A student can have at most 2 papers on one day. The papers must be in different time slots.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Morning to Evening Rule: A student should not have an evening paper and then a morning paper on the next day.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Midterm Workload Rule: For midterm exams, try to schedule more papers in the early dates and give mor\hich\af37\dbch\af31505\loch\f37 ning sessions priority.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Midterm Misc/RPT Rule: Regular and Misc/RPT papers can be scheduled on the same date, but not in the same time slot.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Terminal/Final Study-Gap Rule: In final or terminal exams, a batch should get at least 1 free day between two regular theory papers. Papers should not be on consecutive calendar days.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Misc/RPT in Terminal: Misc/RPT papers are separate and do not need to follow the regular batch study-gap rule.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Final-Term Recognition: 10 or more exam dates are treated as a termi\hich\af37\dbch\af31505\loch\f37 nal/final schedule.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 No Teacher Clash: A teacher cannot conduct two different course exams in the same time slot.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 No ECR Clash: All three ECR members cannot be assigned examinations or duties in the same time slot.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 All Sections of a Course: All students and sections taking the same course should get the same exam slot.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Room Capacity: The total students in a slot must fit in the available examination halls.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Written/Lab Separation: Written exams use examination halls. Lab exams use computer labs.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 L\hich\af37\dbch\af31505\loch\f37 ab Scheduling: Lab exams may run together with theory exams or on separate lab days.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Complete Schedule: No partial datesheet is published. Every schedulable paper must be placed successfully.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Exam Timings: Midterm uses Morning and Evening slots. Terminal/final uses the configured terminal slots.
+\par }{\rtlch\fcs1 \ab\af37\afs26 \ltrch\fcs0 \b\f37\fs26\kerning0\insrsid7997345 \hich\af37\dbch\af31505\loch\f37 2. Seating Plan Rules}{\rtlch\fcs1 \af37\afs26 \ltrch\fcs0 \f37\fs26\kerning0\insrsid7997345 
+\par }{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\kerning0\insrsid7997345 \bullet \tab \hich\af37\dbch\af31505\loch\f37 Maximum 2 Papers per Hall: One hall can have at most 2 different exam papers.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Alternating Columns: When 2 papers are in a hall, their columns alternate. If 1 paper is in a hall, every s\hich\af37\dbch\af31505\loch\f37 econd column is left empty.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 No Side-by-Side Same Paper: Students sitting next to each other should not have the same course and the same teacher.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Roll Number Order: Roll numbers are filled from front to back in each column.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Teacher Grouping: Students of the same course and teacher sit together.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Buffer Seats: Empty or buffer seats are kept where required after a teacher group.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Computer Lab Seating: Only 1 course or teacher is used in 1 computer lab at a time. No alternating-column rule is applied in labs.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 One Seat per Student: A student can be assigned only one seat in a time slot.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Room Capacity: A room cannot have more students than its usable seat capacity.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Best Room Use: Available rooms are selected to reduce empty seats and use large rooms efficiently.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Real-Time Room Check: Written exam allocations must use halls and lab exam allocations must use computer labs.
+\par }{\rtlch\fcs1 \ab\af37\afs26 \ltrch\fcs0 \b\f37\fs26\kerning0\insrsid7997345 \hich\af37\dbch\af31505\loch\f37 3. Inv\hich\af37\dbch\af31505\loch\f37 igilation (Teacher Duty) Rules}{\rtlch\fcs1 \af37\afs26 \ltrch\fcs0 \f37\fs26\kerning0\insrsid7997345 
+
+\par }{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\kerning0\insrsid7997345 \bullet \tab \hich\af37\dbch\af31505\loch\f37 Invigilators Needed: Room 26 needs 3 invigilators, Room 18 needs 2 invigilators, and other standard halls need 1 invigilator.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Computer Lab Duty: Each computer lab needs 1 invigilator, and it should be the course instructor.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Own-Subject Duty: A teacher whose course exam is being held should be present in the room where that course is seated.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 One Duty per Slot: A teacher cannot be assigned to two rooms or duties in the same time slot.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Own-Subject Workload: Own-subject \hich\af37\dbch\af31505\loch\f37 duties do not count as extra duties.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Regular Faculty Limit: Regular faculty have a fixed extra-duty limit.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Chairman/HOD: The Chairman or HOD can only perform the duty of their own course exam. They cannot receive regular extra duty.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Chairman/HOD Protection: The Chairman/HOD role cannot be changed or bypassed by a manual override.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 ECR Shift: One ECR member handles the morning ECR shift and another handles the evening ECR shift on an exam day.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 ECR Difference: The morning and evening ECR members must\hich\af37\dbch\af31505\loch\f37  be different on the same date.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 ECR Own Exam: An ECR member cannot take ECR duty in a shift where they have their own subject exam.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 ECR No Double Duty: An active ECR Shift Incharge cannot also invigilate a hall or lab in the same shift.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 ECR Workload: ECR duties are exempt from the regular extra-duty limit.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 ECR Protection: ECR members and protected ECR restrictions cannot be bypassed by a manual override.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Visiting Faculty: Visiting faculty should receive only their own-subject duty.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 No-Duty Facul\hich\af37\dbch\af31505\loch\f37 ty: No-Duty faculty are not given routine invigilation duties.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Senior Faculty: Senior professors receive morning priority where applicable and have a limited extra-duty rule.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Manual Changes: Manual duty changes are validated for clashes, role rules, room capacity, and duty limits.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Protected-Rule Error: A Chairman, ECR, or No-Duty restriction violation must show an error. It must not be forced through a confirmation override.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Recalculation: Valid manual duties remain saved during recalculation unless the admin releases or replaces them.
+\par }{\rtlch\fcs1 \ab\af37\afs26 \ltrch\fcs0 \b\f37\fs26\kerning0\insrsid7997345 \hich\af37\dbch\af31505\loch\f37 4. Time Slot, Room and Master Data Rules}{\rtlch\fcs1 \af37\afs26 \ltrch\fcs0 \f37\fs26\kerning0\insrsid7997345 
+\par }{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\kerning0\insrsid7997345 \bullet \tab \hich\af37\dbch\af31505\loch\f37 Valid Dates: The start date cannot be after the end date.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Time Order: The end time must be later than the start time.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Duplicate Slots: The same date and time slot cannot be created twice.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Weekend Option: Saturday and Sunday can be skipped when weekend skipping is selected.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Room Name: Room names must be unique.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Room Size: Room rows and columns m\hich\af37\dbch\af31505\loch\f37 ust be valid and within the configured limits.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Room Capacity: Room capacity must match the configured rows and columns unless an approved capacity override is provided.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Course Data: Course codes must be unique and course titles are required.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Student Data: Roll numbers must be unique.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Student Enrollment: A student must have at least 1 course enrollment.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Instructor Assignment: An instructor assignment must refer to an existing course.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Last Room: The system does not allow deleting the only remainin\hich\af37\dbch\af31505\loch\f37 g room.
+\par }{\rtlch\fcs1 \ab\af37\afs26 \ltrch\fcs0 \b\f37\fs26\kerning0\insrsid7997345 \hich\af37\dbch\af31505\loch\f37 5. Roll Number Slip Rules}{\rtlch\fcs1 \af37\afs26 \ltrch\fcs0 \f37\fs26\kerning0\insrsid7997345 
+\par }{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\kerning0\insrsid7997345 \bullet \tab \hich\af37\dbch\af31505\loch\f37 Slip Details: The roll number slip shows exam dates, time, room, row, and seat column.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Course Matching: The slip must use the currently published datesheet and seating plan.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Candidate Documents: Candidates must bring their printed roll slip and university ID card.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Reporting Time: Candidates should report at least 15 minutes before the exam.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Attendance Rule: A student with less than 75 percent attendance may be ineligible for that exam.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Prohibited Items: Mobile p\hich\af37\dbch\af31505\loch\f37 hones and electronic gadgets are prohibited in examination halls.
+\par }{\rtlch\fcs1 \ab\af37\afs26 \ltrch\fcs0 \b\f37\fs26\kerning0\insrsid7997345 \hich\af37\dbch\af31505\loch\f37 6. UMC and System Rules}{\rtlch\fcs1 \af37\afs26 \ltrch\fcs0 \f37\fs26\kerning0\insrsid7997345 
+\par }{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\kerning0\insrsid7997345 \bullet \tab \hich\af37\dbch\af31505\loch\f37 UMC Match: The student's roll number, course, slot, room, and invigilator must match actual exam records.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 UMC Evidence: A UMC report should include the required evidence and remarks.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Invigilator Authorization: Only the assigned invigilator in that slot and room can submit the UMC report.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Automatic Seating Recalculation: Room, course, student, teacher, or time-slot changes clear old seating/cache data.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Published Datesheet: A new published datesheet replaces the old datesheet and rebuilds the invigilation roster.
+\par \bullet \tab \hich\af37\dbch\af31505\loch\f37 Data Persistence: Changes are saved in SQLite and remain available after refresh.}{\rtlch\fcs1 \af37\afs22 \ltrch\fcs0 \f37\fs22\kerning0\insrsid7997345 
 \par }{\*\themedata 504b030414000600080000002100e9de0fbfff0000001c020000130000005b436f6e74656e745f54797065735d2e786d6cac91cb4ec3301045f748fc83e52d4a
 9cb2400825e982c78ec7a27cc0c8992416c9d8b2a755fbf74cd25442a820166c2cd933f79e3be372bd1f07b5c3989ca74aaff2422b24eb1b475da5df374fd9ad
 5689811a183c61a50f98f4babebc2837878049899a52a57be670674cb23d8e90721f90a4d2fa3802cb35762680fd800ecd7551dc18eb899138e3c943d7e503b6
@@ -277,8 +286,8 @@ fffffffffffffffffdfffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffff
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-ffffffffffffffffffffffffffffffff52006f006f007400200045006e00740072007900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000016000500ffffffffffffffffffffffff0c6ad98892f1d411a65f0040963251e500000000000000000000000030e0
-9e5e7c7ddd01feffffff00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffff00000000000000000000000000000000000000000000000000000000
+ffffffffffffffffffffffffffffffff52006f006f007400200045006e00740072007900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000016000500ffffffffffffffffffffffff0c6ad98892f1d411a65f0040963251e5000000000000000000000000b075
+fb79107fdd01feffffff00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffff00000000000000000000000000000000000000000000000000000000
 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000
 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffff000000000000000000000000000000000000000000000000
 0000000000000000000000000000000000000000000000000105000000000000}}

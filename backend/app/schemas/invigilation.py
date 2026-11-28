@@ -16,12 +16,14 @@ class DutyCreateIn(BaseModel):
     instructor: str = Field(min_length=1)
     status: str = "assigned"
     notes: str = ""
+    force: bool = False
 
 
 class DutyUpdateIn(BaseModel):
     instructor: Optional[str] = None
     status: Optional[str] = None
     notes: Optional[str] = None
+    force: bool = False
 
 
 class FacultyPolicyIn(BaseModel):

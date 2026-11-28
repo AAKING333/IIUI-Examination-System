@@ -12,6 +12,7 @@ class UMCReportIn(BaseModel):
     details: str = Field("", max_length=4000)
     evidence: List[str] = Field(..., min_length=1, max_length=10)
     signature_data: str = Field(..., min_length=16, max_length=2_000_000)
+    student_signature: Optional[str] = Field("", max_length=2_000_000)
 
     @field_validator("roll_no")
     @classmethod
@@ -59,6 +60,7 @@ class UMCReportUpdateIn(BaseModel):
     details: Optional[str] = Field(None, max_length=4000)
     evidence: Optional[List[str]] = Field(None, min_length=1, max_length=10)
     signature_data: Optional[str] = Field(None, min_length=16, max_length=2_000_000)
+    student_signature: Optional[str] = Field(None, max_length=2_000_000)
     student_statement: Optional[str] = Field(None, max_length=4000)
     invigilator_remarks: Optional[str] = Field(None, max_length=4000)
     instructor_comments: Optional[str] = Field(None, max_length=4000)

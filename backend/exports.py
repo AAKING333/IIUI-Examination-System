@@ -47,6 +47,9 @@ HEADER_FONT = Font(name="Times New Roman", size=11, bold=True, color="FFFFFF")
 DATE_BANNER_FILL = PatternFill("solid", fgColor="14532D")  # Dark Forest Green for crisp Day separation
 DATE_BANNER_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
 SLOT_SEP_FILL = PatternFill("solid", fgColor="E2EFE8")  # Light soft mint/slate tint for slot separation
+MORNING_SESSION_FILL = PatternFill("solid", fgColor="C5E0B4")  # Soft Sage Green for Morning sessions
+EVENING_SESSION_FILL = PatternFill("solid", fgColor="92D050")  # Fresh Bright Green for Evening sessions
+SESSION_SUBHEADER_FONT = Font(name="Times New Roman", size=11, bold=True, italic=True, color="0B3B2C")
 
 DATA_FONT = Font(name="Times New Roman", size=10, bold=False, color="111827")
 DATA_BOLD_FONT = Font(name="Times New Roman", size=10, bold=True, color="111827")
@@ -347,7 +350,7 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
         total_day_students = sum(e.get("students", 0) for e in day_entries)
 
         # Dark Date section banner with Date (Day) on left & Total Day Candidates on right
-        ws.row_dimensions[curr_row].height = 26
+        ws.row_dimensions[curr_row].height = 30
         ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols - 2)
         ws.merge_cells(start_row=curr_row, start_column=ncols - 1, end_row=curr_row, end_column=ncols)
 
@@ -364,10 +367,16 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
         total_banner_cell.fill = DATE_BANNER_FILL
         total_banner_cell.alignment = Alignment(horizontal="right", vertical="center")
 
+        day_border_side = Side(style="medium", color="000000")
         for col_i in range(1, ncols + 1):
             cell_obj = ws.cell(row=curr_row, column=col_i)
             cell_obj.fill = DATE_BANNER_FILL
-            cell_obj.border = CELL_BORDER
+            cell_obj.border = Border(
+                left=THIN_BORDER_SIDE,
+                right=THIN_BORDER_SIDE,
+                top=day_border_side,
+                bottom=day_border_side,
+            )
         curr_row += 1
 
         # Group by slot within this day
@@ -380,6 +389,28 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
         for slot_idx, ((slot_id, start_time, end_time), slot_entries) in enumerate(slots_in_day.items()):
             time_str = _format_time_range_12(start_time, end_time)
             total_students_session = sum(e.get("students", 0) for e in slot_entries)
+
+            # Determine Morning vs Evening for distinct green sub-header shade
+            try:
+                start_hour = int(str(start_time or "08:00").split(":")[0])
+            except (ValueError, IndexError):
+                start_hour = 8
+            is_morning_slot = start_hour < 12
+            session_label = f"{'Morning' if is_morning_slot else 'Evening'} -> {time_str}"
+            session_fill = MORNING_SESSION_FILL if is_morning_slot else EVENING_SESSION_FILL
+
+            # Session Sub-header row (merged across all columns)
+            ws.row_dimensions[curr_row].height = 22
+            ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols)
+            sub_cell = ws.cell(row=curr_row, column=1, value=session_label)
+            sub_cell.font = SESSION_SUBHEADER_FONT
+            sub_cell.fill = session_fill
+            sub_cell.alignment = CENTER_ALIGN
+            for col_i in range(1, ncols + 1):
+                sc_cell = ws.cell(row=curr_row, column=col_i)
+                sc_cell.fill = session_fill
+                sc_cell.border = CELL_BORDER
+            curr_row += 1
 
             # Group courses in this session by unique course_code
             course_map = {}
@@ -421,7 +452,14 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
 
             for idx, sc in enumerate(slot_courses):
                 r = curr_row + idx
-                ws.row_dimensions[r].height = 24
+                # Dynamic row height so wrapped course titles / room lists never clip
+                max_lines = max(
+                    1,
+                    (len(sc["course_name"]) + 35) // 36,
+                    (len(sc["instructor"]) + 32) // 33,
+                    (len(sc["rooms"]) + 18) // 19,
+                )
+                ws.row_dimensions[r].height = max(24, max_lines * 15)
 
                 # Col 1: Time (merged across session)
                 c1 = ws.cell(row=r, column=1, value=time_str if idx == 0 else "")
@@ -482,16 +520,6 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
 
             curr_row += k
 
-            # Light separator row between time slots of the same day
-            if slot_idx < num_slots_in_day - 1:
-                ws.row_dimensions[curr_row].height = 10
-                ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols)
-                for col_i in range(1, ncols + 1):
-                    sep_c = ws.cell(row=curr_row, column=col_i)
-                    sep_c.fill = SLOT_SEP_FILL
-                    sep_c.border = CELL_BORDER
-                curr_row += 1
-
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -527,7 +555,9 @@ def datesheet_pdf(datesheet_entries, seating_by_slot, version="1.2", is_finalter
 
     pdf.set_font("Helvetica", "", 8)
     headings_style = FontFace(emphasis="BOLD", color=255, fill_color=(11, 59, 44))
-    banner_style = FontFace(emphasis="BOLD", color=(11, 59, 44), fill_color=(235, 243, 238))
+    banner_style = FontFace(emphasis="BOLD", size_pt=9.5, color=(255, 255, 255), fill_color=(11, 59, 44))
+    morning_band_style = FontFace(emphasis="BOLD", size_pt=7.5, color=(146, 64, 14), fill_color=(254, 243, 199))
+    evening_band_style = FontFace(emphasis="BOLD", size_pt=7.5, color=(91, 33, 182), fill_color=(237, 233, 254))
 
     col_widths = (32, 60, 63, 38, 38, 20, 26)
     headers = [
@@ -563,8 +593,17 @@ def datesheet_pdf(datesheet_entries, seating_by_slot, version="1.2", is_finalter
                 key = (e.get("slot_id", ""), e.get("start_time", ""), e.get("end_time", ""))
                 slots_in_day.setdefault(key, []).append(e)
 
-            for (slot_id, start_time, end_time), slot_entries in slots_in_day.items():
+            for slot_idx, ((slot_id, start_time, end_time), slot_entries) in enumerate(slots_in_day.items()):
                 time_str = _clean_pdf_text(_format_time_range_12(start_time, end_time))
+                if slot_idx > 0:
+                    try:
+                        sh_hour = int(str(start_time or "08:00").split(":")[0])
+                    except (ValueError, IndexError):
+                        sh_hour = 8
+                    is_morn = sh_hour < 12
+                    band_label = f"{'MORNING' if is_morn else 'EVENING'} SESSION · {time_str}"
+                    srow = table.row(style=morning_band_style if is_morn else evening_band_style)
+                    srow.cell(_clean_pdf_text(band_label), colspan=7)
                 total_students_session = sum(e.get("students", 0) for e in slot_entries)
 
                 course_map = {}

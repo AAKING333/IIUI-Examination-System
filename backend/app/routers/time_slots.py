@@ -27,8 +27,8 @@ DEFAULT_LAB_MODE = "separate_days"
 LAB_MODE_KEY = "lab_mode"
 LAB_DAYS_COUNT_KEY = "lab_days_count"
 
-# Fixed session rules: midterms run 4 sessions per day, terminal/final exams run 2.
-EXPECTED_DAILY_SESSIONS = {"midterm": 4, "terminal": 2}
+# Fixed session rules: midterms run 4 sessions per day, terminal/final exams run 3.
+EXPECTED_DAILY_SESSIONS = {"midterm": 4, "terminal": 3}
 # Number of sessions before the long morning-to-afternoon break.
 MORNING_SESSIONS = {"midterm": 2, "terminal": 1}
 
@@ -121,12 +121,14 @@ DEFAULT_PRESET_TEMPLATES = {
         "days": 18,
         "long_break_minutes": 120,
         "sessions": [
-            {"start_time": "08:45", "end_time": "11:45", "label": "Morning", "slot_type": "written"},
-            {"start_time": "14:00", "end_time": "17:00", "label": "Evening", "slot_type": "written"},
+            {"start_time": "08:30", "end_time": "11:30", "label": "Morning 1", "slot_type": "written"},
+            {"start_time": "11:45", "end_time": "14:45", "label": "Morning 2", "slot_type": "written"},
+            {"start_time": "15:00", "end_time": "18:00", "label": "Evening", "slot_type": "written"},
         ],
         "friday_sessions": [
-            {"start_time": "08:45", "end_time": "11:45", "label": "Morning", "slot_type": "written"},
-            {"start_time": "14:00", "end_time": "17:00", "label": "Evening", "slot_type": "written"},
+            {"start_time": "08:30", "end_time": "11:30", "label": "Morning 1", "slot_type": "written"},
+            {"start_time": "14:00", "end_time": "17:00", "label": "Evening 1", "slot_type": "written"},
+            {"start_time": "17:15", "end_time": "20:15", "label": "Evening 2", "slot_type": "written"},
         ],
     },
 }
@@ -170,8 +172,8 @@ def save_lab_mode(mode: str, lab_days_count: Optional[int] = None) -> None:
         raise HTTPException(status_code=500, detail=f"Could not persist lab days setting: {e}")
 
 
-def apply_lab_days(lab_mode: str, lab_days_count: Optional[int] = None) -> None:
-    """Stamps every slot with its type: last N exam days are lab-only, or all days stay written."""
+def apply_lab_days(lab_mode: str, lab_days_count: Optional[int] = None, labs_first: bool = False) -> None:
+    """Stamps every slot with its type: dedicated lab days (first week if labs_first else last N days) or all written."""
     dates = sorted({slot["date"] for slot in store.time_slots})
     lab_dates = set()
     if lab_mode == "separate_days":
@@ -182,9 +184,9 @@ def apply_lab_days(lab_mode: str, lab_days_count: Optional[int] = None) -> None:
             if saved_count and isinstance(saved_count, int) and 1 <= saved_count <= 3:
                 count = min(saved_count, len(dates))
             else:
-                count = 2 if len(dates) >= 7 else (1 if len(dates) >= 3 else 0)
+                count = (min(5, len(dates)) if labs_first else 2) if len(dates) >= 7 else (1 if len(dates) >= 3 else 0)
         if count:
-            lab_dates = set(dates[-count:])
+            lab_dates = set(dates[:count] if labs_first else dates[-count:])
     for slot in store.time_slots:
         slot["slot_type"] = "lab" if slot["date"] in lab_dates else "written"
 
@@ -455,7 +457,7 @@ def create_exam_preset(params: SlotPresetIn):
         raise HTTPException(status_code=400, detail="Maximum 3 days can be fixed for labs.")
     if params.lab_mode:
         save_lab_mode(mode, lab_days_count)
-    apply_lab_days(mode, lab_days_count=lab_days_count)
+    apply_lab_days(mode, lab_days_count=lab_days_count, labs_first=(params.preset == "terminal"))
     seating_cache.clear()
     return {
         "message": f"Created {len(created)} slots for the {params.preset} preset.",

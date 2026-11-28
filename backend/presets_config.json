@@ -1,24 +1,30 @@
 {
   "midterm": {
     "name": "Midterm Examination",
-    "days": 9,
+    "days": 6,
     "sessions": [
       {
         "start_time": "08:45",
-        "end_time": "11:15",
+        "end_time": "10:15",
         "label": "Morning 1",
         "slot_type": "written"
       },
       {
-        "start_time": "11:30",
-        "end_time": "14:00",
+        "start_time": "10:30",
+        "end_time": "12:00",
         "label": "Morning 2",
         "slot_type": "written"
       },
       {
-        "start_time": "16:00",
-        "end_time": "18:30",
-        "label": "Evening",
+        "start_time": "14:00",
+        "end_time": "15:30",
+        "label": "Evening 1",
+        "slot_type": "written"
+      },
+      {
+        "start_time": "15:45",
+        "end_time": "17:15",
+        "label": "Evening 2",
         "slot_type": "written"
       }
     ],
@@ -55,29 +61,41 @@
     "days": 10,
     "sessions": [
       {
-        "start_time": "09:00",
-        "end_time": "12:00",
-        "label": "Morning",
+        "start_time": "08:30",
+        "end_time": "11:30",
+        "label": "Morning 1",
         "slot_type": "written"
       },
       {
-        "start_time": "14:00",
-        "end_time": "17:00",
+        "start_time": "11:45",
+        "end_time": "14:45",
+        "label": "Morning 2",
+        "slot_type": "written"
+      },
+      {
+        "start_time": "16:45",
+        "end_time": "19:45",
         "label": "Evening",
         "slot_type": "written"
       }
     ],
     "friday_sessions": [
       {
-        "start_time": "08:45",
-        "end_time": "11:45",
-        "label": "Morning",
+        "start_time": "08:30",
+        "end_time": "11:30",
+        "label": "Morning 1",
         "slot_type": "written"
       },
       {
         "start_time": "14:00",
         "end_time": "17:00",
-        "label": "Evening",
+        "label": "Evening 1",
+        "slot_type": "written"
+      },
+      {
+        "start_time": "17:15",
+        "end_time": "20:15",
+        "label": "Evening 2",
         "slot_type": "written"
       }
     ],

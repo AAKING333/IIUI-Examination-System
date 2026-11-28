@@ -129,6 +129,19 @@ export default function InvigilatorsPage({
 
   // Filter for faculty view
   const [facultySearch, setFacultySearch] = useState('');
+  const [workloadFilter, setWorkloadFilter] = useState('all');
+
+  // Teacher Unavailable / Reassign modal state
+  const [unavailableModalOpen, setUnavailableModalOpen] = useState(false);
+  const [unavailableForm, setUnavailableForm] = useState({
+    instructor: '',
+    exam_date: '',
+    shift: 'all',
+    reason: '',
+    auto_reassign: true,
+  });
+  const [isSavingUnavailable, setIsSavingUnavailable] = useState(false);
+  const [removingUnavailableId, setRemovingUnavailableId] = useState('');
 
   // ECR & Roles view state
   const [ecrTeacherSearch, setEcrTeacherSearch] = useState('');
@@ -140,12 +153,17 @@ export default function InvigilatorsPage({
   const [editDuty, setEditDuty] = useState(null);
   const [editMode, setEditMode] = useState('replace'); // 'replace' | 'swap'
   const [swapTargetId, setSwapTargetId] = useState('');
+  const [swapPartner, setSwapPartner] = useState('');
+  const [replaceSearch, setReplaceSearch] = useState('');
+  const [showEditDetails, setShowEditDetails] = useState(false);
   const [editForm, setEditForm] = useState({ instructor: '', status: 'assigned', notes: '' });
   const [addDutyOpen, setAddDutyOpen] = useState(false);
   const [addDutyForm, setAddDutyForm] = useState(EMPTY_ADD_DUTY);
   const [isSavingDuty, setIsSavingDuty] = useState(false);
   const [confirmRemoveDuty, setConfirmRemoveDuty] = useState(null);
   const [isRemovingDuty, setIsRemovingDuty] = useState(false);
+  const [overrideConfirm, setOverrideConfirm] = useState(null);
+  const [isForcingOverride, setIsForcingOverride] = useState(false);
 
   // Manage Faculty (policy) modal state
   const [manageOpen, setManageOpen] = useState(false);
@@ -182,6 +200,7 @@ export default function InvigilatorsPage({
   const facultyWorkload = useMemo(() => roster?.faculty || [], [roster]);
   const teachersList = useMemo(() => roster?.teachers || [], [roster]);
   const ecrSchedule = useMemo(() => roster?.ecr_schedule || [], [roster]);
+  const unavailabilityList = useMemo(() => roster?.unavailability || [], [roster]);
   const ecrMembers = useMemo(
     () => teachersList.filter((t) => t.is_ecr),
     [teachersList]
@@ -275,6 +294,71 @@ export default function InvigilatorsPage({
     return `${slot.date} (${formatTimeRange12(slot.start_time, slot.end_time)})`;
   }, [slots, rosterSlots]);
 
+  // Jump to Duty Roster filtered to a specific teacher (and optional date)
+  const handleJumpToTeacherDuties = useCallback((instructorName, examDate = '') => {
+    setSearchQuery('');
+    setPersonFilter(instructorName || '');
+    setDateFilter(examDate || '');
+    setTimeFilter('');
+    setTypeFilter('');
+    setSourceFilter('');
+    setStatusFilter('');
+    setActiveView('assignments');
+  }, [setActiveView]);
+
+  // Teacher Unavailable / Reassign handlers
+  const handleOpenUnavailableModal = useCallback((defaultInstructor = '', defaultDate = '') => {
+    const firstDate = defaultDate || rosterSlots[0]?.date || '';
+    setUnavailableForm({
+      instructor: defaultInstructor || '',
+      exam_date: firstDate,
+      shift: 'all',
+      reason: '',
+      auto_reassign: true,
+    });
+    setUnavailableModalOpen(true);
+  }, [rosterSlots]);
+
+  const handleSaveUnavailable = async (e) => {
+    e?.preventDefault?.();
+    if (!unavailableForm.instructor || !unavailableForm.exam_date) {
+      showBanner?.('Please select both a faculty member and an exam date.', 'danger');
+      return;
+    }
+    setIsSavingUnavailable(true);
+    try {
+      const res = await examOpsService.addUnavailability(unavailableForm);
+      await loadRoster();
+      setUnavailableModalOpen(false);
+      const released = res?.released_duties || 0;
+      const reassigned = res?.reassigned_slots || 0;
+      showBanner?.(
+        unavailableForm.auto_reassign && released > 0
+          ? `Marked ${unavailableForm.instructor} unavailable on ${formatHumanDate(unavailableForm.exam_date)} — ${released} dut${released === 1 ? 'y' : 'ies'} automatically reassigned across ${reassigned} slot(s).`
+          : `Marked ${unavailableForm.instructor} unavailable on ${formatHumanDate(unavailableForm.exam_date)}.`,
+        'success'
+      );
+    } catch (err) {
+      showBanner?.(`Could not save unavailability: ${err.message}`, 'danger');
+    } finally {
+      setIsSavingUnavailable(false);
+    }
+  };
+
+  const handleRemoveUnavailable = async (entry) => {
+    if (!entry?.id) return;
+    setRemovingUnavailableId(entry.id);
+    try {
+      await examOpsService.deleteUnavailability(entry.id);
+      await loadRoster();
+      showBanner?.(`Restored availability for ${entry.instructor} (${formatHumanDate(entry.exam_date)}).`, 'success');
+    } catch (err) {
+      showBanner?.(`Failed to remove unavailability: ${err.message}`, 'danger');
+    } finally {
+      setRemovingUnavailableId('');
+    }
+  };
+
   // Recalculate duties handler
   const handleRecalculate = async (targetSlotId = '') => {
     setIsRecalculating(true);
@@ -333,7 +417,22 @@ export default function InvigilatorsPage({
       setAddDutyOpen(false);
       showBanner?.(`Assigned ${addDutyForm.instructor} to room as manual override.`, 'success');
     } catch (err) {
-      showBanner?.(`Assignment failed: ${err.message}`, 'danger');
+      const msg = err.message || 'Assignment failed.';
+      if (
+        /cannot be overridden|cannot be changed|not allowed|already assigned in slot|already assigned in this slot/i.test(msg)
+        && /Chairman|HOD|ECR|visiting|no-duty/i.test(msg)
+      ) {
+        showBanner?.(`Assignment failed: ${msg}`, 'danger');
+      } else if (/already assigned in slot|already assigned in this slot/i.test(msg)) {
+        showBanner?.(`Assignment failed: ${msg}`, 'danger');
+      } else {
+        setOverrideConfirm({
+          mode: 'add',
+          instructor: addDutyForm.instructor,
+          message: msg,
+          payload: addDutyForm,
+        });
+      }
     } finally {
       setIsSavingDuty(false);
     }
@@ -344,6 +443,9 @@ export default function InvigilatorsPage({
     setEditDuty(duty);
     setEditMode('replace');
     setSwapTargetId('');
+    setSwapPartner('');
+    setReplaceSearch('');
+    setShowEditDetails(false);
     setEditForm({
       instructor: duty.instructor,
       status: duty.status || 'assigned',
@@ -383,9 +485,50 @@ export default function InvigilatorsPage({
       setEditDuty(null);
       showBanner?.(`Updated assignment for ${editForm.instructor}.`, 'success');
     } catch (err) {
-      showBanner?.(`Update failed: ${err.message}`, 'danger');
+      const msg = err.message || 'Update failed.';
+      if (
+        /cannot be overridden|cannot be changed|not allowed|already assigned in slot|already assigned in this slot/i.test(msg)
+        && /Chairman|HOD|ECR|visiting|no-duty/i.test(msg)
+      ) {
+        showBanner?.(`Update failed: ${msg}`, 'danger');
+      } else if (/already assigned in slot|already assigned in this slot/i.test(msg)) {
+        showBanner?.(`Update failed: ${msg}`, 'danger');
+      } else {
+        setOverrideConfirm({
+          mode: 'edit',
+          dutyId: editDuty.id,
+          instructor: editForm.instructor,
+          message: msg,
+          payload: editForm,
+        });
+      }
     } finally {
       setIsSavingDuty(false);
+    }
+  };
+
+  const handleConfirmPolicyOverride = async () => {
+    if (!overrideConfirm) return;
+    setIsForcingOverride(true);
+    try {
+      if (overrideConfirm.mode === 'add') {
+        await examOpsService.createDuty({ ...overrideConfirm.payload, force: true });
+        await loadRoster();
+        setOverrideConfirm(null);
+        setAddDutyOpen(false);
+        showBanner?.(`Assigned ${overrideConfirm.instructor} (policy override confirmed).`, 'success');
+      } else {
+        await examOpsService.updateDuty(overrideConfirm.dutyId, { ...overrideConfirm.payload, force: true });
+        await loadRoster();
+        setOverrideConfirm(null);
+        setEditDuty(null);
+        showBanner?.(`Updated assignment for ${overrideConfirm.instructor} (policy override confirmed).`, 'success');
+      }
+    } catch (err) {
+      showBanner?.(`Override failed: ${err.message}`, 'danger');
+      setOverrideConfirm(null);
+    } finally {
+      setIsForcingOverride(false);
     }
   };
 
@@ -679,16 +822,71 @@ export default function InvigilatorsPage({
       .sort((a, b) => a.order - b.order);
   }, [filteredDuties, rosterSlots]);
 
+  // Lookup duties per (slot_id, room_id) for Room Coverage inline display & quick edit
+  const dutiesBySlotRoom = useMemo(() => {
+    const map = new Map();
+    duties.forEach((d) => {
+      const key = `${d.slot_id}::${d.room_id}`;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(d);
+    });
+    return map;
+  }, [duties]);
+
+  // Live preview of duties & ECR shifts affected in Teacher Unavailable modal
+  const unavailablePreview = useMemo(() => {
+    if (!unavailableForm.instructor || !unavailableForm.exam_date) {
+      return { affectedDuties: [], affectedEcrShifts: [] };
+    }
+    const instNorm = unavailableForm.instructor.trim().toLowerCase();
+    const affectedDuties = duties.filter((d) => {
+      if ((d.instructor || '').trim().toLowerCase() !== instNorm) return false;
+      if (d.slot_date !== unavailableForm.exam_date) return false;
+      const isMorn = d.slot_is_morning !== undefined
+        ? d.slot_is_morning
+        : d.slot_start_time
+          ? parseInt(d.slot_start_time.split(':')[0], 10) < 12
+          : true;
+      if (unavailableForm.shift === 'morning' && !isMorn) return false;
+      if (unavailableForm.shift === 'evening' && isMorn) return false;
+      return true;
+    });
+    const dayEcr = ecrSchedule.find((r) => r.date === unavailableForm.exam_date);
+    const affectedEcrShifts = [];
+    if (dayEcr) {
+      if (
+        (unavailableForm.shift === 'all' || unavailableForm.shift === 'morning') &&
+        (dayEcr.morning_ecr || '').trim().toLowerCase() === instNorm
+      ) {
+        affectedEcrShifts.push('Morning ECR');
+      }
+      if (
+        (unavailableForm.shift === 'all' || unavailableForm.shift === 'evening') &&
+        (dayEcr.evening_ecr || '').trim().toLowerCase() === instNorm
+      ) {
+        affectedEcrShifts.push('Evening ECR');
+      }
+    }
+    return { affectedDuties, affectedEcrShifts };
+  }, [unavailableForm.instructor, unavailableForm.exam_date, unavailableForm.shift, duties, ecrSchedule]);
+
   // Filtered faculty for workload view
   const filteredFaculty = useMemo(() => {
     const q = facultySearch.trim().toLowerCase();
-    if (!q) return facultyWorkload;
-    return facultyWorkload.filter(
-      (m) =>
+    return facultyWorkload.filter((m) => {
+      const matchesSearch =
+        !q ||
         m.name.toLowerCase().includes(q) ||
-        (m.courses || []).some((c) => c.toLowerCase().includes(q))
-    );
-  }, [facultyWorkload, facultySearch]);
+        (m.courses || []).some((c) => c.toLowerCase().includes(q));
+      if (!matchesSearch) return false;
+      const maxD = m.max_duties ?? extraDutyCap;
+      const isExempt = m.is_no_duty || m.is_ecl || m.is_chairman || m.is_visiting || m.is_ecr;
+      if (workloadFilter === 'eligible') return !isExempt && (m.extra_duties || 0) < maxD;
+      if (workloadFilter === 'capped') return !isExempt && (m.extra_duties || 0) >= maxD;
+      if (workloadFilter === 'exempt') return isExempt;
+      return true;
+    });
+  }, [facultyWorkload, facultySearch, workloadFilter, extraDutyCap]);
 
   // Candidate instructors for add modal
   const addSlotContext = useMemo(
@@ -725,19 +923,61 @@ export default function InvigilatorsPage({
       .sort((a, b) => (a.slot_date || '').localeCompare(b.slot_date || '') || (a.slot_start_time || '').localeCompare(b.slot_start_time || ''));
   }, [duties, editDuty]);
 
-  // Candidate instructors for edit modal
+  // Candidate instructors for edit modal: ALL faculty members with live availability & quota info
   const editCandidates = useMemo(() => {
     if (!editDuty) return [];
     const slotDuties = duties.filter(
       (d) => d.slot_id === editDuty.slot_id && d.id !== editDuty.id
     );
     const usedInSlot = new Set(slotDuties.map((d) => d.instructor));
-    return facultyWorkload.filter(
-      (m) =>
-        ((!m.is_ecl && !m.is_no_duty && !m.is_chairman && !m.is_visiting && !usedInSlot.has(m.name)) ||
-          m.name === editDuty.instructor)
-    );
-  }, [duties, editDuty, facultyWorkload]);
+    const workloadMap = new Map(facultyWorkload.map((m) => [m.name, m]));
+    const allNames = new Set([
+      ...teachersList.map((t) => t.name),
+      ...facultyWorkload.map((m) => m.name),
+    ]);
+
+    return Array.from(allNames)
+      .map((name) => {
+        const t = teachersList.find((x) => x.name === name) || {};
+        const w = workloadMap.get(name) || {};
+        const maxD = w.max_duties ?? t.effective_cap ?? extraDutyCap;
+        const extraD = w.extra_duties ?? t.extra_duties ?? 0;
+        const isEcl = Boolean(w.is_ecl ?? t.is_ecl);
+        const isNoDuty = Boolean(w.is_no_duty ?? t.is_no_duty);
+        const isChairman = Boolean(w.is_chairman ?? t.is_chairman);
+        const isVisiting = Boolean(w.is_visiting ?? t.is_visiting);
+        const isEcr = Boolean(w.is_ecr ?? t.is_ecr);
+        const isBusyInSlot = usedInSlot.has(name);
+        const isCurrent = name === editDuty.instructor;
+        const isExempt = isEcl || isNoDuty || isChairman || isVisiting || isEcr;
+        return {
+          name,
+          designation: t.designation || w.designation || '',
+          extra_duties: extraD,
+          max_duties: maxD,
+          isBusyInSlot,
+          isCurrent,
+          isExempt,
+          roleTag: isChairman
+            ? 'Chairman'
+            : isVisiting
+              ? 'Visiting'
+              : isEcl
+                ? 'ECL'
+                : isNoDuty
+                  ? 'No-Duty'
+                  : isEcr
+                    ? 'ECR'
+                    : '',
+        };
+      })
+      .sort((a, b) => {
+        if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+        if (a.isBusyInSlot !== b.isBusyInSlot) return a.isBusyInSlot ? 1 : -1;
+        if (a.isExempt !== b.isExempt) return a.isExempt ? 1 : -1;
+        return a.extra_duties - b.extra_duties || a.name.localeCompare(b.name);
+      });
+  }, [duties, editDuty, facultyWorkload, teachersList, extraDutyCap]);
 
   const understaffedCount = stats.understaffed_rooms || 0;
   const errorCount = stats.error_count || rosterIssues.filter((i) => i.severity === 'error').length;
@@ -791,8 +1031,8 @@ export default function InvigilatorsPage({
                 style={{
                   position: 'absolute',
                   top: 'calc(100% + 6px)',
-                  right: 0,
-                  minWidth: '250px',
+                  left: 0,
+                  minWidth: '260px',
                   background: '#ffffff',
                   border: '1px solid var(--itms-border-strong)',
                   borderRadius: '10px',
@@ -870,6 +1110,16 @@ export default function InvigilatorsPage({
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            className="btn btn--outline"
+            onClick={() => handleOpenUnavailableModal()}
+            disabled={!isDatesheetPublished}
+            title="Mark a teacher unavailable on a date/shift and reassign their duties"
+          >
+            Teacher Unavailable
+          </button>
 
           <button
             type="button"
@@ -994,6 +1244,74 @@ export default function InvigilatorsPage({
       {/* VIEW 1: Duty Assignments Table */}
       {activeView === 'assignments' && (
         <>
+          {/* Active Unavailability Banner (only shown when teachers are marked unavailable) */}
+          {unavailabilityList.length > 0 && (
+            <div
+              style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                borderRadius: '10px',
+                padding: '0.6rem 0.9rem',
+                marginBottom: '0.85rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.6rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', fontSize: '0.8rem', color: '#92400e' }}>
+                <strong>Unavailable Faculty ({unavailabilityList.length}):</strong>
+                {unavailabilityList.map((u) => (
+                  <span
+                    key={u.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      background: '#ffffff',
+                      border: '1px solid #fcd34d',
+                      borderRadius: '9999px',
+                      padding: '2px 9px',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      color: '#78350f',
+                    }}
+                  >
+                    <span>
+                      {u.instructor} &middot; {formatHumanDate(u.exam_date)} ({u.shift === 'all' ? 'Full Day' : u.shift})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveUnavailable(u)}
+                      disabled={removingUnavailableId === u.id}
+                      title="Restore availability"
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#b45309',
+                        cursor: 'pointer',
+                        fontWeight: 800,
+                        padding: '0 2px',
+                        lineHeight: 1,
+                      }}
+                    >
+                      &times;
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn btn--sm btn--outline"
+                onClick={() => handleOpenUnavailableModal()}
+                style={{ fontSize: '0.75rem', borderColor: '#f59e0b', color: '#92400e', background: '#ffffff' }}
+              >
+                + Mark Unavailable
+              </button>
+            </div>
+          )}
+
           {/* Progressive-Disclosure Filter Bar */}
           <div
             style={{
@@ -1273,117 +1591,178 @@ export default function InvigilatorsPage({
                       </tr>
                     </thead>
                     <tbody>
-                      {block.duties.map((duty) => {
-                        const isOwn = duty.duty_type === 'own_subject';
-                        const isManual = duty.source === 'manual';
-                        const statusVal = duty.status || 'assigned';
-                        const roleTag = duty.is_chairman
-                          ? 'Chairman/HOD'
-                          : duty.is_visiting
-                            ? 'Visiting'
-                            : duty.is_senior_role
-                              ? 'Senior (Max 2)'
-                              : duty.is_ecl
-                                ? 'ECL'
-                                : duty.is_no_duty
-                                  ? 'No-Duty'
-                                  : null;
-                        return (
-                          <tr key={duty.id}>
-                            <td>
-                              <div style={{ fontWeight: 700, color: 'var(--iiui-navy)' }}>
-                                {duty.room_name || duty.room_id}
-                              </div>
-                              <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)' }}>
-                                {duty.room_type === 'lab' ? 'Computer Lab' : 'Written Hall'}
-                              </div>
-                            </td>
-                            <td>
-                              <div style={{ fontWeight: 600, color: '#0f172a' }}>
-                                {duty.instructor}
-                              </div>
-                              {(roleTag || duty.notes) && (
-                                <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)', marginTop: 1 }}>
-                                  {[roleTag, duty.notes].filter(Boolean).join(' · ')}
-                                </div>
-                              )}
-                            </td>
-                            <td>
-                              <span
+                      {[
+                        {
+                          key: 'own',
+                          label: 'Own Subject Duties',
+                          list: block.duties.filter((d) => d.duty_type === 'own_subject'),
+                          bg: '#f0fdf4',
+                          color: '#15803d',
+                          border: '#bbf7d0',
+                        },
+                        {
+                          key: 'extra',
+                          label: 'Extra Duties',
+                          list: block.duties.filter((d) => d.duty_type !== 'own_subject'),
+                          bg: '#eff6ff',
+                          color: '#1d4ed8',
+                          border: '#bfdbfe',
+                        },
+                      ]
+                        .filter((grp) => grp.list.length > 0)
+                        .map((grp) => (
+                          <React.Fragment key={grp.key}>
+                            <tr>
+                              <td
+                                colSpan={5}
                                 style={{
-                                  display: 'inline-block',
-                                  padding: '2px 8px',
-                                  borderRadius: '9999px',
-                                  fontSize: '0.73rem',
-                                  fontWeight: 600,
-                                  background: isOwn ? '#f0fdf4' : '#eff6ff',
-                                  color: isOwn ? '#15803d' : '#1d4ed8',
-                                  border: `1px solid ${isOwn ? '#bbf7d0' : '#bfdbfe'}`,
+                                  background: grp.bg,
+                                  color: grp.color,
+                                  borderTop: `1px solid ${grp.border}`,
+                                  borderBottom: `1px solid ${grp.border}`,
+                                  padding: '0.4rem 0.85rem',
+                                  fontSize: '0.76rem',
+                                  fontWeight: 800,
+                                  letterSpacing: '0.03em',
+                                  textTransform: 'uppercase',
                                 }}
                               >
-                                {isOwn ? 'Own Subject' : 'Extra Duty'}
-                              </span>
-                            </td>
-                            <td>
-                              <span
-                                style={{
-                                  display: 'inline-block',
-                                  padding: '2px 8px',
-                                  borderRadius: '9999px',
-                                  fontSize: '0.72rem',
-                                  fontWeight: 600,
-                                  background:
-                                    statusVal === 'completed'
-                                      ? '#f0fdf4'
-                                      : statusVal === 'absent'
-                                        ? '#fef2f2'
-                                        : '#f1f5f9',
-                                  color:
-                                    statusVal === 'completed'
-                                      ? '#15803d'
-                                      : statusVal === 'absent'
-                                        ? '#b91c1c'
-                                        : '#334155',
-                                }}
-                              >
-                                {statusVal.charAt(0).toUpperCase() + statusVal.slice(1)}
-                              </span>
-                              {isManual && (
-                                <span
-                                  style={{
-                                    marginLeft: 6,
-                                    fontSize: '0.7rem',
-                                    fontWeight: 600,
-                                    color: '#92400e',
-                                  }}
-                                >
-                                  (Manual)
-                                </span>
-                              )}
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'inline-flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
-                                <button
-                                  type="button"
-                                  className="btn btn--sm btn--outline"
-                                  onClick={() => handleOpenEdit(duty)}
-                                  aria-label={`Edit duty for ${duty.instructor} in ${duty.room_name || duty.room_id}`}
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn--sm btn--danger"
-                                  onClick={() => handleDeleteDuty(duty)}
-                                  aria-label={`Remove duty for ${duty.instructor} from ${duty.room_name || duty.room_id}`}
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                                {grp.label} ({grp.list.length})
+                              </td>
+                            </tr>
+                            {grp.list.map((duty) => {
+                              const isOwn = duty.duty_type === 'own_subject';
+                              const isManual = duty.source === 'manual';
+                              const statusVal = duty.status || 'assigned';
+                              const roleTag = duty.is_chairman
+                                ? 'Chairman/HOD'
+                                : duty.is_visiting
+                                  ? 'Visiting'
+                                  : duty.is_senior_role
+                                    ? 'Senior (Max 2)'
+                                    : duty.is_ecl
+                                      ? 'ECL'
+                                      : duty.is_no_duty
+                                        ? 'No-Duty'
+                                        : null;
+                              return (
+                                <tr key={duty.id}>
+                                  <td>
+                                    <div style={{ fontWeight: 700, color: 'var(--iiui-navy)' }}>
+                                      {duty.room_name || duty.room_id}
+                                    </div>
+                                    <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)' }}>
+                                      {duty.room_type === 'lab' ? 'Computer Lab' : 'Written Hall'}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPersonFilter(personFilter === duty.instructor ? '' : duty.instructor)}
+                                      title={
+                                        personFilter === duty.instructor
+                                          ? 'Click to show all invigilators'
+                                          : `Click to view all duties for ${duty.instructor}`
+                                      }
+                                      style={{
+                                        border: 'none',
+                                        background: 'transparent',
+                                        padding: 0,
+                                        textAlign: 'left',
+                                        fontWeight: 600,
+                                        color: personFilter === duty.instructor ? 'var(--iiui-green)' : '#0f172a',
+                                        cursor: 'pointer',
+                                        textDecoration: 'underline',
+                                        textDecorationColor: 'rgba(15, 23, 42, 0.2)',
+                                        textUnderlineOffset: '2px',
+                                      }}
+                                    >
+                                      {duty.instructor}
+                                    </button>
+                                    {(roleTag || duty.notes) && (
+                                      <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)', marginTop: 1 }}>
+                                        {[roleTag, duty.notes].filter(Boolean).join(' · ')}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <span
+                                      style={{
+                                        display: 'inline-block',
+                                        padding: '2px 8px',
+                                        borderRadius: '9999px',
+                                        fontSize: '0.73rem',
+                                        fontWeight: 600,
+                                        background: isOwn ? '#f0fdf4' : '#eff6ff',
+                                        color: isOwn ? '#15803d' : '#1d4ed8',
+                                        border: `1px solid ${isOwn ? '#bbf7d0' : '#bfdbfe'}`,
+                                      }}
+                                    >
+                                      {isOwn ? 'Own Subject' : 'Extra Duty'}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <span
+                                      style={{
+                                        display: 'inline-block',
+                                        padding: '2px 8px',
+                                        borderRadius: '9999px',
+                                        fontSize: '0.72rem',
+                                        fontWeight: 600,
+                                        background:
+                                          statusVal === 'completed'
+                                            ? '#f0fdf4'
+                                            : statusVal === 'absent'
+                                              ? '#fef2f2'
+                                              : '#f1f5f9',
+                                        color:
+                                          statusVal === 'completed'
+                                            ? '#15803d'
+                                            : statusVal === 'absent'
+                                              ? '#b91c1c'
+                                              : '#334155',
+                                      }}
+                                    >
+                                      {statusVal.charAt(0).toUpperCase() + statusVal.slice(1)}
+                                    </span>
+                                    {isManual && (
+                                      <span
+                                        style={{
+                                          marginLeft: 6,
+                                          fontSize: '0.7rem',
+                                          fontWeight: 600,
+                                          color: '#92400e',
+                                        }}
+                                      >
+                                        (Manual)
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td style={{ textAlign: 'right' }}>
+                                    <div style={{ display: 'inline-flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
+                                      <button
+                                        type="button"
+                                        className="btn btn--sm btn--outline"
+                                        onClick={() => handleOpenEdit(duty)}
+                                        aria-label={`Change or swap duty for ${duty.instructor} in ${duty.room_name || duty.room_id}`}
+                                      >
+                                        Change / Swap
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn--sm btn--danger"
+                                        onClick={() => handleDeleteDuty(duty)}
+                                        aria-label={`Remove duty for ${duty.instructor} from ${duty.room_name || duty.room_id}`}
+                                      >
+                                        Remove
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </React.Fragment>
+                        ))}
                     </tbody>
                   </table>
                 </div>
@@ -1848,24 +2227,54 @@ export default function InvigilatorsPage({
                 <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Room / Lab</th>
-                    <th>Type</th>
-                    <th>Required</th>
-                    <th>Assigned</th>
-                    <th>Coverage Status</th>
-                    <th style={{ textAlign: 'right' }}>Action</th>
+                    <th style={{ width: '16%' }}>Room / Lab</th>
+                    <th style={{ width: '10%' }}>Type</th>
+                    <th style={{ width: '10%' }}>Staffing</th>
+                    <th style={{ width: '34%' }}>Assigned Invigilators (Click to Change)</th>
+                    <th style={{ width: '16%' }}>Coverage Status</th>
+                    <th style={{ width: '14%', textAlign: 'right' }}>Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(slot.rooms || []).map((room) => {
                     const isUnder = room.missing > 0;
                     const isOver = room.overstaffed > 0;
+                    const roomDuties = dutiesBySlotRoom.get(`${slot.slot_id}::${room.room_id}`) || [];
                     return (
                       <tr key={`${slot.slot_id}-${room.room_id}`}>
                         <td style={{ fontWeight: 600 }}>{room.room_name}</td>
                         <td>{room.is_lab ? 'Lab' : 'Hall'}</td>
-                        <td>{room.required}</td>
-                        <td style={{ fontWeight: 700 }}>{room.assigned}</td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          <strong>{room.assigned}</strong> / {room.required}
+                        </td>
+                        <td>
+                          {roomDuties.length === 0 ? (
+                            <span style={{ color: 'var(--itms-text-muted)', fontSize: '0.78rem' }}>None assigned</span>
+                          ) : (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                              {roomDuties.map((d) => (
+                                <button
+                                  key={d.id}
+                                  type="button"
+                                  onClick={() => handleOpenEdit(d)}
+                                  title={`Click to replace or swap ${d.instructor}`}
+                                  style={{
+                                    border: '1px solid #cbd5e1',
+                                    background: '#f8fafc',
+                                    color: '#0f172a',
+                                    borderRadius: '9999px',
+                                    padding: '2px 9px',
+                                    fontSize: '0.74rem',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {d.instructor}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </td>
                         <td>
                           <span
                             style={{
@@ -1933,15 +2342,27 @@ export default function InvigilatorsPage({
               gap: '1rem',
             }}
           >
-            <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
               <input
                 type="text"
                 className="form-control"
-                style={{ width: '260px', padding: '5px 9px', fontSize: '0.84rem' }}
+                style={{ width: '250px', padding: '5px 9px', fontSize: '0.84rem' }}
                 placeholder="Search faculty name or course..."
                 value={facultySearch}
                 onChange={(e) => setFacultySearch(e.target.value)}
               />
+              <select
+                className="form-control"
+                aria-label="Filter faculty by eligibility"
+                style={{ width: 'auto', padding: '5px 9px', fontSize: '0.84rem' }}
+                value={workloadFilter}
+                onChange={(e) => setWorkloadFilter(e.target.value)}
+              >
+                <option value="all">All Faculty</option>
+                <option value="eligible">Available / Eligible</option>
+                <option value="capped">Quota Reached</option>
+                <option value="exempt">ECR / Exempt Roles</option>
+              </select>
             </div>
             <span style={{ fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
               Showing {filteredFaculty.length} faculty members &bull; Extra Duty Cap: {extraDutyCap}
@@ -1960,6 +2381,7 @@ export default function InvigilatorsPage({
                   <th style={{ width: 90 }}>Total</th>
                   <th style={{ width: 150 }}>Quota Capacity</th>
                   <th style={{ width: 140 }}>Status</th>
+                  <th style={{ width: 160, textAlign: 'right' }}>Quick Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -2054,6 +2476,29 @@ export default function InvigilatorsPage({
                           </span>
                         )}
                       </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="btn btn--sm btn--outline"
+                            onClick={() => handleJumpToTeacherDuties(member.name)}
+                            style={{ fontSize: '0.73rem', padding: '2px 8px' }}
+                            title={`View all duties assigned to ${member.name}`}
+                          >
+                            Duties
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--sm btn--outline"
+                            onClick={() => handleOpenUnavailableModal(member.name)}
+                            disabled={!isDatesheetPublished}
+                            style={{ fontSize: '0.73rem', padding: '2px 8px', color: '#92400e', borderColor: '#fde68a' }}
+                            title={`Mark ${member.name} unavailable on a date and reassign duties`}
+                          >
+                            Unavailable
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -2101,6 +2546,7 @@ export default function InvigilatorsPage({
                     <th style={{ width: 100 }}>Slot</th>
                     <th style={{ width: 100 }}>Room</th>
                     <th style={{ width: 160 }}>Instructor</th>
+                    <th style={{ width: 110, textAlign: 'right' }}>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2128,6 +2574,29 @@ export default function InvigilatorsPage({
                       <td style={{ fontSize: '0.78rem' }}>{issue.slot_id || '—'}</td>
                       <td style={{ fontSize: '0.78rem' }}>{issue.room_id || '—'}</td>
                       <td style={{ fontSize: '0.78rem', fontWeight: 600 }}>{issue.instructor || '—'}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        {issue.slot_id && issue.room_id ? (
+                          <button
+                            type="button"
+                            className="btn btn--sm btn--outline"
+                            onClick={() => handleOpenAdd(issue.slot_id, issue.room_id)}
+                            style={{ fontSize: '0.74rem' }}
+                          >
+                            + Assign
+                          </button>
+                        ) : issue.instructor ? (
+                          <button
+                            type="button"
+                            className="btn btn--sm btn--outline"
+                            onClick={() => handleJumpToTeacherDuties(issue.instructor)}
+                            style={{ fontSize: '0.74rem' }}
+                          >
+                            View Duties
+                          </button>
+                        ) : (
+                          <span style={{ color: 'var(--itms-text-muted)', fontSize: '0.78rem' }}>—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -2261,7 +2730,7 @@ export default function InvigilatorsPage({
       {/* Edit / Swap Duty Modal */}
       <Modal
         isOpen={Boolean(editDuty)}
-        title={editMode === 'swap' ? 'Swap Invigilation Duties' : 'Edit Invigilation Duty'}
+        title={editMode === 'swap' ? 'Swap Duty With Another Teacher' : 'Change / Replace Invigilator'}
         onClose={() => setEditDuty(null)}
         footer={
           <>
@@ -2281,117 +2750,531 @@ export default function InvigilatorsPage({
             >
               {isSavingDuty
                 ? (editMode === 'swap' ? 'Swapping...' : 'Saving...')
-                : (editMode === 'swap' ? 'Confirm Swap' : 'Save Changes')}
+                : (editMode === 'swap' ? 'Confirm 2-Way Swap' : 'Save Change')}
             </button>
           </>
         }
       >
-        {editDuty && (
-          <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-            <div
-              style={{
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '6px',
-                padding: '0.65rem 0.85rem',
-                fontSize: '0.82rem',
-              }}
-            >
-              <strong style={{ color: 'var(--iiui-navy)' }}>{formatSlotLabel(editDuty.slot_id)}</strong>
-              <div style={{ color: 'var(--itms-text-muted)', marginTop: 2 }}>
-                {editDuty.room_name || editDuty.room_id} &bull; Currently: <strong>{editDuty.instructor}</strong>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: '0.4rem' }}>
-              <button
-                type="button"
-                className={`btn btn--sm ${editMode === 'replace' ? 'btn--primary' : 'btn--outline'}`}
-                onClick={() => setEditMode('replace')}
-                style={{ flex: 1 }}
+        {editDuty && (() => {
+          const swapTeachers = Array.from(new Set(swapCandidates.map((d) => d.instructor))).sort();
+          const partnerDuties = swapPartner
+            ? swapCandidates.filter((d) => d.instructor === swapPartner)
+            : swapCandidates;
+          const selectedSwapDuty = swapCandidates.find((d) => d.id === swapTargetId) || null;
+          const isChangedInstructor = editForm.instructor && editForm.instructor !== editDuty.instructor;
+          return (
+            <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              {/* Current Duty Summary Card */}
+              <div
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '8px',
+                  padding: '0.7rem 0.9rem',
+                  fontSize: '0.82rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.5rem',
+                  flexWrap: 'wrap',
+                }}
               >
-                Replace Instructor
-              </button>
-              <button
-                type="button"
-                className={`btn btn--sm ${editMode === 'swap' ? 'btn--primary' : 'btn--outline'}`}
-                onClick={() => setEditMode('swap')}
-                style={{ flex: 1 }}
-              >
-                &#8644; Swap with Another Duty
-              </button>
-            </div>
-
-            {editMode === 'swap' ? (
-              <label className="form-label">
-                Select Target Duty to Swap With
-                <select
-                  className="form-control"
-                  value={swapTargetId}
-                  onChange={(e) => setSwapTargetId(e.target.value)}
-                  required
+                <div>
+                  <div style={{ fontWeight: 700, color: 'var(--iiui-navy)', fontSize: '0.88rem' }}>
+                    {formatHumanDate(editDuty.slot_date)} &middot; {formatTimeRange12(editDuty.slot_start_time, editDuty.slot_end_time)}
+                  </div>
+                  <div style={{ color: 'var(--itms-text-muted)', marginTop: 2 }}>
+                    <strong>{editDuty.room_name || editDuty.room_id}</strong> &bull; Current: <strong style={{ color: '#0f172a' }}>{editDuty.instructor}</strong>
+                  </div>
+                </div>
+                <span
+                  style={{
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: '9999px',
+                    background: editDuty.duty_type === 'own_subject' ? '#f0fdf4' : '#eff6ff',
+                    color: editDuty.duty_type === 'own_subject' ? '#15803d' : '#1d4ed8',
+                    border: `1px solid ${editDuty.duty_type === 'own_subject' ? '#bbf7d0' : '#bfdbfe'}`,
+                  }}
                 >
-                  <option value="">Choose another duty...</option>
-                  {swapCandidates.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {formatHumanDate(d.slot_date)} ({formatTimeRange12(d.slot_start_time, d.slot_end_time)}) &middot; {d.room_name || d.room_id} &mdash; {d.instructor}
-                    </option>
-                  ))}
-                </select>
-                <span style={{ fontSize: '0.75rem', color: 'var(--itms-text-muted)', marginTop: 4, display: 'block' }}>
-                  Both duties trade instructors immediately if neither has a clash, leave, or ECR conflict.
+                  {editDuty.duty_type === 'own_subject' ? 'Own Subject' : 'Extra Duty'}
                 </span>
-              </label>
-            ) : (
-              <>
-                <label className="form-label">
-                  Assigned Faculty Member
-                  <select
-                    className="form-control"
-                    value={editForm.instructor}
-                    onChange={(e) => setEditForm({ ...editForm, instructor: e.target.value })}
-                    required
-                  >
-                    {editCandidates.map((m) => (
-                      <option key={m.name} value={m.name}>
-                        {m.name} ({m.extra_duties}/{m.max_duties ?? extraDutyCap} extra duties)
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              </div>
 
-                <label className="form-label">
-                  Duty Status
-                  <select
-                    className="form-control"
-                    value={editForm.status}
-                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
-                  >
-                    {DUTY_STATUS_OPTIONS.map((st) => (
-                      <option key={st} value={st}>
-                        {st.charAt(0).toUpperCase() + st.slice(1)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              {/* Clear 2-Option Segmented Choice */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setEditMode('replace')}
+                  style={{
+                    textAlign: 'left',
+                    padding: '0.6rem 0.75rem',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                    border: editMode === 'replace' ? '1.5px solid var(--iiui-green)' : '1px solid #cbd5e1',
+                    background: editMode === 'replace' ? '#f0fdf4' : '#ffffff',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: '0.82rem', color: editMode === 'replace' ? '#15803d' : '#0f172a' }}>
+                    Replace Teacher
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)', marginTop: 2 }}>
+                    Assign a free teacher to this room
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditMode('swap')}
+                  style={{
+                    textAlign: 'left',
+                    padding: '0.6rem 0.75rem',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                    border: editMode === 'swap' ? '1.5px solid var(--iiui-green)' : '1px solid #cbd5e1',
+                    background: editMode === 'swap' ? '#f0fdf4' : '#ffffff',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: '0.82rem', color: editMode === 'swap' ? '#15803d' : '#0f172a' }}>
+                    &#8644; Swap Duties
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)', marginTop: 2 }}>
+                    Exchange duties between 2 teachers
+                  </div>
+                </button>
+              </div>
 
-                <label className="form-label">
-                  Notes
-                  <textarea
-                    className="form-control"
-                    rows={2}
-                    placeholder="Reason for manual adjustment..."
-                    value={editForm.notes}
-                    onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-                  />
-                </label>
-              </>
-            )}
-          </form>
-        )}
+              {editMode === 'swap' ? (
+                <>
+                  <label className="form-label">
+                    Step 1: Choose Teacher to Swap With
+                    <select
+                      className="form-control"
+                      value={swapPartner}
+                      onChange={(e) => {
+                        const nextPartner = e.target.value;
+                        setSwapPartner(nextPartner);
+                        const firstMatch = swapCandidates.find((d) => d.instructor === nextPartner);
+                        setSwapTargetId(firstMatch ? firstMatch.id : '');
+                      }}
+                    >
+                      <option value="">All Teachers ({swapTeachers.length})</option>
+                      {swapTeachers.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="form-label">
+                    Step 2: Select Their Duty
+                    <select
+                      className="form-control"
+                      value={swapTargetId}
+                      onChange={(e) => setSwapTargetId(e.target.value)}
+                      required
+                    >
+                      <option value="">Choose duty to trade...</option>
+                      {partnerDuties.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {formatHumanDate(d.slot_date)} ({formatTimeRange12(d.slot_start_time, d.slot_end_time)}) &middot; {d.room_name || d.room_id}
+                          {!swapPartner ? ` — ${d.instructor}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {selectedSwapDuty && (
+                    <div
+                      style={{
+                        background: '#f0fdf4',
+                        border: '1px solid #bbf7d0',
+                        borderRadius: '8px',
+                        padding: '0.65rem 0.85rem',
+                        fontSize: '0.79rem',
+                        color: '#14532d',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                      }}
+                    >
+                      <div style={{ fontWeight: 700 }}>Swap Preview:</div>
+                      <div>
+                        &bull; <strong>{editDuty.instructor}</strong> &rarr; {selectedSwapDuty.room_name || selectedSwapDuty.room_id} ({formatHumanDate(selectedSwapDuty.slot_date)})
+                      </div>
+                      <div>
+                        &bull; <strong>{selectedSwapDuty.instructor}</strong> &rarr; {editDuty.room_name || editDuty.room_id} ({formatHumanDate(editDuty.slot_date)})
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="form-label" style={{ marginBottom: 0 }}>
+                    <span>Select New Replacement Teacher ({editCandidates.length} Faculty)</span>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="Search teacher by name or role..."
+                      value={replaceSearch}
+                      onChange={(e) => setReplaceSearch(e.target.value)}
+                      style={{ marginTop: 4, marginBottom: 6, fontSize: '0.84rem' }}
+                    />
+                    <div
+                      style={{
+                        maxHeight: '200px',
+                        overflowY: 'auto',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '8px',
+                        background: '#ffffff',
+                      }}
+                    >
+                      {(() => {
+                        const q = replaceSearch.trim().toLowerCase();
+                        const filtered = q
+                          ? editCandidates.filter(
+                              (m) =>
+                                m.name.toLowerCase().includes(q) ||
+                                (m.designation || '').toLowerCase().includes(q) ||
+                                (m.roleTag || '').toLowerCase().includes(q)
+                            )
+                          : editCandidates;
+                        if (filtered.length === 0) {
+                          return (
+                            <div style={{ padding: '0.75rem', textAlign: 'center', fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
+                              No faculty member matches &ldquo;{replaceSearch}&rdquo;.
+                            </div>
+                          );
+                        }
+                        return filtered.map((m) => {
+                          const isSelected = editForm.instructor === m.name;
+                          const rem = Math.max(0, (m.max_duties || 0) - m.extra_duties);
+                          return (
+                            <button
+                              key={m.name}
+                              type="button"
+                              onClick={() => setEditForm({ ...editForm, instructor: m.name })}
+                              style={{
+                                width: '100%',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '0.5rem',
+                                padding: '0.48rem 0.75rem',
+                                border: 'none',
+                                borderBottom: '1px solid #f1f5f9',
+                                background: isSelected ? '#f0fdf4' : '#ffffff',
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: isSelected ? 700 : 600, fontSize: '0.82rem', color: isSelected ? '#15803d' : '#0f172a' }}>
+                                  {m.name}
+                                </div>
+                                {(m.designation || m.roleTag) && (
+                                  <div style={{ fontSize: '0.71rem', color: 'var(--itms-text-muted)' }}>
+                                    {[m.designation, m.roleTag].filter(Boolean).join(' · ')}
+                                  </div>
+                                )}
+                              </div>
+                              {(() => {
+                                const roleColors = {
+                                  ECR: { bg: '#e0f2fe', fg: '#0369a1' },
+                                  Chairman: { bg: '#ede9fe', fg: '#5b21b6' },
+                                  Visiting: { bg: '#fef3c7', fg: '#92400e' },
+                                  ECL: { bg: '#f3e8ff', fg: '#6b21a8' },
+                                  'No-Duty': { bg: '#ffedd5', fg: '#9a3412' },
+                                };
+                                const rc = roleColors[m.roleTag] || { bg: '#fef3c7', fg: '#92400e' };
+                                const badgeBg = m.isCurrent
+                                  ? '#e2e8f0'
+                                  : m.isBusyInSlot
+                                    ? '#fef2f2'
+                                    : m.isExempt
+                                      ? rc.bg
+                                      : rem > 0
+                                        ? '#f0fdf4'
+                                        : '#f1f5f9';
+                                const badgeFg = m.isCurrent
+                                  ? '#334155'
+                                  : m.isBusyInSlot
+                                    ? '#b91c1c'
+                                    : m.isExempt
+                                      ? rc.fg
+                                      : rem > 0
+                                        ? '#15803d'
+                                        : '#475569';
+                                return (
+                                  <span
+                                    style={{
+                                      flexShrink: 0,
+                                      fontSize: '0.71rem',
+                                      fontWeight: 700,
+                                      padding: '2px 7px',
+                                      borderRadius: '9999px',
+                                      background: badgeBg,
+                                      color: badgeFg,
+                                    }}
+                                  >
+                                    {m.isCurrent
+                                      ? 'Current'
+                                      : m.isBusyInSlot
+                                        ? 'Busy in Slot'
+                                        : m.isExempt
+                                          ? m.roleTag
+                                          : `${m.extra_duties}/${m.max_duties} (${rem} left)`}
+                                  </span>
+                                );
+                              })()}
+                            </button>
+                          );
+                        });
+                      })()}
+                    </div>
+                  </div>
+
+                  {isChangedInstructor && (
+                    <div
+                      style={{
+                        background: '#f0fdf4',
+                        border: '1px solid #bbf7d0',
+                        borderRadius: '8px',
+                        padding: '0.6rem 0.85rem',
+                        fontSize: '0.8rem',
+                        color: '#14532d',
+                      }}
+                    >
+                      <strong>Change Preview:</strong> {editDuty.instructor} &rarr; <strong>{editForm.instructor}</strong> in {editDuty.room_name || editDuty.room_id}
+                    </div>
+                  )}
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowEditDetails((prev) => !prev)}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        padding: 0,
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        color: 'var(--iiui-navy)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {showEditDetails ? '▾ Hide Status & Notes' : '▸ Optional: Status & Notes'}
+                    </button>
+
+                    {showEditDetails && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginTop: '0.55rem' }}>
+                        <label className="form-label">
+                          Duty Status
+                          <select
+                            className="form-control"
+                            value={editForm.status}
+                            onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                          >
+                            {DUTY_STATUS_OPTIONS.map((st) => (
+                              <option key={st} value={st}>
+                                {st.charAt(0).toUpperCase() + st.slice(1)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="form-label">
+                          Notes
+                          <textarea
+                            className="form-control"
+                            rows={2}
+                            placeholder="Reason for manual adjustment..."
+                            value={editForm.notes}
+                            onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </form>
+          );
+        })()}
       </Modal>
 
 
+
+      {/* Teacher Unavailable / Reassign Duties Modal */}
+      <Modal
+        isOpen={unavailableModalOpen}
+        title="Teacher Unavailable / Reassign Duties"
+        busy={isSavingUnavailable}
+        onClose={() => {
+          if (!isSavingUnavailable) setUnavailableModalOpen(false);
+        }}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn--outline"
+              onClick={() => setUnavailableModalOpen(false)}
+              disabled={isSavingUnavailable}
+            >
+              Cancel
+            </button>
+            {unavailablePreview.affectedDuties.length > 0 && (
+              <button
+                type="button"
+                className="btn btn--outline"
+                disabled={isSavingUnavailable}
+                onClick={() => {
+                  setUnavailableModalOpen(false);
+                  handleJumpToTeacherDuties(unavailableForm.instructor, unavailableForm.exam_date);
+                }}
+                title="View these duties in Duty Roster to manually edit or swap each one"
+              >
+                Manual Edit ({unavailablePreview.affectedDuties.length})
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={handleSaveUnavailable}
+              disabled={isSavingUnavailable || !unavailableForm.instructor || !unavailableForm.exam_date}
+            >
+              {isSavingUnavailable
+                ? 'Saving & Reassigning...'
+                : unavailableForm.auto_reassign
+                  ? 'Mark Unavailable & Auto-Reassign'
+                  : 'Save Unavailability'}
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleSaveUnavailable} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <label className="form-label">
+            Faculty Member
+            <select
+              className="form-control"
+              value={unavailableForm.instructor}
+              onChange={(e) => setUnavailableForm({ ...unavailableForm, instructor: e.target.value })}
+              required
+            >
+              <option value="">Select Teacher</option>
+              {teachersList.map((t) => (
+                <option key={t.name} value={t.name}>
+                  {t.name} ({t.designation || 'Faculty'})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <label className="form-label">
+              Exam Date
+              <select
+                className="form-control"
+                value={unavailableForm.exam_date}
+                onChange={(e) => setUnavailableForm({ ...unavailableForm, exam_date: e.target.value })}
+                required
+              >
+                <option value="">Select Date</option>
+                {dateOptions.map((dt) => (
+                  <option key={dt} value={dt}>
+                    {formatHumanDate(dt)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="form-label">
+              Shift Scope
+              <select
+                className="form-control"
+                value={unavailableForm.shift}
+                onChange={(e) => setUnavailableForm({ ...unavailableForm, shift: e.target.value })}
+              >
+                <option value="all">Full Day (Morning &amp; Evening)</option>
+                <option value="morning">Morning Shift Only</option>
+                <option value="evening">Evening Shift Only</option>
+              </select>
+            </label>
+          </div>
+
+          {unavailableForm.instructor && unavailableForm.exam_date && (
+            <div
+              style={{
+                background:
+                  unavailablePreview.affectedDuties.length > 0 || unavailablePreview.affectedEcrShifts.length > 0
+                    ? '#fffbeb'
+                    : '#f8fafc',
+                border: `1px solid ${
+                  unavailablePreview.affectedDuties.length > 0 || unavailablePreview.affectedEcrShifts.length > 0
+                    ? '#fde68a'
+                    : '#e2e8f0'
+                }`,
+                borderRadius: '8px',
+                padding: '0.65rem 0.85rem',
+                fontSize: '0.8rem',
+              }}
+            >
+              <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: 4 }}>
+                Scheduled Duties on {formatHumanDate(unavailableForm.exam_date)}:
+              </div>
+              {unavailablePreview.affectedDuties.length === 0 && unavailablePreview.affectedEcrShifts.length === 0 ? (
+                <div style={{ color: 'var(--itms-text-muted)' }}>
+                  No hall/lab or ECR duties currently assigned in this shift.
+                </div>
+              ) : (
+                <ul style={{ margin: 0, paddingLeft: '1.1rem', color: '#78350f', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {unavailablePreview.affectedDuties.map((d) => (
+                    <li key={d.id}>
+                      {formatTimeRange12(d.slot_start_time, d.slot_end_time)} &middot; <strong>{d.room_name || d.room_id}</strong> ({d.duty_type === 'own_subject' ? 'Own Subject' : 'Extra'})
+                    </li>
+                  ))}
+                  {unavailablePreview.affectedEcrShifts.map((sh) => (
+                    <li key={sh}>
+                      <strong>{sh}</strong> (Control Room Incharge)
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <label className="form-label">
+            Reason (Optional)
+            <input
+              type="text"
+              className="form-control"
+              placeholder="e.g. Medical leave, conference, urgent personal matter..."
+              value={unavailableForm.reason}
+              onChange={(e) => setUnavailableForm({ ...unavailableForm, reason: e.target.value })}
+            />
+          </label>
+
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              fontSize: '0.82rem',
+              color: 'var(--itms-text-secondary)',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={unavailableForm.auto_reassign}
+              onChange={(e) => setUnavailableForm({ ...unavailableForm, auto_reassign: e.target.checked })}
+              style={{ accentColor: 'var(--iiui-green)' }}
+            />
+            Automatically replace affected duties with eligible free faculty
+          </label>
+        </form>
+      </Modal>
 
       {/* Manage Faculty Modal (admin policy: add teachers, roles, duty caps) */}
       <Modal
@@ -2610,6 +3493,57 @@ export default function InvigilatorsPage({
             </table>
           </div>
         </div>
+      </Modal>
+
+      {/* Confirm Policy / Cap Override Modal */}
+      <Modal
+        isOpen={Boolean(overrideConfirm)}
+        title="Confirm Rule Override"
+        busy={isForcingOverride}
+        onClose={() => {
+          if (!isForcingOverride) setOverrideConfirm(null);
+        }}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn--outline"
+              onClick={() => setOverrideConfirm(null)}
+              disabled={isForcingOverride}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={handleConfirmPolicyOverride}
+              disabled={isForcingOverride}
+            >
+              {isForcingOverride ? 'Applying Override...' : 'Confirm & Override'}
+            </button>
+          </>
+        }
+      >
+        {overrideConfirm && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.88rem' }}>
+            <div
+              style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                borderRadius: '8px',
+                padding: '0.75rem 0.9rem',
+                color: '#92400e',
+                lineHeight: 1.5,
+              }}
+            >
+              <strong>Policy Notice:</strong> {overrideConfirm.message}
+            </div>
+            <p style={{ margin: 0, color: '#334155', lineHeight: 1.5 }}>
+              Do you still want to manually override this policy and assign{' '}
+              <strong>{overrideConfirm.instructor}</strong>?
+            </p>
+          </div>
+        )}
       </Modal>
 
       {/* Confirm Duty Removal Modal */}

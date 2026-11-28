@@ -39,6 +39,15 @@ Checked per individual `(roll_no, course_code)` enrolment via `enrolment_type` (
 - `POST /api/datesheet/generate` rejects generation with **HTTP 400** if no time slots or no courses exist.
 - If **any** schedulable course remains unplaced (`unplaced` non-empty), the endpoint aborts with **HTTP 422** and does **not** save or expose a partial datesheet.
 
+### 1.7 Midterm and Terminal Scheduling Policies
+
+1. **Midterm workload preference:** When generating a midterm datesheet, the scheduler must attempt to place more papers in the early dates and prefer morning sessions over evening sessions. The objective is to concentrate the workload in the first few days of the midterm period, so long gaps at the beginning are avoided.
+2. **Midterm Misc/RPT separation:** Regular and Misc/RPT written papers may be scheduled on the same calendar date, but they must not be placed in the same time slot.
+3. **Terminal/Final study-gap rule:** In a terminal or final datesheet, a regular cohort must receive at least one free calendar day between consecutive theory examinations. Two regular examinations for the same cohort must not be scheduled on consecutive calendar days.
+4. **Terminal Misc/RPT exception:** Misc/RPT papers are separate cohort papers and are not required to follow the regular-cohort consecutive-day study-gap calculation.
+5. **Final-term recognition:** A schedule with at least 10 distinct examination dates is classified as a final/terminal datesheet. The final study-gap rule and terminal limits take precedence over midterm preference rules.
+6. **Schedule feasibility:** All student clashes, teacher clashes, room capacity limits, venue rules, and study-gap constraints must be satisfied before the datesheet is published.
+
 ---
 
 ## 2. Seating Plan & Hall Allocation Rules
@@ -79,11 +88,11 @@ Implemented in `backend/seating.py` (`build_seating_plan`, `courses_fit_in_rooms
 
 ### 2.6 Computer Lab Seating Rules (Lab 2, Lab 3, Lab 4, Lab 5)
 1. **Designated Lab Inventory:** The available computer labs are `Lab 2`, `Lab 3`, `Lab 4`, and `Lab 5` (each 5 rows $\times$ 5 columns, 25 workstations).
-2. **Dedicated Teacher per Lab:** Each computer lab is assigned to exactly **one teacher** and their enrolled students (`har lab ma aik teacher apnay students ka paper la ga`). Different teachers or courses are never mixed in the same lab.
-3. **No Alternating Column Logic:** Alternating column logic (between courses or alternating vacant columns) does **NOT** apply to computer labs (`alternate column for courses wala logic labs ma nhi ha`). Students are seated contiguously column by column (`Col 01`, `Col 02`, `Col 03`...) from front to back.
+2. **Dedicated Teacher per Lab:** Each computer lab is assigned to exactly **one teacher** and that teacher's enrolled students. Different teachers or courses are never mixed in the same lab.
+3. **No Alternating Column Logic:** Alternating column logic does **not** apply to computer labs. Students are seated contiguously column by column (`Col 01`, `Col 02`, `Col 03`...) from front to back.
 4. **Clean Trailing Vacancy:** Once all students under that instructor are seated, any trailing unused columns at the end of the lab are designated `— (Vacant)`.
 5. **Full Usable Capacity:** All workstations in the lab are usable (`usable_capacity = rows * columns = 25`), filling laboratories contiguously column by column.
-6. **Single Invigilator (Course Instructor):** For computer labs, exactly **1 invigilator** is assigned per lab room (`labs ka liye 1 invigilator jo keh course instructor hoga woh kafi ha`). That invigilator is strictly the **course instructor** conducting their lab exam; duty category is marked `own_subject` (exempt from extra duty quotas), and no external faculty are drafted.
+6. **Single Invigilator (Course Instructor):** For each computer lab, exactly **one invigilator** is assigned. That invigilator must be the **course instructor** conducting the lab examination. The duty category is `own_subject`, it is exempt from extra-duty quotas, and no external faculty member is drafted.
 
 ---
 
@@ -172,3 +181,62 @@ Matches `doc/reference_datesheet.xlsx` structure:
   - **Lab Exams:** Must strictly and exclusively be allocated to Computer Labs (`Lab 2`, `Lab 3`, `Lab 4`, `Lab 5`). Lab courses must NEVER be assigned to an examination hall room.
   - **Written Exams:** Must strictly and exclusively be allocated to Examination Halls (`Room 25`, `Room 26`, `Room 27`, `Room 18`, `Room 21`, `Room 28`). Written courses must NEVER be assigned to a computer lab room.
   - **Real-Time Seating Synchronization:** Datesheet room pills and export columns strictly verify `is_lab == is_lab_room` and match the exact seated course code in each room's grid.
+
+---
+
+## 6. Invigilation and Faculty-Duty Rules
+
+### 6.1 Staffing Requirements
+- **Room 26:** Requires three invigilators.
+- **Room 18:** Requires two invigilators.
+- **Other examination halls:** Require the standard configured number of invigilators.
+- **Computer labs:** Require exactly one invigilator: the course instructor conducting that lab examination.
+- A faculty member must not be assigned to two rooms or duties in the same time slot.
+- A faculty member assigned to a lab must not also receive a separate room-duty assignment in the same slot.
+
+### 6.2 Own-Subject Duty
+- A faculty member whose course is scheduled in a slot must be available for that course.
+- For a written paper, the faculty member must be assigned to the room or hall where that course is seated.
+- Own-subject duties are exempt from the regular extra-duty quota.
+- A teacher conducting a lab must receive an `own_subject` lab duty in that lab.
+
+### 6.3 Chairman/HOD Protection
+- Chairman/HOD members may hold only their own-subject examination duty.
+- A Chairman/HOD member must not receive an extra or general invigilation duty.
+- A Chairman/HOD role cannot be changed or bypassed through a manual override.
+- A Chairman/HOD member cannot be assigned to a room outside their own scheduled course room.
+
+### 6.4 ECR Protection
+- ECR members provide relief/control-room coverage according to the departmental rotation.
+- Exactly one ECR member is assigned to each active morning and evening shift.
+- The same ECR member cannot be assigned to both morning and evening shifts on the same date.
+- An ECR member must not take ECR duty during a slot where that member has an own-subject paper.
+- An ECR Shift Incharge cannot simultaneously invigilate a hall or lab in the same shift.
+- ECR duties are exempt from the general extra-duty cap.
+- ECR role and ECR-only restrictions cannot be bypassed through a manual `force` override.
+
+### 6.5 Other Faculty Roles
+- **Regular faculty:** Form the standard extra-duty pool and operate within their configured duty cap.
+- **Senior faculty:** Receive morning duty priority where applicable and are subject to the senior-duty limit.
+- **Visiting faculty:** May receive only own-subject duties unless the policy is changed through an approved role update.
+- **No-Duty faculty:** Must not receive an invigilation duty.
+- **Chairman/ECR/Visiting/No-Duty members:** Do not receive general extra-duty assignments unless their role is intentionally and validly changed.
+
+### 6.6 Duty Caps and Manual Overrides
+- Own-subject duties are not counted as extra duties.
+- Extra duties are counted against each faculty member's effective duty cap.
+- A valid manual override may be used for ordinary policy or capacity constraints only after validation.
+- Manual overrides must not violate any protected rule, including:
+  - Chairman/HOD restrictions
+  - ECR shift restrictions
+  - No-Duty restrictions
+  - Own-subject room placement
+  - Lab course-instructor requirements
+  - Duplicate faculty assignment in one slot
+- A protected-rule violation must return an error and must not show a confirmation option to force the assignment.
+
+### 6.7 ECR Shift Operations
+- ECR morning/evening assignments may be changed through a validated manual override.
+- The manual ECR assignment must refer to an active member with the `ECR` role.
+- Morning and evening ECR swaps are rejected if they cause an own-exam clash or leave/unavailability conflict.
+- Clearing a manual ECR override restores the shift to automatic balanced rotation.

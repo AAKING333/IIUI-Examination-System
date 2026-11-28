@@ -48,6 +48,19 @@ def get_course_teachers(course: Dict[str, Any]) -> List[str]:
     return list(dict.fromkeys(teachers))
 
 
+def _is_misc_rpt_unit(unit: Dict[str, Any]) -> bool:
+    """Return True for Misc/RPT cohort units that must not share a regular-paper day."""
+    program = str(unit.get("program") or "").strip().upper()
+    batch = str(unit.get("batch") or "").strip().upper()
+    batches = str(unit.get("batches") or "").strip().upper()
+    return (
+        batch == "RPT"
+        or program in ("MISC", "ALL")
+        or batch in ("MISC", "ALL")
+        or "MISC / RPT" in batches
+    )
+
+
 def _expand_course_sections(courses: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Create one schedulable paper per program, cohort, section, and teacher."""
     units = []
@@ -236,6 +249,7 @@ def generate_datesheet(
             return False
 
         units = written_groups[code]
+        candidate_is_misc_rpt = any(_is_misc_rpt_unit(u) for u in units)
         rolls = [r for u in units for r in u["student_roll_numbers"]]
         total_rolls = len(rolls)
 
@@ -259,6 +273,14 @@ def generate_datesheet(
                 if slot["id"] in teacher_courses[t]:
                     if teacher_courses[t][slot["id"]] != code:
                         return False
+
+        # Midterm: Regular and Misc/RPT may be scheduled on the same date,
+        # but they must use different time slots.
+        if not is_terminal_or_final:
+            for scheduled_unit in current_units:
+                scheduled_is_misc_rpt = _is_misc_rpt_unit(scheduled_unit)
+                if candidate_is_misc_rpt != scheduled_is_misc_rpt:
+                    return False
 
         # NR-13 ECR Member Availability Guard: never all ECR members in the same slot
         course_ecrs = {t for u in units for t in get_course_teachers(u) if any(m in t.lower() for m in ("jibran", "musharraf", "tariq sadad"))}
@@ -441,6 +463,18 @@ def generate_datesheet(
         tot = curr + course_weight[code]
         noise = rng.random() * 0.75 if rng else 0.0
         c_count = len(set(u["code"] for u in current_written))
+
+        # Midterms: front-load the schedule and prefer morning sessions, while
+        # finals keep the study-gap constraint as their primary ordering rule.
+        if not is_terminal_or_final:
+            date_index = distinct_dates.index(s["date"]) if s["date"] in distinct_dates else 999
+            shift_rank = 0 if is_morning(s) else 2
+            if c_count == 1 and tot <= 255:
+                return (gap_pen, date_index, shift_rank, 0, -tot, noise)
+            if c_count == 0:
+                s_num = rng.randint(0, 1000) if rng else int(re.sub(r"\D", "", s["id"]) or 0)
+                return (gap_pen, date_index, shift_rank, 1, s_num, noise)
+            return (gap_pen, date_index, shift_rank, 2, -tot, noise)
 
         # Preference: Pair courses from different classes/batches in the same slot
         # so rooms alternate between 2 different classes (e.g. F23 PDC + F26/F22)
