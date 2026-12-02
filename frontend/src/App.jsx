@@ -22,6 +22,7 @@ import { CalendarIcon, ChevronLeftIcon, SearchIcon } from './components/icons.js
 import './styles/tokens.css';
 import './styles/dashboard.css';
 import './styles/admin.css';
+import './styles/dashboard-v2.css';
 
 // Views reachable from the dashboard that offer a way back to it.
 const DASHBOARD_DRILL_VIEWS = [
@@ -58,6 +59,7 @@ export default function App() {
 
   // UI state
   const [isGenerating, setIsGenerating] = useState(false);
+  const [planState, setPlanState] = useState({ running: false, stage: '', lastRun: null });
   const [isResetting, setIsResetting] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [unplacedModalData, setUnplacedModalData] = useState(null);
@@ -374,6 +376,8 @@ export default function App() {
                 setOpenSlotsGeneratorSignal((n) => n + 1);
               }}
               onShowUnplaced={(payload) => setUnplacedModalData(payload)}
+              planState={planState}
+              setPlanState={setPlanState}
             />
           )}
 
@@ -383,6 +387,7 @@ export default function App() {
               onRefresh={loadInitialData}
               showBanner={showBanner}
               openGeneratorSignal={openSlotsGeneratorSignal}
+              onReturnToDashboard={() => setCurrentView('dashboard')}
             />
           )}
 
@@ -433,7 +438,7 @@ export default function App() {
             <DatesheetPage
               datesheet={datesheet}
               onGenerate={handleGenerateDatesheet}
-              isGenerating={isGenerating}
+              isGenerating={isGenerating || planState.running}
               coursesCount={courses.length}
               studentsCount={students.length}
               roomsCount={rooms.length}
@@ -449,6 +454,7 @@ export default function App() {
               courses={courses}
               students={students}
               rooms={rooms}
+              planGenerating={planState.running}
             />
           )}
 

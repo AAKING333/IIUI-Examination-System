@@ -1,7 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Modal from '../components/Modal.jsx';
 import { extractErrorMessage } from '../services/apiClient.js';
-import { BookIcon, CalendarIcon, ShieldIcon, UsersIcon } from '../components/icons.jsx';
+import {
+  BookIcon,
+  CalendarClockIcon,
+  CalendarIcon,
+  ChevronRightIcon,
+  DoorIcon,
+  GraduationIcon,
+  ShieldIcon,
+  UsersIcon,
+} from '../components/icons.jsx';
 
 const STATUS = {
   ready: { label: 'Ready', icon: 'check', tip: 'Inputs available — this step is ready.' },
@@ -58,13 +67,29 @@ function StatusIcon({ name }) {
       </svg>
     );
   }
+  if (name === 'info') {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M8 7.2v3.4M8 4.9v.1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (name === 'refresh') {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        <path d="M13.4 2.6v3.1h-3.1" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
   return null;
 }
 
 const stepStatus = (state) => {
   const meta = STATUS[state] || STATUS.warn;
   return (
-    <span className={`genpage__pill genpage__pill--${state}`} data-tip={meta.tip}>
+    <span className={`dashx__pill dashx__pill--${state}`}>
       <StatusIcon name={meta.icon} />
       {meta.label}
     </span>
@@ -72,6 +97,14 @@ const stepStatus = (state) => {
 };
 
 const plural = (count, singular, pluralForm = `${singular}s`) => `${count} ${count === 1 ? singular : pluralForm}`;
+
+const STEP_ICONS = {
+  data: GraduationIcon,
+  slots: CalendarClockIcon,
+  datesheet: CalendarIcon,
+  seating: DoorIcon,
+  invig: UsersIcon,
+};
 
 export default function Dashboard({
   rooms = [],
@@ -86,13 +119,23 @@ export default function Dashboard({
   onNavigate,
   onOpenSlots,
   onShowUnplaced,
+  planState = { running: false, stage: '', lastRun: null },
+  setPlanState,
 }) {
   const [roster, setRoster] = useState(null);
-  const [isRunning, setIsRunning] = useState(false);
-  const [activeStage, setActiveStage] = useState('');
-  const [lastRun, setLastRun] = useState(null);
   const [runError, setRunError] = useState('');
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+
+  const isRunning = Boolean(planState?.running);
+  const activeStage = planState?.stage || '';
+  const lastRun = planState?.lastRun || null;
+
+  const updatePlanState = useCallback(
+    (patch) => {
+      setPlanState?.((current) => ({ ...current, ...patch }));
+    },
+    [setPlanState]
+  );
 
   const loadRoster = useCallback(async () => {
     try {
@@ -184,10 +227,10 @@ export default function Dashboard({
     return [
       {
         id: 'data',
-        name: 'Academic data',
+        name: 'Academic Data',
         state: dataReady ? 'ready' : 'warn',
         meta: dataMeta,
-        action: { label: 'Review data', view: 'students' },
+        action: { label: 'Review Data', view: 'students' },
         blocker: !dataReady && {
           title: 'Academic data',
           text: `Add the missing ${missingData.join(', ')} before generating.`,
@@ -197,11 +240,11 @@ export default function Dashboard({
       },
       {
         id: 'slots',
-        name: 'Time slots',
+        name: 'Time Slots',
         state: slotsReady ? 'ready' : 'warn',
         meta: slotsMeta,
         action: slotsReady
-          ? { label: 'Edit slots', view: 'slots' }
+          ? { label: 'Edit Slots', view: 'slots' }
           : { label: 'Open Exam Slots', openSlots: true },
         blocker: !slotsReady && {
           title: 'Time slots',
@@ -215,19 +258,19 @@ export default function Dashboard({
         name: 'Datesheet',
         state: datesheetInputsReady ? 'ready' : 'blocked',
         meta: datesheetMeta,
-        action: papers && datesheetInputsReady ? { label: 'Open datesheet', view: 'datesheet' } : null,
+        action: papers && datesheetInputsReady ? { label: 'Open Datesheet', view: 'datesheet' } : null,
         blockedLabel: dependencyNote ? 'Unlocks when dependencies are resolved' : 'Waiting on dependencies',
       },
       {
         id: 'seating',
-        name: 'Seating plan',
+        name: 'Seating Plan',
         state: !datesheetInputsReady ? 'blocked' : roomsWithoutCapacity.length ? 'warn' : 'ready',
         meta: seatingMeta,
         action:
           datesheetInputsReady && roomsWithoutCapacity.length
-            ? { label: 'Add capacity', view: 'rooms' }
+            ? { label: 'Add Capacity', view: 'rooms' }
             : datesheetInputsReady
-              ? { label: 'Open seating', view: 'seating' }
+              ? { label: 'Open Seating', view: 'seating' }
               : null,
         blocker:
           datesheetInputsReady && roomsWithoutCapacity.length
@@ -251,7 +294,7 @@ export default function Dashboard({
               ? 'ready'
               : 'warn',
         meta: facultyMeta,
-        action: { label: 'Review roster', view: 'invigilators' },
+        action: { label: 'Review Roster', view: 'invigilators' },
         blocker:
           datesheetInputsReady && roster !== null && !activeTeachers.length && !duties
             ? {
@@ -289,9 +332,11 @@ export default function Dashboard({
   const readyCount = steps.filter((step) => step.state === 'ready').length;
   const allReady = readyCount === steps.length;
   const isChecking = datesheetInputsReady && roster === null;
+  const hasPlan = Boolean(lastRun) || (papers > 0 && duties > 0);
+
   const overviewState = isRunning
     ? 'running'
-    : lastRun
+    : hasPlan
       ? 'done'
       : allReady
         ? 'ready'
@@ -301,8 +346,8 @@ export default function Dashboard({
     ? 'Generating examination plan'
     : isChecking
       ? 'Checking readiness'
-      : lastRun
-        ? 'Plan generated'
+      : hasPlan
+        ? 'Plan Generated'
         : allReady
           ? 'All 5 steps ready'
           : `${readyCount} of ${steps.length} steps ready`;
@@ -313,13 +358,15 @@ export default function Dashboard({
       : 'Scheduling papers and assigning rooms…'
     : isChecking
       ? 'Reading the current duty roster…'
-      : lastRun
-        ? `${lastRun.papers} papers · ${lastRun.duties} duties · ${lastRun.at.toLocaleString('en-GB', {
-            day: '2-digit',
-            month: 'short',
-            hour: '2-digit',
-            minute: '2-digit',
-          })}`
+      : hasPlan
+        ? lastRun
+          ? `${lastRun.papers} papers · ${lastRun.duties} duties · ${lastRun.at.toLocaleString('en-GB', {
+              day: '2-digit',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}`
+          : `${papers} papers · ${duties} duties`
         : allReady
           ? 'Dependencies resolved. Generation can start.'
           : `${blockers.length} ${blockers.length === 1 ? 'blocker' : 'blockers'} must be resolved first.`;
@@ -333,8 +380,7 @@ export default function Dashboard({
   const runPlan = async () => {
     setIsConfirmOpen(false);
     setRunError('');
-    setIsRunning(true);
-    setActiveStage('datesheet');
+    updatePlanState({ running: true, stage: 'datesheet' });
     try {
       const res = await fetch('/api/datesheet/generate', { method: 'POST' });
       if (!res.ok) {
@@ -354,20 +400,22 @@ export default function Dashboard({
       }
 
       const data = await res.json();
-      setActiveStage('invigilation');
+      updatePlanState({ stage: 'invigilation' });
       const rosterData = await loadRoster();
       const paperCount = data?.datesheet?.length || 0;
       const dayCount = new Set((data?.datesheet || []).map((entry) => entry.date).filter(Boolean)).size;
       const dutyCount = rosterData?.stats?.total_duties ?? rosterData?.duties?.length ?? 0;
 
       await onRefresh?.();
-      setLastRun({
-        at: new Date(),
-        papers: paperCount,
-        days: dayCount,
-        duties: dutyCount,
-        halls: rooms.length,
-        seats: totalSeats,
+      updatePlanState({
+        lastRun: {
+          at: new Date(),
+          papers: paperCount,
+          days: dayCount,
+          duties: dutyCount,
+          halls: rooms.length,
+          seats: totalSeats,
+        },
       });
       showBanner?.(
         `Plan generated: ${paperCount} papers placed and ${dutyCount} invigilation duties assigned.`,
@@ -378,8 +426,7 @@ export default function Dashboard({
       setRunError(message);
       showBanner?.(message, 'danger');
     } finally {
-      setIsRunning(false);
-      setActiveStage('');
+      updatePlanState({ running: false, stage: '' });
     }
   };
 
@@ -399,6 +446,7 @@ export default function Dashboard({
       value: courses.length,
       hint: 'In the academic catalog',
       icon: BookIcon,
+      view: 'courses',
     },
     {
       id: 'students',
@@ -406,17 +454,19 @@ export default function Dashboard({
       value: students.length,
       hint: 'Registered for this term',
       icon: UsersIcon,
+      view: 'students',
     },
     {
       id: 'papers',
-      label: 'Papers placed',
+      label: 'Papers Placed',
       value: papers,
       hint: papers ? `${plural(examDays, 'exam day')} scheduled` : 'Datesheet not generated',
       icon: CalendarIcon,
+      view: 'datesheet',
     },
     {
       id: 'duties',
-      label: 'Invigilation duties',
+      label: 'Invigilation Duties',
       value: roster === null ? '—' : duties,
       hint: roster === null
         ? 'Reading the duty roster…'
@@ -424,19 +474,18 @@ export default function Dashboard({
           ? 'Assigned on the duty roster'
           : 'Assigned with the datesheet',
       icon: ShieldIcon,
+      view: 'invigilators',
     },
   ];
 
   return (
-    <div className="itms-dash__main genpage">
-      <div className="itms-dash__pageHeader no-print">
-        <div>
-          <h1 className="itms-dash__pageTitle">Examination Dashboard</h1>
-          <p className="itms-dash__pageSub">
-            Term status and readiness, with the whole plan generated from one place.
-          </p>
-        </div>
-      </div>
+    <div className="dashx">
+      <header className="dashx__head">
+        <h1 className="dashx__title">Examination Dashboard</h1>
+        <p className="dashx__sub">
+          Term status and readiness, with the whole plan generated from one place.
+        </p>
+      </header>
 
       {runError && (
         <div className="genpage__alert" role="alert">
@@ -450,95 +499,125 @@ export default function Dashboard({
         </div>
       )}
 
-      <section className="itms-dash__statGrid" aria-label="Term totals">
-        {kpis.map(({ id, label, value, hint, icon: Icon }) => (
-          <article className="itms-dash__statCard" key={id}>
-            <div className="itms-dash__statHeader">
-              <div className="itms-dash__statBody">
-                <span className="itms-dash__statLabel">{label}</span>
-                <span className="itms-dash__statValue">{value}</span>
-              </div>
-              <Icon size={20} strokeWidth={1.7} aria-hidden="true" />
-            </div>
-            <div className="itms-dash__statHelp">{hint}</div>
-          </article>
+      <section className="dashx__kpis" aria-label="Term totals">
+        {kpis.map(({ id, label, value, hint, icon: Icon, view }) => (
+          <button
+            type="button"
+            className="dashx__kpi"
+            key={id}
+            onClick={() => onNavigate?.(view)}
+            title={`Open ${label}`}
+          >
+            <span className="dashx__kpiIcon">
+              <Icon size={22} strokeWidth={1.7} aria-hidden="true" />
+            </span>
+            <span className="dashx__kpiBody">
+              <span className="dashx__kpiLabel">{label}</span>
+              <span className="dashx__kpiValue">{value}</span>
+            </span>
+            <ChevronRightIcon size={18} className="dashx__kpiChevron" aria-hidden="true" />
+            <span className="dashx__kpiHint">{hint}</span>
+          </button>
         ))}
       </section>
 
-      <div className="genpage__layout">
-        <div>
-          <section className="genpage__overview" data-state={overviewState} aria-live="polite">
-            <div>
-              <div className="genpage__eyebrow">{lastRun ? 'Status' : 'Readiness'}</div>
-              <div className="genpage__value">{overviewValue}</div>
-              <div className="genpage__hint">{overviewHint}</div>
-              <div className="genpage__progress" role="img" aria-label={steps.map((step) => `${step.name}: ${step.state}`).join('. ')}>
-                {steps.map((step) => (
-                  <span
-                    key={step.id}
-                    className={`genpage__seg genpage__seg--${lastRun ? 'done' : step.state}`}
-                    data-tip={`${step.name} — ${lastRun ? 'generated' : STATUS[step.state]?.label}`}
-                  />
-                ))}
+      <div className="dashx__grid">
+        <div className="dashx__mainCol">
+          <section className="dashx__status" data-state={overviewState} aria-live="polite">
+            <span className="dashx__statusIcon">
+              <StatusIcon name={isRunning ? 'clock' : hasPlan ? 'check' : 'shield'} />
+            </span>
+            <div className="dashx__statusBody">
+              <span className="dashx__statusEyebrow">{hasPlan ? 'Status' : 'Readiness'}</span>
+              <span className="dashx__statusValue">{overviewValue}</span>
+              <span className="dashx__statusHint">{overviewHint}</span>
+              <div
+                className="dashx__statusProgress"
+                role="img"
+                aria-label={steps.map((step) => `${step.name}: ${step.state}`).join('. ')}
+              >
+                {steps.map((step) => {
+                  const state = isRunning ? 'running' : hasPlan ? 'done' : step.state;
+                  const icon = isRunning
+                    ? 'clock'
+                    : hasPlan || step.state === 'ready'
+                      ? 'check'
+                      : step.state === 'blocked'
+                        ? 'blocked'
+                        : step.state === 'loading'
+                          ? 'clock'
+                          : 'warn';
+                  return (
+                    <span key={step.id} className={`dashx__seg dashx__seg--${state}`}>
+                      <StatusIcon name={icon} />
+                    </span>
+                  );
+                })}
               </div>
             </div>
-            <div className="genpage__cta">
-              <button
-                type="button"
-                className={`btn ${isRunning ? 'btn--outline' : 'btn--primary'}`}
-                onClick={requestRun}
-                disabled={!allReady || isRunning}
-                data-tip={
-                  isChecking
-                    ? 'Checking the current duty roster'
-                    : allReady
-                      ? 'Builds the datesheet, seating and invigilation roster in one pass'
-                      : 'Resolve the blockers below to enable generation'
-                }
-              >
-                {isRunning ? 'Generating…' : lastRun ? 'Regenerate all' : 'Generate all'}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="dashx__runBtn"
+              onClick={requestRun}
+              disabled={!allReady || isRunning || isChecking}
+              title={
+                isChecking
+                  ? 'Checking the current duty roster'
+                  : allReady
+                    ? 'Builds the datesheet, seating and invigilation roster in one pass'
+                    : 'Resolve the blockers listed below to enable generation'
+              }
+            >
+              <StatusIcon name={isRunning ? 'clock' : 'refresh'} />
+              {isRunning ? 'Generating…' : hasPlan ? 'Regenerate Plan' : 'Generate Plan'}
+            </button>
           </section>
 
-          <ol className="genpage__flow" aria-label="Generation steps">
-            {steps.map((step, index) => (
-              <li className="genpage__item" key={step.id} data-state={step.state}>
-                <div className="genpage__rail">
-                  <span className="genpage__node" aria-hidden="true">{index + 1}</span>
-                </div>
-                <div className={`genpage__stepCard${step.state === 'blocked' ? ' genpage__stepCard--blocked' : ''}`}>
-                  <div className="genpage__stepBody">
-                    <div className="genpage__stepRow">
-                      <span className="genpage__stepName">{step.name}</span>
-                      {stepStatus(step.state)}
+          <section className="dashx__stepsCard">
+            <ol className="dashx__flow" aria-label="Generation steps">
+              {steps.map((step, index) => {
+                const StepIcon = STEP_ICONS[step.id] || BookIcon;
+                return (
+                  <li className="dashx__step" key={step.id} data-state={step.state}>
+                    <div className="dashx__rail">
+                      <span className="dashx__node" aria-hidden="true">{index + 1}</span>
                     </div>
-                    <div
-                      className="genpage__stepMeta"
-                      dangerouslySetInnerHTML={{ __html: step.meta }}
-                    />
-                  </div>
-                  <div className="genpage__stepAction">
-                    {step.action ? (
-                      <button
-                        type="button"
-                        className={`btn btn--outline genpage__act${step.id === 'slots' && !slotsReady ? ' genpage__act--accent' : ''}`}
-                        onClick={() => triggerAction(step.action)}
-                        disabled={isRunning}
-                      >
-                        {step.action.label}
-                      </button>
-                    ) : step.state === 'blocked' ? (
-                      <span className="genpage__locked">
-                        <StatusIcon name="lock" />
-                        {step.blockedLabel}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ol>
+                    <span className="dashx__stepIcon">
+                      <StepIcon size={20} strokeWidth={1.8} aria-hidden="true" />
+                    </span>
+                    <div className="dashx__stepBody">
+                      <div className="dashx__stepRow">
+                        <span className="dashx__stepName">{step.name}</span>
+                        {stepStatus(step.state)}
+                      </div>
+                      <div
+                        className="dashx__stepMeta"
+                        dangerouslySetInnerHTML={{ __html: step.meta }}
+                      />
+                    </div>
+                    <div className="dashx__stepAction">
+                      {step.action ? (
+                        <button
+                          type="button"
+                          className="dashx__stepBtn"
+                          onClick={() => triggerAction(step.action)}
+                          disabled={isRunning}
+                        >
+                          {step.action.label}
+                          <ChevronRightIcon size={14} aria-hidden="true" />
+                        </button>
+                      ) : step.state === 'blocked' ? (
+                        <span className="genpage__locked">
+                          <StatusIcon name="lock" />
+                          {step.blockedLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
 
           {lastRun && (
             <section className="genpage__results" aria-live="polite" aria-label="Generation results">
@@ -602,22 +681,22 @@ export default function Dashboard({
           </p>
         </div>
 
-        <aside className="genpage__side">
-          <section className="genpage__panel">
-            <div className="genpage__panelHead">
+        <aside className="dashx__side">
+          <section className="dashx__panel">
+            <div className="dashx__panelHead">
               <h2>Dependencies</h2>
-              <span className={`genpage__count${blockers.length === 0 ? ' genpage__count--zero' : ''}`}>
+              <span className={`dashx__count${blockers.length === 0 ? ' dashx__count--zero' : ''}`}>
                 {blockers.length}
               </span>
             </div>
-            <div className="genpage__blockers">
+            <div className="dashx__blockers">
               {isChecking ? (
                 <div className="genpage__clear genpage__clear--muted">
                   <StatusIcon name="clock" />
                   Reading the current duty roster…
                 </div>
               ) : blockers.length === 0 ? (
-                <div className="genpage__clear">
+                <div className="dashx__clear">
                   <StatusIcon name="check" />
                   No blockers. Ready to generate.
                 </div>
@@ -643,24 +722,37 @@ export default function Dashboard({
             </div>
           </section>
 
-          <section className="genpage__panel">
-            <div className="genpage__panelHead">
-              <h2>Run order</h2>
+          <section className="dashx__panel">
+            <div className="dashx__panelHead">
+              <h2>Run Order</h2>
             </div>
-            <ol className="genpage__order">
-              {steps.map((step, index) => (
-                <li key={step.id}>
-                  <span className="genpage__orderNum" aria-hidden="true">{index + 1}</span>
-                  <span>{step.name}</span>
-                  <span className={`genpage__orderDot genpage__orderDot--${lastRun ? 'ready' : step.state}`} aria-hidden="true" />
-                </li>
-              ))}
+            <ol className="dashx__order">
+              {steps.map((step, index) => {
+                const state = hasPlan ? 'done' : step.state;
+                const meta =
+                  state === 'done' || state === 'ready'
+                    ? { icon: 'check', label: 'Ready' }
+                    : state === 'blocked'
+                      ? { icon: 'blocked', label: 'Blocked' }
+                      : state === 'loading'
+                        ? { icon: 'clock', label: 'Checking' }
+                        : { icon: 'warn', label: 'Needs input' };
+                return (
+                  <li key={step.id}>
+                    <span className="dashx__orderNum" aria-hidden="true">{index + 1}</span>
+                    <span>{step.name}</span>
+                    <span
+                      className={`dashx__orderMark dashx__orderMark--${state}`}
+                      title={meta.label}
+                      aria-hidden="true"
+                    >
+                      <StatusIcon name={meta.icon} />
+                    </span>
+                    <span className="dashx__srOnly">{meta.label}</span>
+                  </li>
+                );
+              })}
             </ol>
-          </section>
-
-          <section className="genpage__panel genpage__safe">
-            <StatusIcon name="shield" />
-            <span>Existing data is not edited. Only the datesheet and its derived duty roster are replaced.</span>
           </section>
         </aside>
       </div>

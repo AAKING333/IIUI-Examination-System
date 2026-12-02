@@ -1,12 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Modal from '../components/Modal.jsx';
 import DatePicker from '../components/DatePicker.jsx';
 import { masterDataService } from '../services/index.js';
 import { extractErrorMessage } from '../services/apiClient.js';
 import { formatTime12, formatTimeRange12, formatSlotTime, formatDateAndSlotTime } from '../utils/timeFormat.js';
 import {
-  addDaysISO,
-  daysBetweenISO,
   formatLongDate,
   getTodayISO,
   isValidISODate,
@@ -15,6 +13,9 @@ import {
 } from '../utils/date.js';
 
 const MIN_EXAM_DAYS = 6;
+const MAX_EXAM_DAYS = 18;
+const LUNCH_START_MIN = 13 * 60;
+const LUNCH_END_MIN = 14 * 60;
 const MIN_LONG_BREAK_MINUTES = 30;
 const MAX_LONG_BREAK_MINUTES = 240;
 const MAX_SESSION_BREAK_MINUTES = 60;
@@ -114,7 +115,7 @@ const presetBreakSummary = (template) => {
   return `${longBreakLabel(minutes)} · ${formatTime12(sessions[split - 1].end_time)} – ${formatTime12(sessions[split].start_time)}`;
 };
 
-export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner, openGeneratorSignal = 0 }) {
+export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner, openGeneratorSignal = 0, onReturnToDashboard }) {
   const todayISO = getTodayISO();
 
   // Auto-generate modal state
@@ -124,7 +125,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
     const start = getTodayISO();
     return {
       from_date: start,
-      to_date: addDaysISO(start, 11),
+      exam_days: 8,
       start_time: '08:30',
       end_time: '17:40',
       duration_minutes: 90,
@@ -153,13 +154,21 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
   const [fixLabDays, setFixLabDays] = useState(true);
   const [labDaysCount, setLabDaysCount] = useState(2);
 
-  // Opened from the datesheet "unscheduled papers" modal: jump straight into the custom generator
+  // Opened from the dashboard / datesheet "unscheduled papers" modal: jump straight into the custom generator
+  const cameFromDashboardRef = useRef(false);
   useEffect(() => {
     if (openGeneratorSignal > 0) {
+      cameFromDashboardRef.current = true;
       setGenerateMode('custom');
       setIsAutoModalOpen(true);
     }
   }, [openGeneratorSignal]);
+
+  const maybeReturnToDashboard = () => {
+    if (!cameFromDashboardRef.current) return;
+    cameFromDashboardRef.current = false;
+    onReturnToDashboard?.();
+  };
 
   // Editable Preset Templates
   const [presetTemplates, setPresetTemplates] = useState({
@@ -288,7 +297,22 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         showBanner?.(`Validation Error: Session ${idx + 1} (${session.end_time}) ends after 07:00 PM. Examination sessions must end by 07:00 PM.`, 'danger');
         return;
       }
+      if (start < LUNCH_END_MIN && end > LUNCH_START_MIN) {
+        showBanner?.(`Validation Error: Session ${idx + 1} (${session.start_time}–${session.end_time}) falls in the 1:00 PM – 2:00 PM lunch break.`, 'danger');
+        return;
+      }
       previousEnd = end;
+    }
+
+    const appliedSessions = applyLongBreak(presetEditForm.sessions, breakMinutes);
+    const lunchClash = appliedSessions.find((session) => {
+      const start = minutesFromTime(session.start_time);
+      const end = minutesFromTime(session.end_time);
+      return start < LUNCH_END_MIN && end > LUNCH_START_MIN;
+    });
+    if (lunchClash) {
+      showBanner?.(`Validation Error: With a ${breakMinutes}-minute long break, session ${lunchClash.start_time}–${lunchClash.end_time} falls in the 1:00 PM – 2:00 PM lunch break.`, 'danger');
+      return;
     }
 
     const updated = {
@@ -298,7 +322,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         ...presetEditForm,
         days: days,
         long_break_minutes: breakMinutes,
-        sessions: applyLongBreak(presetEditForm.sessions, breakMinutes),
+        sessions: appliedSessions,
       },
     };
     try {
@@ -369,40 +393,37 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
   const previewCalculation = useMemo(() => {
     try {
       const dStart = parseISODate(autoForm.from_date);
-      const dEnd = parseISODate(autoForm.to_date);
+      const examDays = Number(autoForm.exam_days) || 0;
 
-      if (!dStart || !dEnd) {
-        return { valid: false, error: 'Validation Error: Please select valid examination dates.' };
+      if (!dStart) {
+        return { valid: false, error: 'Validation Error: Please select a valid starting date for the examination.' };
+      }
+      if (!Number.isFinite(examDays) || examDays < MIN_EXAM_DAYS || examDays > MAX_EXAM_DAYS) {
+        return {
+          valid: false,
+          error: `Validation Error: Number of exam days must be between ${MIN_EXAM_DAYS} and ${MAX_EXAM_DAYS}.`,
+        };
       }
 
       const today = getTodayISO();
       if (autoForm.from_date < today) {
         return {
           valid: false,
-          error: `Validation Error: Past dates are locked. From Date must be ${formatLongDate(today)} or later.`,
+          error: `Validation Error: Past dates are locked. Starting date must be ${formatLongDate(today)} or later.`,
         };
       }
 
-      if (autoForm.to_date < today) {
-        return {
-          valid: false,
-          error: `Validation Error: Past dates are locked. To Date must be ${formatLongDate(today)} or later.`,
-        };
-      }
-
-      if (dEnd < dStart) {
-        return {
-          valid: false,
-          error: 'Validation Error: Start date (From Date) cannot be greater than End date (To Date). From date must be earlier than or equal to To date.',
-        };
-      }
-
-      const diffDays = daysBetweenISO(autoForm.from_date, autoForm.to_date) + 1;
-      if (diffDays > 18) {
-        return {
-          valid: false,
-          error: `Validation Error: Exam duration exceeds the maximum allowed threshold of 18 days (selected: ${diffDays} days). Please select at most 18 days.`,
-        };
+      // Derive the end date from the requested number of exam days.
+      const dEnd = new Date(dStart);
+      let counted = 0;
+      while (counted < examDays) {
+        const dow = dEnd.getDay();
+        if (!(autoForm.skip_weekends && (dow === 0 || dow === 6))) {
+          counted += 1;
+        }
+        if (counted < examDays) {
+          dEnd.setDate(dEnd.getDate() + 1);
+        }
       }
 
       const startMin = timeToMin(autoForm.start_time);
@@ -440,6 +461,10 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       for (let index = 0; index < sessionsPerDay; index += 1) {
         if (index > 0) {
           curr += index === morningCount ? longBreak : breakMin;
+        }
+        // Papers cannot run during the 1:00 PM - 2:00 PM lunch break.
+        if (curr < LUNCH_END_MIN && curr + duration > LUNCH_START_MIN) {
+          curr = LUNCH_END_MIN;
         }
         const slotEnd = curr + duration;
         if (slotEnd > 24 * 60) {
@@ -497,6 +522,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         slotsPerDay: daySlots.length,
         daySlots,
         endTime: daySlots[daySlots.length - 1].end,
+        endDate: toISODate(dEnd),
         dateCount,
         sampleDates,
         totalSlots: daySlots.length * dateCount,
@@ -525,7 +551,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           from_date: autoForm.from_date,
-          to_date: autoForm.to_date,
+          exam_days: Number(autoForm.exam_days),
           start_time: autoForm.start_time,
           end_time: previewCalculation.endTime,
           duration_minutes: Number(autoForm.duration_minutes),
@@ -551,6 +577,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       );
       setIsAutoModalOpen(false);
       onRefresh();
+      maybeReturnToDashboard();
     } catch (err) {
       showBanner(`Auto-generation error: ${err.message}`, 'danger');
     } finally {
@@ -671,6 +698,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       setPresetConfirm(null);
       setIsAutoModalOpen(false);
       onRefresh();
+      maybeReturnToDashboard();
     } catch (error) {
       showBanner(`Preset creation failed: ${error.message}`, 'danger');
     } finally {
@@ -701,6 +729,10 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
     const endMin = timeToMin(singleFormData.end_time);
     if (endMin <= startMin) {
       showBanner(`Validation Error: Slot end time (${singleFormData.end_time}) must be later than start time (${singleFormData.start_time}).`, 'danger');
+      return;
+    }
+    if (startMin < LUNCH_END_MIN && endMin > LUNCH_START_MIN) {
+      showBanner('Validation Error: Papers cannot be conducted during the 1:00 PM - 2:00 PM lunch break. End by 1:00 PM or start at 2:00 PM or later.', 'danger');
       return;
     }
 
@@ -1232,34 +1264,41 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
             )}
             <div className="form-row">
               <div className="form-group">
-                <label className="form-label">From Date</label>
+                <label className="form-label">Starting Date</label>
                 <DatePicker
                   id="auto-from-date"
                   value={autoForm.from_date}
-                  onChange={(date) =>
-                    setAutoForm((current) => {
-                      const latestEnd = addDaysISO(date, 17);
-                      let nextEnd = current.to_date;
-                      if (nextEnd < date) nextEnd = date;
-                      if (nextEnd > latestEnd) nextEnd = latestEnd;
-                      return { ...current, from_date: date, to_date: nextEnd };
-                    })
-                  }
+                  onChange={(date) => setAutoForm((current) => ({ ...current, from_date: date }))}
                   onInvalid={(message) => showBanner(message, 'danger')}
                   placeholder="Select start date"
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">To Date</label>
-                <DatePicker
-                  id="auto-to-date"
-                  value={autoForm.to_date}
-                  min={autoForm.from_date}
-                  max={addDaysISO(autoForm.from_date, 17)}
-                  onChange={(date) => setAutoForm({ ...autoForm, to_date: date })}
-                  onInvalid={(message) => showBanner(message, 'danger')}
-                  placeholder="Select end date"
+                <label className="form-label" htmlFor="auto-exam-days">
+                  Number of Exam Days
+                </label>
+                <input
+                  id="auto-exam-days"
+                  type="number"
+                  min={MIN_EXAM_DAYS}
+                  max={MAX_EXAM_DAYS}
+                  step={1}
+                  className="form-control"
+                  value={autoForm.exam_days}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setAutoForm({
+                      ...autoForm,
+                      exam_days: raw === '' ? '' : Math.min(MAX_EXAM_DAYS, Math.max(0, Number(raw))),
+                    });
+                  }}
+                  required
                 />
+                <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '4px' }}>
+                  {previewCalculation.valid
+                    ? `Runs until ${formatLongDate(previewCalculation.endDate)} (${previewCalculation.dateCount} exam days${autoForm.skip_weekends ? ', weekends skipped' : ''}).`
+                    : `Between ${MIN_EXAM_DAYS} and ${MAX_EXAM_DAYS} days.`}
+                </div>
               </div>
             </div>
 

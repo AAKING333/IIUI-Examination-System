@@ -36,7 +36,19 @@ class TimeSlotIn(BaseModel):
 
 class AutoGenerateSlotsIn(BaseModel):
     from_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$", json_schema_extra={"example": "2026-11-10"})
-    to_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$", json_schema_extra={"example": "2026-11-12"})
+    exam_days: Optional[int] = Field(
+        None,
+        ge=1,
+        le=18,
+        description="Number of exam days. The end date is computed from the start date (weekends skipped when enabled).",
+        json_schema_extra={"example": 8},
+    )
+    to_date: Optional[str] = Field(
+        None,
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+        description="Legacy end date. Used only when exam_days is not provided.",
+        json_schema_extra={"example": "2026-11-12"},
+    )
     start_time: str = Field("08:30", pattern=r"^\d{2}:\d{2}$", json_schema_extra={"example": "08:30"})
     end_time: str = Field("17:40", pattern=r"^\d{2}:\d{2}$", json_schema_extra={"example": "17:40"})
     duration_minutes: int = Field(90, ge=15, le=360, json_schema_extra={"example": 90})
@@ -79,7 +91,6 @@ class AutoGenerateSlotsIn(BaseModel):
     def validate_dates_and_times(self):
         try:
             d_start = datetime.date.fromisoformat(self.from_date.strip())
-            d_end = datetime.date.fromisoformat(self.to_date.strip())
         except ValueError as e:
             raise ValueError(f"Invalid date format (must be YYYY-MM-DD): {e}")
 
@@ -90,14 +101,24 @@ class AutoGenerateSlotsIn(BaseModel):
                 f"Only today ({today.isoformat()}) or future dates are allowed."
             )
 
-        if d_start > d_end:
-            raise ValueError("Start date (From Date) cannot be greater than End date (To Date). From date must be earlier than or equal to To date.")
+        if self.exam_days is None:
+            if not self.to_date:
+                raise ValueError("Provide the number of exam days (exam_days) or an end date (to_date).")
+            try:
+                d_end = datetime.date.fromisoformat(self.to_date.strip())
+            except ValueError as e:
+                raise ValueError(f"Invalid date format (must be YYYY-MM-DD): {e}")
 
-        diff_days = (d_end - d_start).days + 1
-        if diff_days < 6:
-            raise ValueError(f"Exam duration must be at least 6 days (selected range is {diff_days} days).")
-        if diff_days > 18:
-            raise ValueError(f"Exam duration exceeds the maximum allowed threshold of 18 days (selected range is {diff_days} days). Maximum allowed duration is 18 days.")
+            if d_start > d_end:
+                raise ValueError("Start date (From Date) cannot be greater than End date (To Date). From date must be earlier than or equal to To date.")
+
+            diff_days = (d_end - d_start).days + 1
+            if diff_days < 6:
+                raise ValueError(f"Exam duration must be at least 6 days (selected range is {diff_days} days).")
+            if diff_days > 18:
+                raise ValueError(f"Exam duration exceeds the maximum allowed threshold of 18 days (selected range is {diff_days} days). Maximum allowed duration is 18 days.")
+        elif not (1 <= self.exam_days <= 18):
+            raise ValueError("Exam days must be between 1 and 18 days.")
 
         if self.break_minutes <= 0:
             raise ValueError("Break duration between slots cannot be zero. Break must be at least 15 minutes (options: 15, 30, 45, or 60 minutes).")

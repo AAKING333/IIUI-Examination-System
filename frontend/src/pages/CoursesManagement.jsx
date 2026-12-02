@@ -22,6 +22,7 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [creditFilter, setCreditFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
 
   const totalRegular = courses.reduce((acc, c) => acc + (c.regular_students || 0), 0);
   const totalBack = courses.reduce((acc, c) => acc + (c.back_students || 0), 0);
@@ -31,16 +32,16 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
     [courses]
   );
 
-  const visibleCourses = React.useMemo(
-    () =>
-      courses.filter((c) => {
-        if (creditFilter && String(c.credit_hours || 3) !== creditFilter) return false;
-        if (typeFilter === 'lab' && !c.is_lab) return false;
-        if (typeFilter === 'theory' && c.is_lab) return false;
-        return true;
-      }),
-    [courses, creditFilter, typeFilter]
-  );
+  const visibleCourses = React.useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return courses.filter((c) => {
+      if (creditFilter && String(c.credit_hours || 3) !== creditFilter) return false;
+      if (typeFilter === 'lab' && !c.is_lab) return false;
+      if (typeFilter === 'theory' && c.is_lab) return false;
+      if (term && !`${c.code} ${cleanCourseTitle(c.title)}`.toLowerCase().includes(term)) return false;
+      return true;
+    });
+  }, [courses, creditFilter, typeFilter, searchTerm]);
 
   const handleOpenAdd = () => {
     setEditingCourse(null);
@@ -195,29 +196,42 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
       </section>
 
       <div className="toolbar" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
-        <select
-          className="form-control"
-          style={{ width: 'auto', fontSize: '0.82rem', fontWeight: 600 }}
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-        >
-          <option value="">All Paper Types</option>
-          <option value="theory">Theory Papers Only</option>
-          <option value="lab">Practical Labs Only</option>
-        </select>
-        <select
-          className="form-control"
-          style={{ width: 'auto', fontSize: '0.82rem', fontWeight: 600 }}
-          value={creditFilter}
-          onChange={(e) => setCreditFilter(e.target.value)}
-        >
-          <option value="">All Credit Hours</option>
-          {creditOptions.map((cr) => (
-            <option key={cr} value={cr}>
-              {cr} Cr. Hrs
-            </option>
-          ))}
-        </select>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', flex: '1 1 auto' }}>
+          <div className="toolbar__search" style={{ minWidth: '240px', flex: '1 1 240px' }}>
+            <input
+              type="search"
+              placeholder="Search by course code or title..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              aria-label="Search courses by code or title"
+            />
+          </div>
+          <select
+            className="form-control"
+            style={{ width: 'auto', fontSize: '0.82rem', fontWeight: 600 }}
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            aria-label="Filter by paper type"
+          >
+            <option value="">All Paper Types</option>
+            <option value="theory">Theory Papers Only</option>
+            <option value="lab">Practical Labs Only</option>
+          </select>
+          <select
+            className="form-control"
+            style={{ width: 'auto', fontSize: '0.82rem', fontWeight: 600 }}
+            value={creditFilter}
+            onChange={(e) => setCreditFilter(e.target.value)}
+            aria-label="Filter by credit hours"
+          >
+            <option value="">All Credit Hours</option>
+            {creditOptions.map((cr) => (
+              <option key={cr} value={cr}>
+                {cr} Cr. Hrs
+              </option>
+            ))}
+          </select>
+        </div>
         <span style={{ fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
           {visibleCourses.length} of {courses.length} courses
         </span>
@@ -295,7 +309,9 @@ export default function CoursesManagement({ courses = [], onRefresh, showBanner 
                 <td colSpan={5} style={{ textAlign: 'center', padding: '2rem', color: 'var(--itms-text-muted)' }}>
                   {courses.length === 0
                     ? 'No courses registered yet.'
-                    : `No ${creditFilter} Cr. Hrs course found.`}
+                    : searchTerm.trim()
+                      ? `No courses match "${searchTerm.trim()}".`
+                      : 'No courses match the selected filters.'}
                 </td>
               </tr>
             )}

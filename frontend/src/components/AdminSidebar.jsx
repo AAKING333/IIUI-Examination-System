@@ -1,12 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import logoImg from '../assets/iiui-logo.png';
-import IIUICrest from './IIUICrest.jsx';
 import {
   AlertIcon,
   BookIcon,
   CalendarClockIcon,
   CalendarIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   CollapseIcon,
   DashboardIcon,
   DoorIcon,
@@ -18,6 +17,28 @@ import {
   TicketIcon,
   UsersIcon,
 } from './icons.jsx';
+
+function HeadsetIcon({ size = 18, ...props }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M4 14v-3a8 8 0 0 1 16 0v3" />
+      <rect x="3" y="13" width="4" height="7" rx="1.6" />
+      <rect x="17" y="13" width="4" height="7" rx="1.6" />
+      <path d="M19 20a3 3 0 0 1-3 3h-2.5" />
+    </svg>
+  );
+}
 
 const NAV_GROUPS = [
   {
@@ -95,29 +116,11 @@ export default function AdminSidebar({
       }`}
       aria-label="Portal sections"
     >
-      <div className="itms-sidebar__header">
-        <div className="itms-sidebar__brandWrapper">
-          <div className="itms-sidebar__logoBox">
-            {showLabels ? (
-              <img
-                src={logoImg}
-                alt="International Islamic University Islamabad"
-                className="itms-sidebar__logoImg"
-              />
-            ) : (
-              <IIUICrest size={34} />
-            )}
-          </div>
-        </div>
-      </div>
-
-      <hr className="itms-sidebar__hr" />
-
       <nav className="itms-dash__nav" aria-label="Portal Navigation">
         {NAV_GROUPS.map((group, groupIdx) => (
           <React.Fragment key={group.id}>
             {showLabels ? (
-              <div className="itms-sidebar__groupLabel">{group.label}</div>
+              group.id !== 'overview' && <div className="itms-sidebar__groupLabel">{group.label}</div>
             ) : (
               groupIdx > 0 && <div className="itms-sidebar__groupDivider" aria-hidden="true" />
             )}
@@ -198,6 +201,18 @@ export default function AdminSidebar({
       </nav>
 
       <div className="itms-sidebar__footer">
+        {expanded && (
+          <div className="itms-sidebar__help">
+            <span className="itms-sidebar__helpIcon">
+              <HeadsetIcon size={18} />
+            </span>
+            <span className="itms-sidebar__helpText">
+              <strong>Need Help?</strong>
+              <span>Contact Support</span>
+            </span>
+            <ChevronRightIcon size={16} className="itms-sidebar__helpChevron" aria-hidden="true" />
+          </div>
+        )}
         <button
           type="button"
           className="itms-sidebar__toggle"

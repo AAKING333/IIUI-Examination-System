@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from fastapi import APIRouter, HTTPException, status
 
-from data import store
+from data import store, overlaps_lunch_break, LUNCH_BREAK_MESSAGE
 from app.schemas.time_slot import (
     TimeSlotIn,
     AutoGenerateSlotsIn,
@@ -56,6 +56,11 @@ def _validate_session_times(times: list) -> None:
             raise HTTPException(
                 status_code=400,
                 detail=f"Preset session {start}-{end} overlaps the session before it.",
+            )
+        if overlaps_lunch_break(start_min, end_min):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Preset session {start}-{end} falls in the lunch break. {LUNCH_BREAK_MESSAGE}",
             )
         previous_end = end_min
 
@@ -119,11 +124,10 @@ DEFAULT_PRESET_TEMPLATES = {
     "terminal": {
         "name": "Terminal Examination",
         "days": 18,
-        "long_break_minutes": 120,
+        "long_break_minutes": 150,
         "sessions": [
-            {"start_time": "08:30", "end_time": "11:30", "label": "Morning 1", "slot_type": "written"},
-            {"start_time": "11:45", "end_time": "14:45", "label": "Morning 2", "slot_type": "written"},
-            {"start_time": "15:00", "end_time": "18:00", "label": "Evening", "slot_type": "written"},
+            {"start_time": "08:30", "end_time": "11:30", "label": "Morning", "slot_type": "written"},
+            {"start_time": "14:00", "end_time": "16:30", "label": "Evening", "slot_type": "written"},
         ],
         "friday_sessions": [
             {"start_time": "08:30", "end_time": "11:30", "label": "Morning 1", "slot_type": "written"},
@@ -319,6 +323,7 @@ def auto_generate_time_slots_endpoint(params: AutoGenerateSlotsIn):
         new_slots = store.auto_generate_time_slots(
             from_date=params.from_date,
             to_date=params.to_date,
+            exam_days=params.exam_days,
             start_time=params.start_time,
             end_time=params.end_time,
             duration_minutes=params.duration_minutes,

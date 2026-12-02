@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityIcon, CalendarIcon, CloseIcon, MenuIcon } from './icons.jsx';
+import { AccessibilityIcon, CalendarIcon, ChevronDownIcon, CloseIcon, MenuIcon } from './icons.jsx';
 import { formatLongDate, getTodayISO } from '../utils/date.js';
 
 const A11Y_STORAGE_KEY = 'itms-display-options';
@@ -86,19 +86,13 @@ export default function AdminTopbar({ health = null, onMenuClick, mobileNavOpen 
             <div className="itms-topbar__mainTitle">
               International Islamic University, Islamabad
             </div>
-            <div className="itms-topbar__subTitle">
-              Examinations Management Portal
-              <span className="itms-topbar__dot" aria-hidden="true" />
-              <span className="itms-topbar__department">
-                Department of Computer Science &amp; IT
-              </span>
-            </div>
+            <div className="itms-topbar__subTitle">Examination Management Portal</div>
           </div>
         </div>
 
         <div className="itms-topbar__meta">
           <span className="itms-topbar__date">
-            <CalendarIcon size={15} aria-hidden="true" />
+            <CalendarIcon size={18} aria-hidden="true" />
             <span className="itms-topbar__dateLabel">Today</span>
             {formatLongDate(todayISO)}
           </span>
@@ -116,6 +110,7 @@ export default function AdminTopbar({ health = null, onMenuClick, mobileNavOpen 
           >
             <AccessibilityIcon size={17} aria-hidden="true" />
             <span className="a11y-menu__label">Display</span>
+            <ChevronDownIcon size={14} aria-hidden="true" />
           </button>
 
           {isDisplayOpen && (

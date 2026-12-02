@@ -310,6 +310,7 @@ export default function DatesheetPage({
         sessions.push({
           slot_id: slotData.slot_id,
           time_str: slotData.time_str,
+          label: slotData.entries[0]?.label || '',
           is_morning: isMorningSlot(slotData.time_str, slotData.start_time),
           session_total: totalSessionStudents,
           all_same_rooms: allSameRooms,
@@ -521,25 +522,17 @@ export default function DatesheetPage({
               </tr>
             </thead>
             <tbody>
-              {groupedDatesheet.map((dayGroup) => (
+              {groupedDatesheet.map((dayGroup, dIdx) => (
                 <React.Fragment key={dayGroup.date}>
                   {/* Date Header Row (Same to same as Reference Datesheet Row 7 + Total Day Candidates) */}
                   <tr className="datesheet-date-banner-row">
                     <td colSpan={7}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                        <strong>{dayGroup.date_formatted}</strong>
-                        <span
-                          style={{
-                            background: '#047857',
-                            color: '#ffffff',
-                            padding: '3px 12px',
-                            borderRadius: '12px',
-                            fontSize: '0.78rem',
-                            fontWeight: 700,
-                            letterSpacing: '0.02em',
-                            boxShadow: '0 1px 2px rgba(0,0,0,0.12)',
-                          }}
-                        >
+                        <strong>
+                          <span className="datesheet-day-tag">Day {dIdx + 1}</span>
+                          {dayGroup.date_formatted}
+                        </strong>
+                        <span className="datesheet-day-total">
                           Total Day Candidates: {dayGroup.total_day_students} students
                         </span>
                       </div>
@@ -551,19 +544,22 @@ export default function DatesheetPage({
                     const k = session.courses.length;
                     return (
                       <React.Fragment key={`${dayGroup.date}-${session.slot_id}-${sIdx}`}>
-                        {sIdx > 0 && (
-                          <tr
-                            className={`datesheet-session-band-row ${
-                              session.is_morning
-                                ? 'datesheet-session-band-row--morning'
-                                : 'datesheet-session-band-row--evening'
-                            }`}
-                          >
-                            <td colSpan={7}>
-                              {session.is_morning ? 'Morning Session' : 'Evening Session'} · {session.time_str}
-                            </td>
-                          </tr>
-                        )}
+                        <tr
+                          className={`datesheet-session-band-row ${
+                            session.is_morning
+                              ? 'datesheet-session-band-row--morning'
+                              : 'datesheet-session-band-row--evening'
+                          }`}
+                        >
+                          <td colSpan={7}>
+                            <strong>
+                              {session.label
+                                ? `${session.label} Session`
+                                : session.is_morning ? 'Morning Session' : 'Evening Session'}
+                            </strong>
+                            <span className="datesheet-session-time"> · {session.time_str}</span>
+                          </td>
+                        </tr>
                         {session.courses.map((c, cIdx) => (
                           <tr key={`${session.slot_id}-${c.course_code}-${cIdx}`} className="datesheet-row">
                             {/* Col 1: Date (Day) / Time Slot (Morning vs Evening Bands) */}

@@ -1519,6 +1519,13 @@
   max-width: 340px;
 }
 
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+}
+
 .datesheet-search-input {
   width: 100%;
   padding: 0.5rem 2rem 0.5rem 0.85rem;
@@ -1627,15 +1634,41 @@
 }
 
 .datesheet-date-banner-row td {
-  background: #EBF3EE !important;
-  color: #0B3B2C !important;
+  background: #0b3b2c !important;
+  color: #ffffff !important;
   font-weight: 700 !important;
-  font-size: 0.95rem !important;
-  padding: 0.65rem 1rem !important;
-  border-top: 1.5px solid #0B3B2C !important;
-  border-bottom: 1px solid #cbd5e1 !important;
+  font-size: 0.98rem !important;
+  padding: 0.7rem 1rem !important;
+  border-top: 8px solid #e9e5da !important;
+  border-bottom: 2px solid #c9a227 !important;
   text-align: left !important;
   letter-spacing: 0.01em;
+}
+
+.datesheet-day-tag {
+  display: inline-block;
+  margin-right: 0.55rem;
+  padding: 2px 9px;
+  background: #c9a227;
+  border-radius: 999px;
+  color: #1c1204;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+
+.datesheet-day-total {
+  padding: 4px 12px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .datesheet-cell-slot {
@@ -1644,6 +1677,22 @@
   font-family: monospace, sans-serif;
   font-size: 0.86rem;
   background: #fafcfb;
+}
+
+/* Keep the date column visible while the 7-column table scrolls sideways. */
+.datesheet-table thead th:first-child,
+.datesheet-table td.datesheet-cell-slot {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+
+.datesheet-table thead th:first-child {
+  z-index: 3;
+}
+
+.datesheet-table td.datesheet-cell-slot {
+  box-shadow: 2px 0 0 #d8e0db;
 }
 
 .datesheet-cell-course {
@@ -1698,31 +1747,42 @@
 }
 
 .datesheet-session-band-row td {
-  height: 30px !important;
-  padding: 5px 14px !important;
-  background: #f1f5f9 !important;
-  border-left: none !important;
+  height: 36px !important;
+  padding: 7px 14px !important;
+  background: #eef2f7 !important;
+  border-left: 6px solid var(--iiui-navy) !important;
   border-right: none !important;
-  border-top: 3px solid var(--iiui-navy) !important;
+  border-top: 1px solid #dbe3ea !important;
   border-bottom: 1px solid #dbe3ea !important;
   text-align: center;
-  font-size: 0.72rem;
+  font-size: 0.82rem;
   font-weight: 700;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: #334155;
 }
 
+.datesheet-session-band-row strong {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.datesheet-session-time {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.85;
+}
+
 .datesheet-session-band-row--morning td {
-  background: #fffbeb !important;
-  border-top-color: #f59e0b !important;
-  color: #92400e;
+  background: #fdf0d2 !important;
+  border-left-color: #b45309 !important;
+  color: #7c2d12;
 }
 
 .datesheet-session-band-row--evening td {
-  background: #f5f3ff !important;
-  border-top-color: #8b5cf6 !important;
-  color: #5b21b6;
+  background: #ede9fe !important;
+  border-left-color: #6d28d9 !important;
+  color: #4c1d95;
 }
 
 .itms-form-alert {

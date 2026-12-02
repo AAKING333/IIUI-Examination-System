@@ -396,7 +396,9 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
             except (ValueError, IndexError):
                 start_hour = 8
             is_morning_slot = start_hour < 12
-            session_label = f"{'Morning' if is_morning_slot else 'Evening'} -> {time_str}"
+            slot_label = next((e.get("label") for e in slot_entries if e.get("label")), "")
+            session_name = slot_label or ("Morning" if is_morning_slot else "Evening")
+            session_label = f"{session_name} -> {time_str}"
             session_fill = MORNING_SESSION_FILL if is_morning_slot else EVENING_SESSION_FILL
 
             # Session Sub-header row (merged across all columns)
@@ -595,15 +597,16 @@ def datesheet_pdf(datesheet_entries, seating_by_slot, version="1.2", is_finalter
 
             for slot_idx, ((slot_id, start_time, end_time), slot_entries) in enumerate(slots_in_day.items()):
                 time_str = _clean_pdf_text(_format_time_range_12(start_time, end_time))
-                if slot_idx > 0:
-                    try:
-                        sh_hour = int(str(start_time or "08:00").split(":")[0])
-                    except (ValueError, IndexError):
-                        sh_hour = 8
-                    is_morn = sh_hour < 12
-                    band_label = f"{'MORNING' if is_morn else 'EVENING'} SESSION · {time_str}"
-                    srow = table.row(style=morning_band_style if is_morn else evening_band_style)
-                    srow.cell(_clean_pdf_text(band_label), colspan=7)
+                try:
+                    sh_hour = int(str(start_time or "08:00").split(":")[0])
+                except (ValueError, IndexError):
+                    sh_hour = 8
+                is_morn = sh_hour < 12
+                slot_label = next((e.get("label") for e in slot_entries if e.get("label")), "")
+                band_name = slot_label or ("MORNING" if is_morn else "EVENING")
+                band_label = f"{band_name} SESSION · {time_str}" if not slot_label else f"{band_name} · {time_str}"
+                srow = table.row(style=morning_band_style if is_morn else evening_band_style)
+                srow.cell(_clean_pdf_text(band_label), colspan=7)
                 total_students_session = sum(e.get("students", 0) for e in slot_entries)
 
                 course_map = {}

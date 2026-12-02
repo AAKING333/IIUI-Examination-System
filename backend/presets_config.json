@@ -1,7 +1,7 @@
 {
   "midterm": {
     "name": "Midterm Examination",
-    "days": 6,
+    "days": 8,
     "sessions": [
       {
         "start_time": "08:45",
@@ -22,8 +22,8 @@
         "slot_type": "written"
       },
       {
-        "start_time": "15:45",
-        "end_time": "17:15",
+        "start_time": "16:25",
+        "end_time": "17:55",
         "label": "Evening 2",
         "slot_type": "written"
       }
@@ -58,23 +58,17 @@
   },
   "terminal": {
     "name": "Terminal Examination",
-    "days": 10,
+    "days": 11,
     "sessions": [
       {
         "start_time": "08:30",
         "end_time": "11:30",
-        "label": "Morning 1",
+        "label": "Morning",
         "slot_type": "written"
       },
       {
-        "start_time": "11:45",
-        "end_time": "14:45",
-        "label": "Morning 2",
-        "slot_type": "written"
-      },
-      {
-        "start_time": "16:45",
-        "end_time": "19:45",
+        "start_time": "14:00",
+        "end_time": "16:30",
         "label": "Evening",
         "slot_type": "written"
       }
@@ -99,7 +93,7 @@
         "slot_type": "written"
       }
     ],
-    "long_break_minutes": 120
+    "long_break_minutes": 150
   },
   "lab_mode": "concurrent",
   "lab_days_count": 1

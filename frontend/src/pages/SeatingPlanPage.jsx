@@ -122,7 +122,7 @@ function getCourseColor(code, roomCourses = []) {
   return COURSE_PALETTE[idx];
 }
 
-export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [] }, courses = [], students = [], rooms = [] }) {
+export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [] }, courses = [], students = [], rooms = [], planGenerating = false }) {
   const [selectedSlotId, setSelectedSlotId] = useState('');
   const [selectedDate, setSelectedDate] = useState('');
   const [plan, setPlan] = useState(null);
@@ -2009,11 +2009,11 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
               type="button"
               className="btn btn--outline"
               onClick={handleRegenerate}
-              disabled={isLoading || !selectedSlotId || isPrintingAll}
-              title="Recalculate allocations for this slot"
+              disabled={isLoading || planGenerating || !selectedSlotId || isPrintingAll}
+              title={planGenerating ? 'Examination plan is generating — seating will refresh when it completes' : 'Recalculate allocations for this slot'}
               style={{ whiteSpace: 'nowrap' }}
             >
-              {isLoading ? 'Recalculating...' : 'Recalculate'}
+              {planGenerating ? 'Generating…' : isLoading ? 'Recalculating...' : 'Recalculate'}
             </button>
 
             <div ref={seatingExportRef} style={{ position: 'relative' }}>

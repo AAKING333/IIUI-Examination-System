@@ -17,6 +17,18 @@ from database import database
 
 _REAL_SEED_PATH = Path(__file__).with_name("seed_fall2026.json")
 
+# No paper may be conducted during the 1:00 PM - 2:00 PM lunch break.
+LUNCH_BREAK_START_MIN = 13 * 60
+LUNCH_BREAK_END_MIN = 14 * 60
+LUNCH_BREAK_MESSAGE = (
+    "Papers cannot be conducted during the 1:00 PM - 2:00 PM lunch break. "
+    "Adjust the slot so it ends by 1:00 PM or starts at 2:00 PM or later."
+)
+
+
+def overlaps_lunch_break(start_min: int, end_min: int) -> bool:
+    return start_min < LUNCH_BREAK_END_MIN and end_min > LUNCH_BREAK_START_MIN
+
 
 def clean_course_title(title: str) -> str:
     """Strip repeater/elective tags from course title so course names remain clean."""
@@ -1377,6 +1389,8 @@ class DataStore:
             )
         if end_min <= start_min:
             raise ValueError("Slot end time must be later than its start time.")
+        if overlaps_lunch_break(start_min, end_min):
+            raise ValueError(LUNCH_BREAK_MESSAGE)
         for s in self.time_slots:
             if s["date"] == date:
                 existing_start = self._time_to_minutes(s["start_time"])
@@ -1417,6 +1431,8 @@ class DataStore:
             )
         if end_min <= start_min:
             raise ValueError("Slot end time must be later than its start time.")
+        if overlaps_lunch_break(start_min, end_min):
+            raise ValueError(LUNCH_BREAK_MESSAGE)
         for other in self.time_slots:
             if other["id"] != slot_id and other["date"] == date:
                 if start_min < self._time_to_minutes(other["end_time"]) and self._time_to_minutes(other["start_time"]) < end_min:
@@ -1489,7 +1505,7 @@ class DataStore:
     def auto_generate_time_slots(
         self,
         from_date: str,
-        to_date: str,
+        to_date: Optional[str] = None,
         start_time: str = "08:30",
         end_time: str = "17:40",
         duration_minutes: int = 90,
@@ -1498,12 +1514,12 @@ class DataStore:
         replace_existing: bool = False,
         sessions_per_day: Optional[int] = None,
         long_break_minutes: Optional[int] = None,
+        exam_days: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         import datetime
 
         try:
             d_start = datetime.date.fromisoformat(from_date.strip())
-            d_end = datetime.date.fromisoformat(to_date.strip())
         except ValueError as e:
             raise ValueError(f"Invalid date format (must be YYYY-MM-DD): {e}")
 
@@ -1513,12 +1529,28 @@ class DataStore:
                 f"Only today ({datetime.date.today().isoformat()}) or future dates are allowed."
             )
 
-        if d_end < d_start:
-            raise ValueError("Start date (From Date) cannot be greater than End date (To Date). From date must be earlier than or equal to To date.")
-
-        diff_days = (d_end - d_start).days + 1
-        if diff_days > 18:
-            raise ValueError(f"Exam duration exceeds the maximum allowed threshold of 18 days (selected range is {diff_days} days). Maximum allowed duration is 18 days.")
+        if exam_days is not None:
+            if not (1 <= exam_days <= 18):
+                raise ValueError(f"Exam duration must be between 1 and 18 days (requested: {exam_days} days).")
+            d_end = d_start
+            counted = 0
+            while counted < exam_days:
+                if not (skip_weekends and d_end.weekday() in (5, 6)):
+                    counted += 1
+                if counted < exam_days:
+                    d_end += datetime.timedelta(days=1)
+        else:
+            if not to_date:
+                raise ValueError("Provide the number of exam days or an end date.")
+            try:
+                d_end = datetime.date.fromisoformat(to_date.strip())
+            except ValueError as e:
+                raise ValueError(f"Invalid date format (must be YYYY-MM-DD): {e}")
+            if d_end < d_start:
+                raise ValueError("Start date (From Date) cannot be greater than End date (To Date). From date must be earlier than or equal to To date.")
+            diff_days = (d_end - d_start).days + 1
+            if diff_days > 18:
+                raise ValueError(f"Exam duration exceeds the maximum allowed threshold of 18 days (selected range is {diff_days} days). Maximum allowed duration is 18 days.")
 
         if break_minutes <= 0:
             raise ValueError("Break duration between slots cannot be zero. Break must be at least 15 minutes (options: 15, 30, 45, or 60 minutes).")
@@ -1538,19 +1570,24 @@ class DataStore:
 
         if duration_minutes <= 0:
             raise ValueError("Paper duration must be greater than 0 minutes.")
+        def crosses_lunch(s: int, e: int) -> bool:
+            return overlaps_lunch_break(s, e)
+
         if sessions_per_day is not None:
             if not (1 <= sessions_per_day <= 4):
                 raise ValueError("Daily sessions must be between 1 and 4.")
             if sessions_per_day >= 2 and long_break_minutes is None:
-                raise ValueError("A long break between the morning and afternoon sessions is required (30 to 120 minutes).")
-            if sessions_per_day >= 2 and not (30 <= long_break_minutes <= 120):
-                raise ValueError("The long break between morning and afternoon sessions must be between 30 and 120 minutes.")
+                raise ValueError("A long break between the morning and afternoon sessions is required (30 to 240 minutes).")
+            if sessions_per_day >= 2 and not (30 <= long_break_minutes <= 240):
+                raise ValueError("The long break between morning and afternoon sessions must be between 30 and 240 minutes.")
             morning_sessions = (sessions_per_day + 1) // 2
             session_windows = []
             cursor = start_min
             for index in range(sessions_per_day):
                 if index:
                     cursor += long_break_minutes if index == morning_sessions else break_minutes
+                if crosses_lunch(cursor, cursor + duration_minutes):
+                    cursor = LUNCH_BREAK_END_MIN
                 session_windows.append((cursor, cursor + duration_minutes))
                 cursor += duration_minutes
             end_min = session_windows[-1][1]
@@ -1564,6 +1601,10 @@ class DataStore:
             session_windows = []
             cursor = start_min
             while cursor + duration_minutes <= end_min:
+                if crosses_lunch(cursor, cursor + duration_minutes):
+                    cursor = LUNCH_BREAK_END_MIN
+                    if cursor + duration_minutes > end_min:
+                        break
                 session_windows.append((cursor, cursor + duration_minutes))
                 cursor += duration_minutes + break_minutes
 

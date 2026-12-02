@@ -1,4 +1,7 @@
-import React, { useEffect, useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export default function Modal({
   isOpen,
@@ -10,13 +13,56 @@ export default function Modal({
   busy = false,
 }) {
   const titleId = useId();
+  const cardRef = useRef(null);
+  const restoreFocusRef = useRef(null);
 
   useEffect(() => {
+    if (!isOpen) return undefined;
+
+    restoreFocusRef.current = document.activeElement;
+    const card = cardRef.current;
+    if (card) {
+      const first = card.querySelector(FOCUSABLE);
+      (first || card).focus();
+    }
+
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isOpen && !busy) onClose();
+      if (e.key === 'Escape' && !busy) {
+        onClose();
+        return;
+      }
+      if (e.key !== 'Tab' || !cardRef.current) return;
+
+      const focusable = Array.from(cardRef.current.querySelectorAll(FOCUSABLE)).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement
+      );
+      if (!focusable.length) {
+        e.preventDefault();
+        cardRef.current.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+
+      if (e.shiftKey && (active === first || active === cardRef.current || !cardRef.current.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !cardRef.current.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      const previous = restoreFocusRef.current;
+      if (previous && typeof previous.focus === 'function') {
+        previous.focus();
+      }
+    };
   }, [isOpen, onClose, busy]);
 
   if (!isOpen) return null;
@@ -35,8 +81,10 @@ export default function Modal({
       aria-busy={busy}
     >
       <div
+        ref={cardRef}
         className={`modal-card ${size === 'lg' ? 'modal-card--lg' : ''}`}
         onClick={(e) => e.stopPropagation()}
+        tabIndex={-1}
       >
         <div className="modal-header">
           <h3 id={titleId} className="modal-title">{title}</h3>
