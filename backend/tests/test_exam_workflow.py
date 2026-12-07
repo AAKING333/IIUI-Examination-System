@@ -281,12 +281,14 @@ class ExamWorkflowTests(unittest.TestCase):
 
         buf_x = main.datesheet_xlsx(published["datesheet"], seating_by_slot, version=published.get("version", "1.2"))
         wb = openpyxl.load_workbook(buf_x)
-        ws = wb.active
+        self.assertIn("Theory Datesheet", wb.sheetnames)
+        self.assertIn("Lab Datesheet", wb.sheetnames)
+        ws = wb["Theory Datesheet"]
 
         # Check institutional headers (Rows 1-5 matching reference_datesheet.xlsx)
         self.assertEqual(ws.cell(1, 1).value, "INTERNATIONAL ISLAMIC UNIVERSITY")
         self.assertEqual(ws.cell(2, 1).value, "DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY")
-        self.assertEqual(ws.cell(3, 1).value, "MIDTERM EXAMS DATESHEET (MALE) - FALL 2026")
+        self.assertEqual(ws.cell(3, 1).value, "THEORY EXAMS DATESHEET (MALE) - FALL 2026")
         self.assertIn("Version", ws.cell(4, 1).value)
 
         expected_headers = [

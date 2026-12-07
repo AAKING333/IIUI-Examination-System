@@ -506,7 +506,7 @@ def generate_datesheet(
             credits = max(int(u.get("credit_hours") or 3) for u in written_groups[c]) if written_groups[c] else 3
             is_large = 1 if w > 140 else 0
             perturb = order_rng.uniform(-0.3, 0.3) if not is_large else 0.0
-            return (-is_large, -credits, -w * (1 + perturb), -conflict_degree[c], c)
+            return (-is_large, -credits if is_terminal_or_final else 0, -w * (1 + perturb), -conflict_degree[c], c)
         return sorted(all_written_codes, key=_sort_key)
 
     # 2. Schedule Lab units (each dedicated to 1 teacher in an available lab)
@@ -517,7 +517,7 @@ def generate_datesheet(
         return max(1, math.ceil(len(u.get("student_roll_numbers", [])) / 40))
 
     def can_place_lab_unit(unit: Dict[str, Any], slot: Dict[str, Any]) -> bool:
-        if lab_mode == "separate_dates" and slot.get("slot_type") != "lab":
+        if lab_mode == "separate_dates" and marked_lab_dates and slot["date"] not in lab_dates:
             return False
         current_labs = [u for u in slot_courses_map[slot["id"]] if u.get("is_lab")]
         used_lab_rooms = sum(needed_labs_count(u) for u in current_labs)

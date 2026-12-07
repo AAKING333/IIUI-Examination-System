@@ -58,7 +58,7 @@
   },
   "terminal": {
     "name": "Terminal Examination",
-    "days": 12,
+    "days": 10,
     "sessions": [
       {
         "start_time": "08:45",
@@ -93,28 +93,35 @@
   "lab_days_count": 1,
   "lab": {
     "name": "Practical Lab Examination",
-    "days": 4,
+    "days": 5,
     "sessions": [
       {
         "start_time": "08:45",
         "end_time": "11:15",
-        "label": "Lab Morning 1",
+        "label": "Morning",
         "slot_type": "lab"
       },
       {
-        "start_time": "11:30",
-        "end_time": "14:00",
-        "label": "Lab Morning 2",
-        "slot_type": "lab"
-      },
-      {
-        "start_time": "14:30",
-        "end_time": "17:00",
-        "label": "Lab Evening",
+        "start_time": "14:15",
+        "end_time": "16:45",
+        "label": "Evening",
         "slot_type": "lab"
       }
     ],
-    "friday_sessions": null,
-    "long_break_minutes": 30
+    "friday_sessions": [
+      {
+        "start_time": "08:45",
+        "end_time": "11:15",
+        "label": "Morning",
+        "slot_type": "lab"
+      },
+      {
+        "start_time": "14:15",
+        "end_time": "16:45",
+        "label": "Evening",
+        "slot_type": "lab"
+      }
+    ],
+    "long_break_minutes": 180
   }
 }

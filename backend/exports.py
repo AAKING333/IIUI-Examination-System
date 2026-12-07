@@ -527,10 +527,10 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
     lab_dates = {e.get("date") for e in lab_entries if e.get("date")}
     theory_dates = {e.get("date") for e in theory_entries if e.get("date")}
 
-    is_split = bool(lab_entries and theory_entries and lab_dates.isdisjoint(theory_dates))
+    is_split = bool(lab_entries and theory_entries)
 
     if is_split:
-        lab_first = min(lab_dates) <= min(theory_dates)
+        lab_first = bool(lab_dates and theory_dates and min(lab_dates) < min(theory_dates))
         sections = (
             [
                 ("Lab Datesheet", lab_entries, "LAB EXAMS DATESHEET (MALE) - FALL 2026"),
