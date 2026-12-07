@@ -245,7 +245,7 @@ def generate_datesheet(
     teacher_courses = defaultdict(dict)  # teacher -> {slot_id: course_code}
 
     def can_place_written_course(code: str, slot: Dict[str, Any]) -> bool:
-        if lab_mode in ("separate_days", "separate_week", "separate_dates") and slot["date"] in lab_dates:
+        if lab_mode in ("separate_days", "separate_week", "separate_dates") and slot.get("slot_type") == "lab":
             return False
 
         units = written_groups[code]
@@ -517,7 +517,7 @@ def generate_datesheet(
         return max(1, math.ceil(len(u.get("student_roll_numbers", [])) / 40))
 
     def can_place_lab_unit(unit: Dict[str, Any], slot: Dict[str, Any]) -> bool:
-        if lab_mode == "separate_dates" and slot["date"] not in lab_dates:
+        if lab_mode == "separate_dates" and slot.get("slot_type") != "lab":
             return False
         current_labs = [u for u in slot_courses_map[slot["id"]] if u.get("is_lab")]
         used_lab_rooms = sum(needed_labs_count(u) for u in current_labs)

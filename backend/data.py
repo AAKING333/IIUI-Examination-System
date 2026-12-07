@@ -366,10 +366,8 @@ def _build_seed_enrolments() -> Dict[str, List[Dict[str, str]]]:
     return enrolments
 
 _SLOT_TIMES = [
-    ("08:45", "10:15", "Morning 1"),
-    ("10:30", "12:00", "Morning 2"),
-    ("14:30", "16:00", "Afternoon 1"),
-    ("16:00", "17:30", "Afternoon 2"),
+    ("08:45", "11:15", "Morning"),
+    ("14:15", "16:45", "Evening"),
 ]
 
 
@@ -1536,6 +1534,7 @@ class DataStore:
         exam_days: Optional[int] = None,
         allow_lunch_overlap: bool = False,
         holidays: Optional[List[str]] = None,
+        allow_time_overlap: bool = False,
     ) -> List[Dict[str, Any]]:
         import datetime
 
@@ -1666,22 +1665,24 @@ class DataStore:
                 s_start_str = min_to_time(curr_slot_start)
                 s_end_str = min_to_time(curr_slot_end)
 
-                exists = any(
-                    s["date"] == date_str and s["start_time"] == s_start_str and s["end_time"] == s_end_str
-                    for s in self.time_slots
-                )
-                overlapping = [
-                    s for s in self.time_slots if s["date"] == date_str
-                    and curr_slot_start < self._time_to_minutes(s["end_time"])
-                    and self._time_to_minutes(s["start_time"]) < curr_slot_end
-                ]
-                if overlapping and not exists:
-                    raise ValueError(f"Generated slot {date_str} {s_start_str}-{s_end_str} overlaps an existing slot.")
+                exists = False
+                if not allow_time_overlap:
+                    exists = any(
+                        s["date"] == date_str and s["start_time"] == s_start_str and s["end_time"] == s_end_str
+                        for s in self.time_slots
+                    )
+                    overlapping = [
+                        s for s in self.time_slots if s["date"] == date_str
+                        and curr_slot_start < self._time_to_minutes(s["end_time"])
+                        and self._time_to_minutes(s["start_time"]) < curr_slot_end
+                    ]
+                    if overlapping and not exists:
+                        raise ValueError(f"Generated slot {date_str} {s_start_str}-{s_end_str} overlaps an existing slot.")
                 if not exists:
                     if sessions_per_day == 1:
                         label = "Morning" if curr_slot_start < 13 * 60 else "Evening"
                     elif sessions_per_day == 2:
-                        label = "Morning" if session_num == 1 else "Afternoon"
+                        label = "Morning" if session_num == 1 else "Evening"
                     elif sessions_per_day == 3:
                         if session_num == 1:
                             label = "Morning 1"

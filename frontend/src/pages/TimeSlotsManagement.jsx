@@ -117,6 +117,26 @@ const presetBreakSummary = (template) => {
   return `${longBreakLabel(minutes)} · ${formatTime12(sessions[split - 1].end_time)} – ${formatTime12(sessions[split].start_time)}`;
 };
 
+/** Last scheduled exam day when counting `days` non-weekend, non-holiday dates from `startISO`. */
+const computeExamEndISO = (startISO, days, holidays = []) => {
+  if (!isValidISODate(startISO)) return '';
+  const total = Math.max(1, Number(days) || 1);
+  const skip = new Set(holidays);
+  const cursor = parseISODate(startISO);
+  if (!cursor) return '';
+  let counted = 0;
+  for (let guard = 0; guard < 400; guard += 1) {
+    const iso = toISODate(cursor);
+    const dow = cursor.getDay();
+    if (dow !== 0 && dow !== 6 && !skip.has(iso)) {
+      counted += 1;
+      if (counted >= total) return iso;
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return '';
+};
+
 export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner, openGeneratorSignal = 0, onReturnToDashboard }) {
   const todayISO = getTodayISO();
 
@@ -152,6 +172,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
   const [presetDate, setPresetDate] = useState(() => getTodayISO());
   const [studyHolidays, setStudyHolidays] = useState([]);
   const [holidayDraft, setHolidayDraft] = useState('');
+  const [shareBoundaryDay, setShareBoundaryDay] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState('midterm'); // 'midterm' | 'terminal'
   const [labMode, setLabMode] = useState('separate_days'); // 'separate_days' | 'separate_dates' | 'concurrent'
   const [fixLabDays, setFixLabDays] = useState(true);
@@ -261,6 +282,42 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       })
       .catch(() => {});
   }, []);
+
+  const labPresetDays = Number(presetTemplates.lab?.days) || 4;
+  const theoryPresetDays = Number(presetTemplates[selectedPreset]?.days) || (selectedPreset === 'midterm' ? 8 : 18);
+  const labEndISO = useMemo(
+    () => computeExamEndISO(labFromDate, labPresetDays, studyHolidays),
+    [labFromDate, labPresetDays, studyHolidays]
+  );
+  const theoryEndISO = useMemo(
+    () => computeExamEndISO(presetDate, theoryPresetDays, studyHolidays),
+    [presetDate, theoryPresetDays, studyHolidays]
+  );
+  const holidayBounds = useMemo(() => {
+    const starts = [labFromDate, presetDate].filter(isValidISODate).sort();
+    const ends = [labEndISO, theoryEndISO].filter(Boolean).sort();
+    return { min: starts[0] || getTodayISO(), max: ends[ends.length - 1] || '' };
+  }, [labFromDate, presetDate, labEndISO, theoryEndISO]);
+
+  useEffect(() => {
+    if (!shareBoundaryDay || !labEndISO) return;
+    setPresetDate((current) => (current === labEndISO ? current : labEndISO));
+  }, [shareBoundaryDay, labEndISO]);
+
+  useEffect(() => {
+    if (!studyHolidays.length) return;
+    const kept = studyHolidays.filter(
+      (date) => date >= holidayBounds.min && (!holidayBounds.max || date <= holidayBounds.max)
+    );
+    if (kept.length !== studyHolidays.length) {
+      setStudyHolidays(kept);
+      setHolidayDraft('');
+      showBanner?.(
+        `Validation Error: Removed ${studyHolidays.length - kept.length} holiday date(s) outside the exam period.`,
+        'danger'
+      );
+    }
+  }, [holidayBounds.min, holidayBounds.max, studyHolidays]);
 
   const handleOpenPresetEditor = (presetKey, e) => {
     e?.stopPropagation();
@@ -780,6 +837,18 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       showBanner(`Validation Error: ${formatLongDate(holidayDraft)} has already passed.`, 'danger');
       return;
     }
+    const windowLabel = holidayBounds.max
+      ? `${formatLongDate(holidayBounds.min)} – ${formatLongDate(holidayBounds.max)}`
+      : formatLongDate(holidayBounds.min);
+    if (holidayDraft < holidayBounds.min || (holidayBounds.max && holidayDraft > holidayBounds.max)) {
+      showBanner(`Validation Error: Holidays must fall inside the exam period (${windowLabel}).`, 'danger');
+      return;
+    }
+    const dow = parseISODate(holidayDraft).getDay();
+    if (dow === 0 || dow === 6) {
+      showBanner('Validation Error: Weekends are already skipped in both Lab and Theory schedules.', 'danger');
+      return;
+    }
     setStudyHolidays((current) => (current.includes(holidayDraft) ? current : [...current, holidayDraft].sort()));
     setHolidayDraft('');
   };
@@ -802,6 +871,15 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
     }
     if (labFromDate < today) {
       showBanner(`Validation Error: Lab Start Date must be ${formatLongDate(today)} or later.`, 'danger');
+      return;
+    }
+    const theoryStartDate = shareBoundaryDay ? labEndISO : presetDate;
+    if (!theoryStartDate || !isValidISODate(theoryStartDate)) {
+      showBanner('Validation Error: Choose a valid theory start date.', 'danger');
+      return;
+    }
+    if (theoryStartDate < today) {
+      showBanner(`Validation Error: The theory start date must be ${formatLongDate(today)} or later.`, 'danger');
       return;
     }
     const labPresetSessions = (labTemplate?.sessions || []).filter((sess) => sess?.start_time && sess?.end_time);
@@ -828,7 +906,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           preset,
-          from_date: presetDate,
+          from_date: theoryStartDate,
+          allow_boundary_overlap: shareBoundaryDay,
           study_holidays: studyHolidays,
           replace_existing: true,
           requested_days: template?.days,
@@ -1562,7 +1641,13 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                     onChange={setPresetDate}
                     onInvalid={(message) => showBanner(message, 'danger')}
                     placeholder="Select first examination date"
+                    disabled={shareBoundaryDay}
                   />
+                  {shareBoundaryDay && labEndISO && (
+                    <div style={{ fontSize: '0.72rem', color: '#b45309', marginTop: '6px' }}>
+                      Theory starts on the final lab day: <strong>{formatLongDate(labEndISO)}</strong>
+                    </div>
+                  )}
                 </div>
                 <div className="form-group">
                   <label className="form-label" style={{ fontWeight: 600 }}>Official Holidays (Optional)</label>
@@ -1572,6 +1657,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                         id="preset-holiday-date"
                         value={holidayDraft}
                         onChange={setHolidayDraft}
+                        min={holidayBounds.min}
+                        max={holidayBounds.max || undefined}
                         placeholder="Pick a holiday date"
                       />
                     </div>
@@ -1626,10 +1713,41 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                     </div>
                   )}
                   <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '6px' }}>
-                    Skipped for both theory and lab scheduling.
+                    Skipped for both theory and lab scheduling. Only dates inside the exam period
+                    {holidayBounds.max ? ` (${formatLongDate(holidayBounds.min)} – ${formatLongDate(holidayBounds.max)})` : ''} can be selected.
                   </div>
                 </div>
               </div>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '10px',
+                  marginTop: '0.9rem',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  border: shareBoundaryDay ? '1.5px solid #f59e0b' : '1px solid #e2e8f0',
+                  background: shareBoundaryDay ? '#fffbeb' : '#f8fafc',
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={shareBoundaryDay}
+                  onChange={(event) => setShareBoundaryDay(event.target.checked)}
+                  style={{ marginTop: '2px', accentColor: '#d97706' }}
+                />
+                <span style={{ fontSize: '0.8rem', color: '#334155', lineHeight: 1.45 }}>
+                  <strong style={{ color: '#92400e' }}>Share one boundary day between Lab and Theory</strong>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
+                    {labEndISO
+                      ? `Lab exams end on ${formatLongDate(labEndISO)} and theory exams start the same day.`
+                      : 'Lab exams end on the final lab day and theory exams start the same day.'}
+                    {' '}Leave off to keep every Lab and Theory day separate.
+                  </div>
+                </span>
+              </label>
             </div>
 
             <div>
@@ -2375,7 +2493,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         </p>
         <p style={{ marginTop: '0.5rem', fontSize: '0.82rem', color: 'var(--itms-text-muted)', lineHeight: 1.45 }}>
           This will replace all current examination slots and generate the official preset starting from{' '}
-          <strong>{presetDate}</strong>.
+          <strong>{shareBoundaryDay && labEndISO ? labEndISO : presetDate}</strong>.
         </p>
       </Modal>
     </div>

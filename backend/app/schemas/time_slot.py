@@ -220,6 +220,10 @@ class SlotPresetIn(BaseModel):
     preset: str = Field(..., pattern="^(midterm|terminal)$")
     from_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     study_holidays: List[str] = Field(default_factory=list)
+    allow_boundary_overlap: bool = Field(
+        False,
+        description="Allow Lab and Theory ranges to share exactly one boundary day (e.g. lab ends on the day theory starts).",
+    )
     replace_existing: bool = False
     requested_days: Optional[int] = Field(None, ge=1, le=18)
     custom_sessions: Optional[List[PresetSessionIn]] = None

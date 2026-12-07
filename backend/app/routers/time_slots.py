@@ -137,6 +137,20 @@ def _validate_preset_end_caps(preset: str, sessions: list) -> None:
                 ),
             )
 
+def _is_single_boundary_day(overlap: list, theory_dates: set, lab_dates: set) -> bool:
+    """True when the two date ranges share exactly one day and it is the touching boundary
+    (lab end = theory start, or theory end = lab start)."""
+    if len(overlap) != 1 or not theory_dates or not lab_dates:
+        return False
+    shared = overlap[0]
+    theory = sorted(theory_dates)
+    labs = sorted(lab_dates)
+    return (
+        (shared == labs[-1] and shared == theory[0])
+        or (shared == theory[-1] and shared == labs[0])
+    )
+
+
 DEFAULT_PRESET_TEMPLATES = {
     "midterm": {
         "name": "Midterm Examination",
@@ -580,17 +594,24 @@ def create_exam_preset(params: SlotPresetIn):
                 long_break_minutes=lab_long_break,
                 allow_lunch_overlap=True,
                 holidays=params.study_holidays,
+                allow_time_overlap=params.allow_boundary_overlap,
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         lab_dates = {s["date"] for s in lab_slots}
         overlap = sorted(theory_dates & lab_dates)
-        if overlap:
+        boundary_shared = _is_single_boundary_day(overlap, theory_dates, lab_dates)
+        if overlap and not (params.allow_boundary_overlap and boundary_shared):
             added_ids = {s["id"] for s in created + lab_slots}
             store.bulk_delete_time_slots(list(added_ids))
+            hint = (
+                " Only one boundary day may be shared (lab end = theory start, or theory end = lab start)."
+                if params.allow_boundary_overlap else
+                " Choose separate non-overlapping dates, or enable sharing a single boundary day."
+            )
             raise HTTPException(
                 status_code=400,
-                detail=f"Lab dates and Theory dates cannot overlap ({', '.join(overlap)}). Choose separate non-overlapping dates.",
+                detail=f"Lab dates and Theory dates cannot overlap ({', '.join(overlap)}).{hint}",
             )
         for s in lab_slots:
             s["slot_type"] = "lab"

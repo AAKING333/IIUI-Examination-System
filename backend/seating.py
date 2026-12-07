@@ -993,9 +993,11 @@ def _build_lab_seating_plan(
     prebuilt_groups: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Generates seating plan for computer labs:
-    - Exactly ONE teacher and their students per lab (har lab ma aik teacher apnay students ka paper la ga).
-    - NO alternating column logic (alternate column for courses wala logic labs ma nhi ha).
-    - Students are seated contiguously column by column (front to back, col 1, col 2, ...).
+    - A paper (course + teacher) that fits one lab gets its own lab.
+    - NO alternating column logic; students are seated contiguously column by column.
+    - A paper that needs more than one lab keeps its full labs; the leftover
+      students are pooled with leftovers of other oversized papers and share a
+      single lab when their column blocks fit, otherwise they stay separate.
     - Unused trailing columns in the lab are marked — (Vacant).
     """
     groups = [
@@ -1015,76 +1017,148 @@ def _build_lab_seating_plan(
             "empty_chairs_rule_pass": True,
         }
 
-    # Sort groups descending by student count
     groups.sort(key=lambda g: len(g["rolls"]), reverse=True)
     available_rooms = sorted(lab_rooms, key=lambda r: r.get("name", r.get("id", "")))
 
-    rooms_out = []
+    states: List[Dict[str, Any]] = []
     room_idx = 0
 
-    for group in groups:
-        rolls = group["rolls"]
-        roll_idx = 0
-        total_rolls = len(rolls)
+    def _room_cap(room: Dict[str, Any]) -> int:
+        return int(room.get("rows", 0) or 0) * int(room.get("columns", 0) or 0)
 
-        while roll_idx < total_rolls and room_idx < len(available_rooms):
+    def _open_state() -> Optional[Dict[str, Any]]:
+        nonlocal room_idx
+        while room_idx < len(available_rooms):
             room = available_rooms[room_idx]
             room_idx += 1
-
-            rows, cols = room["rows"], room["columns"]
-            grid = [[None] * cols for _ in range(rows)]
-            col_paper: List[Optional[str]] = [None] * cols
-            col_teacher: List[Optional[str]] = [None] * cols
-            seated_in_room = 0
-
-            for c in range(cols):
-                if roll_idx < total_rolls:
-                    col_paper[c] = group["course_code"]
-                    col_teacher[c] = group["instructor"]
-                    for r in range(rows):
-                        if roll_idx < total_rolls:
-                            roll = rolls[roll_idx]
-                            st = active_sbr.get(roll, {"name": roll})
-                            grid[r][c] = {
-                                "roll_no": roll,
-                                "name": st.get("name", roll),
-                                "course_code": group["course_code"],
-                                "seat": f"Row {r + 1}, Col {c + 1}",
-                            }
-                            roll_idx += 1
-                            seated_in_room += 1
-                else:
-                    col_paper[c] = None
-                    col_teacher[c] = None
-
-            if seated_in_room <= 0:
+            rows = int(room.get("rows", 0) or 0)
+            cols = int(room.get("columns", 0) or 0)
+            if rows <= 0 or cols <= 0:
                 continue
-
-            r_usable = rows * cols  # In a lab, all seats are valid computers
-            reserve_cap = 0
-            util = (seated_in_room / r_usable * 100) if r_usable else 0
-            room_out = {
-                "room_id": room["id"],
-                "room_name": room["name"],
-                "name": room["name"],
+            state = {
+                "room": room,
                 "rows": rows,
-                "columns": cols,
-                "capacity": room["capacity"],
-                "reserve_capacity": reserve_cap,
-                "usable_capacity": r_usable,
-                "total_usable_seats": r_usable + reserve_cap,
-                "seated": seated_in_room,
-                "utilisation_pct": round(util, 1),
-                "utilisation_flag": "LOW" if util < 70 else ("OK" if util >= 85 else "FAIR"),
-                "grid": grid,
-                "column_papers": col_paper,
-                "column_teachers": col_teacher,
-                "adjacent_rule_pass": True,  # Labs do not alternate courses
-                "single_paper": True,
+                "cols": cols,
+                "grid": [[None] * cols for _ in range(rows)],
+                "col_paper": [None] * cols,
+                "col_teacher": [None] * cols,
+                "seated": 0,
+                "used_cols": 0,
+                "instructors": {},
             }
-            inst_dict = {group["course_code"]: group["instructor"]}
-            room_out["seating_sheet"] = build_seating_sheet(room_out, inst_dict, student_by_roll=active_sbr)
-            rooms_out.append(room_out)
+            states.append(state)
+            return state
+        return None
+
+    def _cols_needed(rows: int, count: int) -> int:
+        return (count + rows - 1) // rows if rows else 0
+
+    def _seat_block(state: Dict[str, Any], group: Dict[str, Any], rolls: List[str]) -> int:
+        rows, cols = state["rows"], state["cols"]
+        grid, col_paper, col_teacher = state["grid"], state["col_paper"], state["col_teacher"]
+        c = state["used_cols"]
+        idx = 0
+        while idx < len(rolls) and c < cols:
+            col_paper[c] = group["course_code"]
+            col_teacher[c] = group["instructor"]
+            state["instructors"].setdefault(group["course_code"], group["instructor"])
+            for r in range(rows):
+                if idx >= len(rolls):
+                    break
+                roll = rolls[idx]
+                st = active_sbr.get(roll, {"name": roll})
+                grid[r][c] = {
+                    "roll_no": roll,
+                    "name": st.get("name", roll),
+                    "course_code": group["course_code"],
+                    "instructor": group["instructor"],
+                    "seat": f"Row {r + 1}, Col {c + 1}",
+                }
+                idx += 1
+                state["seated"] += 1
+            c += 1
+        state["used_cols"] = c
+        return idx
+
+    # 1. Give oversized papers their full labs and collect their leftovers.
+    dedicated: List[tuple] = []
+    overflow: List[tuple] = []
+    for group in groups:
+        rolls = list(group["rolls"])
+        total = len(rolls)
+        idx = 0
+        while idx < total and room_idx < len(available_rooms):
+            if total - idx <= _room_cap(available_rooms[room_idx]):
+                break
+            state = _open_state()
+            if state is None:
+                break
+            take = min(total - idx, state["rows"] * state["cols"])
+            _seat_block(state, group, rolls[idx:idx + take])
+            idx += take
+        if idx >= total:
+            continue
+        if idx > 0:
+            overflow.append((group, rolls[idx:]))
+        else:
+            dedicated.append((group, rolls))
+
+    # 2. Seat each paper that fits a single lab on its own.
+    for group, rolls in dedicated:
+        state = _open_state()
+        if state is None:
+            break
+        _seat_block(state, group, rolls)
+
+    # 3. Merge leftovers of oversized papers into shared labs when they fit.
+    overflow.sort(key=lambda item: len(item[1]), reverse=True)
+    merge_states: List[Dict[str, Any]] = []
+    for group, rolls in overflow:
+        merged = False
+        for state in merge_states:
+            free_cols = state["cols"] - state["used_cols"]
+            if _cols_needed(state["rows"], len(rolls)) <= free_cols:
+                if _seat_block(state, group, rolls) == len(rolls):
+                    merged = True
+                    break
+        if merged:
+            continue
+        state = _open_state()
+        if state is None:
+            break
+        _seat_block(state, group, rolls)
+        merge_states.append(state)
+
+    rooms_out = []
+    for state in states:
+        if state["seated"] <= 0:
+            continue
+        room = state["room"]
+        rows, cols = state["rows"], state["cols"]
+        r_usable = rows * cols  # In a lab, all seats are valid computers
+        util = (state["seated"] / r_usable * 100) if r_usable else 0
+        distinct_codes = {code for code in state["col_paper"] if code}
+        room_out = {
+            "room_id": room["id"],
+            "room_name": room["name"],
+            "name": room["name"],
+            "rows": rows,
+            "columns": cols,
+            "capacity": room["capacity"],
+            "reserve_capacity": 0,
+            "usable_capacity": r_usable,
+            "total_usable_seats": r_usable,
+            "seated": state["seated"],
+            "utilisation_pct": round(util, 1),
+            "utilisation_flag": "LOW" if util < 70 else ("OK" if util >= 85 else "FAIR"),
+            "grid": state["grid"],
+            "column_papers": state["col_paper"],
+            "column_teachers": state["col_teacher"],
+            "adjacent_rule_pass": True,  # Labs do not alternate courses
+            "single_paper": len(distinct_codes) <= 1,
+        }
+        room_out["seating_sheet"] = build_seating_sheet(room_out, state["instructors"], student_by_roll=active_sbr)
+        rooms_out.append(room_out)
 
     overall_seated = sum(r["seated"] for r in rooms_out)
     total_usable_cap = sum(r["usable_capacity"] for r in rooms_out)
