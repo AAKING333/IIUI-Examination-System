@@ -29,6 +29,10 @@ class TimeSlotIn(BaseModel):
         parts_e = self.end_time.split(":")
         s_min = int(parts_s[0]) * 60 + int(parts_s[1])
         e_min = int(parts_e[0]) * 60 + int(parts_e[1])
+        if s_min < 8 * 60 + 30:
+            raise ValueError(f"Session start time ({self.start_time}) cannot be before 08:30 AM.")
+        if e_min > 19 * 60 + 10:
+            raise ValueError(f"Session end time ({self.end_time}) cannot be after 07:10 PM.")
         if e_min <= s_min:
             raise ValueError(f"Slot end time ({self.end_time}) must be later than its start time ({self.start_time}).")
         return self
@@ -69,13 +73,22 @@ class AutoGenerateSlotsIn(BaseModel):
     replace_existing: bool = False
     lab_mode: Optional[str] = Field(
         None,
-        pattern="^(separate_days|concurrent)$",
-        description="Separate: reserve the last exam days for labs. Concurrent: labs share regular paper days.",
+        pattern="^(separate_days|separate_dates|concurrent)$",
+        description="separate_dates: independent Lab & Theory date ranges. separate_days: reserve last days for labs. concurrent: labs share regular days.",
     )
     lab_days_count: Optional[int] = Field(
         None,
-        description="Number of dedicated lab days (1 to 3).",
+        description="Number of dedicated lab days (1 to 3) when lab_mode is separate_days.",
     )
+    lab_from_date: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    lab_to_date: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    lab_exam_days: Optional[int] = Field(None, ge=3, le=5, description="Number of lab exam days (minimum 3, maximum 5).")
+    lab_start_time: Optional[str] = Field(None, pattern=r"^\d{2}:\d{2}$")
+    lab_duration_minutes: Optional[int] = Field(None, ge=15, le=360)
+    lab_break_minutes: Optional[int] = Field(None, ge=1, le=180)
+    lab_sessions_per_day: Optional[int] = Field(None, ge=1, le=4)
+    lab_long_break_minutes: Optional[int] = Field(None, ge=30, le=240)
+    lab_skip_weekends: Optional[bool] = None
 
     @field_validator("lab_days_count")
     @classmethod
@@ -133,9 +146,13 @@ class AutoGenerateSlotsIn(BaseModel):
         parts_e = self.end_time.split(":")
         s_min = int(parts_s[0]) * 60 + int(parts_s[1])
         e_min = int(parts_e[0]) * 60 + int(parts_e[1])
+        if s_min < 8 * 60 + 30:
+            raise ValueError(f"Daily start time ({self.start_time}) cannot be before 08:30 AM.")
         if self.sessions_per_day is None:
             if e_min <= s_min:
                 raise ValueError(f"Day end time ({self.end_time}) must be later than start time ({self.start_time}).")
+            if e_min > 19 * 60 + 10:
+                raise ValueError(f"Daily end time ({self.end_time}) cannot be after 07:10 PM.")
             if (e_min - s_min) < self.duration_minutes:
                 raise ValueError(f"Daily exam window ({e_min - s_min} mins) is shorter than the paper duration ({self.duration_minutes} mins).")
 
@@ -144,6 +161,37 @@ class AutoGenerateSlotsIn(BaseModel):
                 raise ValueError("Maximum 3 days can be fixed for labs.")
             if self.lab_days_count < 1:
                 raise ValueError("Number of lab days must be at least 1.")
+
+        if self.lab_mode == "separate_dates":
+            if not self.lab_from_date:
+                raise ValueError("Lab Start Date (lab_from_date) is required when using separate dates for Lab and Theory.")
+            try:
+                lab_start = datetime.date.fromisoformat(self.lab_from_date.strip())
+            except ValueError as e:
+                raise ValueError(f"Invalid Lab Start Date format (must be YYYY-MM-DD): {e}")
+            if lab_start < today:
+                raise ValueError(
+                    f"Lab Start Date ({self.lab_from_date}) is in the past. "
+                    f"Only today ({today.isoformat()}) or future dates are allowed."
+                )
+            if self.lab_exam_days is None:
+                if not self.lab_to_date:
+                    raise ValueError("Provide Lab Exam Days (lab_exam_days) or Lab End Date (lab_to_date).")
+                try:
+                    lab_end = datetime.date.fromisoformat(self.lab_to_date.strip())
+                except ValueError as e:
+                    raise ValueError(f"Invalid Lab End Date format (must be YYYY-MM-DD): {e}")
+                if lab_start > lab_end:
+                    raise ValueError("Lab Start Date cannot be greater than Lab End Date.")
+                lab_span = (lab_end - lab_start).days + 1
+                if lab_span < 3 or lab_span > 5:
+                    raise ValueError("Lab exam days must be between 3 and 5 days (minimum 3, maximum 5).")
+            elif not (3 <= self.lab_exam_days <= 5):
+                raise ValueError("Lab exam days must be between 3 and 5 days (minimum 3, maximum 5).")
+            if self.lab_start_time:
+                lp = self.lab_start_time.split(":")
+                if int(lp[0]) * 60 + int(lp[1]) < 8 * 60 + 30:
+                    raise ValueError(f"Lab start time ({self.lab_start_time}) cannot be before 08:30 AM.")
 
         return self
 
@@ -183,13 +231,21 @@ class SlotPresetIn(BaseModel):
     )
     lab_mode: Optional[str] = Field(
         None,
-        pattern="^(separate_days|concurrent)$",
-        description="Separate: reserve the last exam days for labs. Concurrent: labs share regular paper days.",
+        pattern="^(separate_days|separate_dates|concurrent)$",
+        description="separate_dates: independent Lab & Theory date ranges. separate_days: reserve last days for labs. concurrent: labs share regular days.",
     )
     lab_days_count: Optional[int] = Field(
         None,
-        description="Number of dedicated lab days (1 to 3).",
+        description="Number of dedicated lab days (1 to 3) when lab_mode is separate_days.",
     )
+    lab_from_date: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    lab_exam_days: Optional[int] = Field(None, ge=3, le=5, description="Number of lab exam days (minimum 3, maximum 5).")
+    lab_start_time: Optional[str] = Field(None, pattern=r"^\d{2}:\d{2}$")
+    lab_duration_minutes: Optional[int] = Field(None, ge=15, le=360)
+    lab_break_minutes: Optional[int] = Field(None, ge=1, le=180)
+    lab_sessions_per_day: Optional[int] = Field(None, ge=1, le=4)
+    lab_long_break_minutes: Optional[int] = Field(None, ge=30, le=240)
+    lab_skip_weekends: Optional[bool] = None
 
     @field_validator("lab_days_count")
     @classmethod
@@ -239,6 +295,19 @@ class SlotPresetIn(BaseModel):
                 raise ValueError("Maximum 3 days can be fixed for labs.")
             if self.lab_days_count < 1:
                 raise ValueError("Number of lab days must be at least 1.")
+
+        if self.lab_mode == "separate_dates":
+            if not self.lab_from_date:
+                raise ValueError("Lab Start Date (lab_from_date) is required when using separate dates for Lab and Theory.")
+            try:
+                lab_start = datetime.date.fromisoformat(self.lab_from_date.strip())
+            except ValueError as e:
+                raise ValueError(f"Invalid Lab Start Date format (must be YYYY-MM-DD): {e}")
+            if lab_start < today:
+                raise ValueError(
+                    f"Lab Start Date ({self.lab_from_date}) is in the past. "
+                    f"Only today ({today.isoformat()}) or future dates are allowed."
+                )
 
         return self
 

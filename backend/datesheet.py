@@ -200,7 +200,7 @@ def generate_datesheet(
     # NR-04 Lab scheduling mode: dedicated lab days segregation.
     # Slots generated with "Separate" carry slot_type=lab on the reserved last days.
     marked_lab_dates = {s["date"] for s in sorted_slots if s.get("slot_type") == "lab"}
-    if lab_mode in ("separate_days", "separate_week"):
+    if lab_mode in ("separate_days", "separate_week", "separate_dates"):
         if marked_lab_dates and len(marked_lab_dates) < len(distinct_dates):
             lab_dates = marked_lab_dates
         else:
@@ -245,7 +245,7 @@ def generate_datesheet(
     teacher_courses = defaultdict(dict)  # teacher -> {slot_id: course_code}
 
     def can_place_written_course(code: str, slot: Dict[str, Any]) -> bool:
-        if lab_mode in ("separate_days", "separate_week") and slot["date"] in lab_dates:
+        if lab_mode in ("separate_days", "separate_week", "separate_dates") and slot["date"] in lab_dates:
             return False
 
         units = written_groups[code]
@@ -261,10 +261,9 @@ def generate_datesheet(
             return False
 
         current_codes = set(u["code"] for u in current_units)
-        if not is_terminal_or_final:
-            max_c = 4
-        else:
-            max_c = 3 if any(c in _THIRD_SLOT_CODES for c in current_codes) or code in _THIRD_SLOT_CODES else 2
+        # Allow up to 4 courses per slot (slot_priority still prefers <=2 first)
+        # as long as total students fit within hall_cap (270) and clash rules pass.
+        max_c = 4
         if len(current_codes) >= max_c and code not in current_codes:
             return False
 
@@ -292,22 +291,9 @@ def generate_datesheet(
         s_is_eve = is_evening(slot)
         s_is_mor = is_morning(slot)
 
-        # Terminal rest-day rule: a batch never sits a regular paper on two
-        # consecutive calendar days, so every paper is followed by a study day.
-        if is_terminal_or_final:
-            for u in units:
-                if not (u.get("program") and u.get("batch")) or u.get("batch") == "RPT":
-                    continue
-                cohort = (u["program"], u["batch"])
-                for d_str in batch_written_dates[cohort]:
-                    if d_str == slot["date"]:
-                        continue
-                    try:
-                        d = datetime.strptime(d_str, "%Y-%m-%d").date()
-                    except Exception:
-                        continue
-                    if abs((s_date - d).days) == 1:
-                        return False
+        # Note: Consecutive-day study gaps are handled as a soft priority in
+        # get_batch_gap_penalty / slot_priority (prioritizing high credit-hour courses)
+        # rather than a hard block, so tight schedules (e.g. 10 theory days) still succeed.
 
         for u in units:
             for r in u["student_roll_numbers"]:
@@ -410,6 +396,7 @@ def generate_datesheet(
             return 0
 
         cohorts = {(u["program"], u["batch"]) for u in written_groups[code] if u.get("program") and u.get("batch")}
+        credits = max(int(u.get("credit_hours") or 3) for u in written_groups[code]) if written_groups[code] else 3
         penalty = 0
         for cohort in cohorts:
             for d_str in batch_written_dates[cohort]:
@@ -422,7 +409,8 @@ def generate_datesheet(
                 diff = abs((s_date - d).days)
                 if diff == 1:
                     # Consecutive calendar days -> 0 study preparation days!
-                    penalty += 50
+                    # Weight by credit_hours so high-credit courses strongly prefer a gap.
+                    penalty += 50 * max(1, credits)
         return penalty
 
     all_written_codes = sorted(
@@ -512,12 +500,13 @@ def generate_datesheet(
         if attempt == 0:
             return base_order
         order_rng = random.Random(20261119 + attempt)
-        # Always place large courses first to guarantee their seats, perturb only smaller courses
+        # Place large and high credit-hour courses first so they get full study gaps
         def _sort_key(c):
             w = course_weight[c]
+            credits = max(int(u.get("credit_hours") or 3) for u in written_groups[c]) if written_groups[c] else 3
             is_large = 1 if w > 140 else 0
             perturb = order_rng.uniform(-0.3, 0.3) if not is_large else 0.0
-            return (-is_large, -w * (1 + perturb), -conflict_degree[c], c)
+            return (-is_large, -credits, -w * (1 + perturb), -conflict_degree[c], c)
         return sorted(all_written_codes, key=_sort_key)
 
     # 2. Schedule Lab units (each dedicated to 1 teacher in an available lab)
@@ -528,6 +517,8 @@ def generate_datesheet(
         return max(1, math.ceil(len(u.get("student_roll_numbers", [])) / 40))
 
     def can_place_lab_unit(unit: Dict[str, Any], slot: Dict[str, Any]) -> bool:
+        if lab_mode == "separate_dates" and slot["date"] not in lab_dates:
+            return False
         current_labs = [u for u in slot_courses_map[slot["id"]] if u.get("is_lab")]
         used_lab_rooms = sum(needed_labs_count(u) for u in current_labs)
         if used_lab_rooms + needed_labs_count(unit) > total_lab_rooms:
@@ -615,7 +606,7 @@ def generate_datesheet(
             })
 
     # NR-04 Lab mode: prioritize dedicated lab dates first
-    if lab_mode in ("separate_days", "separate_week"):
+    if lab_mode in ("separate_days", "separate_week", "separate_dates"):
         ordered_lab_slots = [s for s in sorted_slots if s["date"] in lab_dates] + [s for s in sorted_slots if s["date"] not in lab_dates]
     else:
         ordered_lab_slots = sorted_slots
@@ -654,7 +645,7 @@ def generate_datesheet(
         slots = list(ordered_lab_slots)
         if attempt:
             rng = random.Random(4242 + attempt)
-            lab_part = [s for s in slots if s["date"] in lab_dates] if lab_mode in ("separate_days", "separate_week") else []
+            lab_part = [s for s in slots if s["date"] in lab_dates] if lab_mode in ("separate_days", "separate_week", "separate_dates") else []
             other_part = [s for s in slots if s not in lab_part]
             rng.shuffle(lab_part)
             rng.shuffle(other_part)

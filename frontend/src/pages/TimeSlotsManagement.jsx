@@ -150,9 +150,18 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
   const [presetDate, setPresetDate] = useState(() => getTodayISO());
   const [studyHolidays, setStudyHolidays] = useState('');
   const [selectedPreset, setSelectedPreset] = useState('midterm'); // 'midterm' | 'terminal'
-  const [labMode, setLabMode] = useState('separate_days'); // 'separate_days' | 'concurrent'
+  const [labMode, setLabMode] = useState('separate_days'); // 'separate_days' | 'separate_dates' | 'concurrent'
   const [fixLabDays, setFixLabDays] = useState(true);
   const [labDaysCount, setLabDaysCount] = useState(2);
+  const [labFromDate, setLabFromDate] = useState(() => getTodayISO());
+  const [labExamDays, setLabExamDays] = useState(4);
+  const [labStartTime, setLabStartTime] = useState('08:45');
+  const [labDurationMinutes, setLabDurationMinutes] = useState(150);
+  const [labBreakMinutes, setLabBreakMinutes] = useState(15);
+  const [labSessionsPerDay, setLabSessionsPerDay] = useState(3);
+  const [labLongBreakMinutes, setLabLongBreakMinutes] = useState(30);
+  const [labSkipWeekends, setLabSkipWeekends] = useState(true);
+  const [showAdvancedLabTimings, setShowAdvancedLabTimings] = useState(false);
 
   // Opened from the dashboard / datesheet "unscheduled papers" modal: jump straight into the custom generator
   const cameFromDashboardRef = useRef(false);
@@ -192,29 +201,43 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         { start_time: '14:00', end_time: '17:00', label: 'Evening', slot_type: 'written' },
       ],
     },
+    lab: {
+      name: 'Practical Lab Examination',
+      days: 4,
+      long_break_minutes: 30,
+      sessions: [
+        { start_time: '08:45', end_time: '11:15', label: 'Lab Morning 1', slot_type: 'lab' },
+        { start_time: '11:30', end_time: '14:00', label: 'Lab Morning 2', slot_type: 'lab' },
+        { start_time: '14:30', end_time: '17:00', label: 'Lab Evening', slot_type: 'lab' },
+      ],
+    },
   });
 
-  const [editingPresetKey, setEditingPresetKey] = useState(null); // 'midterm' | 'terminal' | null
+  const [editingPresetKey, setEditingPresetKey] = useState(null); // 'midterm' | 'terminal' | 'lab' | null
   const [presetEditForm, setPresetEditForm] = useState(null);
 
   useEffect(() => {
     masterDataService.getPresetTemplates()
       .then((data) => {
         if (data && data.midterm && data.terminal) {
-          const normalize = (key) => {
-            const tpl = data[key];
+          const normalize = (key, fallback) => {
+            const tpl = data[key] || fallback;
             const storedBreak = Number(tpl?.long_break_minutes);
             const breakMinutes = Number.isFinite(storedBreak) && storedBreak >= MIN_LONG_BREAK_MINUTES && storedBreak <= MAX_LONG_BREAK_MINUTES
               ? storedBreak
-              : 120;
-            const sessions = (tpl?.sessions || []).map((session) => ({ ...session }));
+              : (fallback?.long_break_minutes || 120);
+            const sessions = (tpl?.sessions || fallback?.sessions || []).map((session) => ({ ...session }));
             return {
               ...tpl,
               long_break_minutes: breakMinutes,
               sessions: applyLongBreak(sessions, breakMinutes),
             };
           };
-          setPresetTemplates({ midterm: normalize('midterm'), terminal: normalize('terminal') });
+          setPresetTemplates((prev) => ({
+            midterm: normalize('midterm', prev.midterm),
+            terminal: normalize('terminal', prev.terminal),
+            lab: normalize('lab', prev.lab),
+          }));
         }
       })
       .catch(() => {});
@@ -263,6 +286,10 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       showBanner?.(`Validation Error: Terminal/Final exam days threshold cannot exceed 18 days (must be between 7 and 18 days). (Provided: ${days} days)`, 'danger');
       return;
     }
+    if (editingPresetKey === 'lab' && (days < 3 || days > 5)) {
+      showBanner?.(`Validation Error: Lab exam days must be between 3 and 5 days. (Provided: ${days} days)`, 'danger');
+      return;
+    }
     if (days > 18) {
       showBanner?.(`Validation Error: Exam duration cannot exceed the maximum threshold of 18 days. (Provided: ${days} days)`, 'danger');
       return;
@@ -289,12 +316,12 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         showBanner?.(`Validation Error: Session ${idx + 1} (${session.start_time}) overlaps the session before it.`, 'danger');
         return;
       }
-      if (start < 8 * 60) {
-        showBanner?.(`Validation Error: Session ${idx + 1} (${session.start_time}) starts before 08:00 AM. Examination sessions must be within standard academic hours (08:00 AM – 07:00 PM).`, 'danger');
+      if (start < 8 * 60 + 30) {
+        showBanner?.(`Validation Error: Session ${idx + 1} (${session.start_time}) starts before 08:30 AM. Daily sessions cannot start before 08:30 AM.`, 'danger');
         return;
       }
-      if (end > 19 * 60) {
-        showBanner?.(`Validation Error: Session ${idx + 1} (${session.end_time}) ends after 07:00 PM. Examination sessions must end by 07:00 PM.`, 'danger');
+      if (end > 19 * 60 + 10) {
+        showBanner?.(`Validation Error: Session ${idx + 1} (${session.end_time}) ends after 07:10 PM. Daily sessions cannot end after 07:10 PM.`, 'danger');
         return;
       }
       if (start < LUNCH_END_MIN && end > LUNCH_START_MIN) {
@@ -305,11 +332,13 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
     }
 
     const appliedSessions = applyLongBreak(presetEditForm.sessions, breakMinutes);
-    const lunchClash = appliedSessions.find((session) => {
-      const start = minutesFromTime(session.start_time);
-      const end = minutesFromTime(session.end_time);
-      return start < LUNCH_END_MIN && end > LUNCH_START_MIN;
-    });
+    const lunchClash = editingPresetKey === 'lab'
+      ? null
+      : appliedSessions.find((session) => {
+          const start = minutesFromTime(session.start_time);
+          const end = minutesFromTime(session.end_time);
+          return start < LUNCH_END_MIN && end > LUNCH_START_MIN;
+        });
     if (lunchClash) {
       showBanner?.(`Validation Error: With a ${breakMinutes}-minute long break, session ${lunchClash.start_time}–${lunchClash.end_time} falls in the 1:00 PM – 2:00 PM lunch break.`, 'danger');
       return;
@@ -323,6 +352,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         days: days,
         long_break_minutes: breakMinutes,
         sessions: appliedSessions,
+        friday_sessions: appliedSessions,
       },
     };
     try {
@@ -432,6 +462,9 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       const sessionsPerDay = Number(autoForm.sessions_per_day) || 0;
       const longBreak = Number(autoForm.long_break_minutes) || 0;
 
+      if (startMin < 8 * 60 + 30) {
+        return { valid: false, error: 'Validation Error: Daily start time cannot be before 08:30 AM.' };
+      }
       if (sessionsPerDay < 1 || sessionsPerDay > 4) {
         return { valid: false, error: 'Validation Error: Daily sessions must be between 1 and 4 (minimum 1, maximum 4).' };
       }
@@ -467,8 +500,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
           curr = LUNCH_END_MIN;
         }
         const slotEnd = curr + duration;
-        if (slotEnd > 24 * 60) {
-          return { valid: false, error: 'Validation Error: Daily sessions finish after midnight. Reduce the paper duration or a break.' };
+        if (slotEnd > 19 * 60 + 10) {
+          return { valid: false, error: 'Validation Error: Daily sessions end after 07:10 PM. Reduce paper duration, sessions, or break.' };
         }
         let label = `Session ${index + 1}`;
         if (sessionsPerDay === 1) {
@@ -539,9 +572,40 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       showBanner(previewCalculation.error || 'Invalid configuration.', 'danger');
       return;
     }
-    if (fixLabDays && Number(labDaysCount) > 3) {
+    if (labMode === 'separate_days' && Number(labDaysCount) > 3) {
       showBanner('Validation Error: Maximum 3 days can be fixed for labs.', 'danger');
       return;
+    }
+    if (labMode === 'separate_dates') {
+      const today = getTodayISO();
+      if (!labFromDate || !isValidISODate(labFromDate)) {
+        showBanner('Validation Error: Choose a valid Lab Start Date.', 'danger');
+        return;
+      }
+      if (labFromDate < today) {
+        showBanner(`Validation Error: Lab Start Date must be ${formatLongDate(today)} or later.`, 'danger');
+        return;
+      }
+      const labDaysNum = Number(labExamDays);
+      if (!Number.isFinite(labDaysNum) || labDaysNum < 3 || labDaysNum > 5) {
+        showBanner('Validation Error: Lab exam days must be between 3 and 5 days.', 'danger');
+        return;
+      }
+      const labStartMin = timeToMin(labStartTime);
+      if (labStartMin < 8 * 60 + 30) {
+        showBanner('Validation Error: Lab start time cannot be before 08:30 AM.', 'danger');
+        return;
+      }
+      let labCursor = labStartMin;
+      const labMorning = Math.ceil(Number(labSessionsPerDay) / 2);
+      for (let i = 0; i < Number(labSessionsPerDay); i += 1) {
+        if (i > 0) labCursor += i === labMorning ? Number(labLongBreakMinutes) : Number(labBreakMinutes);
+        labCursor += Number(labDurationMinutes);
+      }
+      if (labCursor > 19 * 60 + 10) {
+        showBanner('Validation Error: Lab daily sessions end after 07:10 PM. Reduce lab duration, sessions, or break.', 'danger');
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -560,8 +624,18 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
           long_break_minutes: Number(autoForm.long_break_minutes),
           skip_weekends: autoForm.skip_weekends,
           replace_existing: autoForm.replace_existing,
-          lab_mode: fixLabDays ? 'separate_days' : 'concurrent',
-          lab_days_count: fixLabDays ? Number(labDaysCount) : undefined,
+          lab_mode: labMode,
+          lab_days_count: labMode === 'separate_days' ? Number(labDaysCount) : undefined,
+          ...(labMode === 'separate_dates' ? {
+            lab_from_date: labFromDate,
+            lab_exam_days: Number(labExamDays),
+            lab_start_time: labStartTime,
+            lab_duration_minutes: Number(labDurationMinutes),
+            lab_break_minutes: Number(labBreakMinutes),
+            lab_sessions_per_day: Number(labSessionsPerDay),
+            lab_long_break_minutes: Number(labLongBreakMinutes),
+            lab_skip_weekends: labSkipWeekends,
+          } : {}),
         }),
       });
 
@@ -667,9 +741,26 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
   };
 
   const executePreset = async (preset) => {
-    if (fixLabDays && Number(labDaysCount) > 3) {
+    const today = getTodayISO();
+    if (labMode === 'separate_days' && Number(labDaysCount) > 3) {
       showBanner('Validation Error: Maximum 3 days can be fixed for labs.', 'danger');
       return;
+    }
+    if (labMode === 'separate_dates') {
+      const today = getTodayISO();
+      if (!labFromDate || !isValidISODate(labFromDate)) {
+        showBanner('Validation Error: Choose a valid Lab Start Date.', 'danger');
+        return;
+      }
+      if (labFromDate < today) {
+        showBanner(`Validation Error: Lab Start Date must be ${formatLongDate(today)} or later.`, 'danger');
+        return;
+      }
+      const labDaysNum = Number(labExamDays);
+      if (!Number.isFinite(labDaysNum) || labDaysNum < 3 || labDaysNum > 5) {
+        showBanner('Validation Error: Lab exam days must be between 3 and 5 days.', 'danger');
+        return;
+      }
     }
     setIsSubmitting(true);
     try {
@@ -685,8 +776,18 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
           requested_days: template?.days,
           long_break_minutes: Number(template?.long_break_minutes) || 120,
           custom_sessions: template?.sessions,
-          lab_mode: fixLabDays ? 'separate_days' : 'concurrent',
-          lab_days_count: fixLabDays ? Number(labDaysCount) : undefined,
+          lab_mode: labMode,
+          lab_days_count: labMode === 'separate_days' ? Number(labDaysCount) : undefined,
+          ...(labMode === 'separate_dates' ? {
+            lab_from_date: labFromDate,
+            lab_exam_days: Number(labExamDays),
+            lab_start_time: labStartTime,
+            lab_duration_minutes: Number(labDurationMinutes),
+            lab_break_minutes: Number(labBreakMinutes),
+            lab_sessions_per_day: Number(labSessionsPerDay),
+            lab_long_break_minutes: Number(labLongBreakMinutes),
+            lab_skip_weekends: labSkipWeekends,
+          } : {}),
         }),
       });
       if (!res.ok) {
@@ -866,21 +967,38 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       </section>
 
       <div className="slot-day-list">
-        {dayBlocks.map((group) => (
+        {dayBlocks.map((group) => {
+          const isLabDay = group.slots.length > 0 && group.slots.every((s) => s.slot_type === 'lab');
+          const hasLabSlot = group.slots.some((s) => s.slot_type === 'lab');
+          return (
           <section
             key={group.date}
             className={`slot-day-block${group.isPast ? ' slot-day-block--past' : ''}`}
+            style={{
+              borderLeft: isLabDay ? '5px solid #0284c7' : '5px solid #15803d',
+              background: isLabDay ? '#f8fcff' : '#ffffff',
+            }}
             aria-label={`${group.weekday}, ${group.dateDisplay}: ${group.slots.length} session${group.slots.length === 1 ? '' : 's'}`}
           >
-            <header className="slot-day-block__header">
+            <header
+              className="slot-day-block__header"
+              style={{
+                background: isLabDay ? '#e0f2fe' : '#f0fdf4',
+                borderBottom: isLabDay ? '1px solid #bae6fd' : '1px solid #dcfce7',
+              }}
+            >
               <div className="slot-day-block__date">
-                <span className="slot-day-block__weekday">{group.weekday}</span>
+                <span className="slot-day-block__weekday" style={{ color: isLabDay ? '#0369a1' : '#166534' }}>{group.weekday}</span>
                 <span className="slot-day-block__dateText">{group.dateDisplay}</span>
               </div>
               <div className="slot-day-block__meta">
                 {group.isPast && <span className="badge badge--muted">Past</span>}
-                {group.slots.length > 0 && group.slots.every((s) => s.slot_type === 'lab') && (
-                  <span className="badge badge--info">Lab day</span>
+                {isLabDay ? (
+                  <span className="badge" style={{ background: '#0284c7', color: '#ffffff', fontWeight: 700 }}>LAB DAY</span>
+                ) : (
+                  <span className="badge" style={{ background: '#15803d', color: '#ffffff', fontWeight: 700 }}>
+                    {hasLabSlot ? 'THEORY + LAB' : 'THEORY DAY'}
+                  </span>
                 )}
                 <span className="badge badge--info">
                   {group.slots.length} session{group.slots.length === 1 ? '' : 's'}
@@ -924,7 +1042,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
               ))}
             </ul>
           </section>
-        ))}
+          );
+        })}
 
         {slots.length === 0 && (
           <div className="slot-day-empty">
@@ -1025,30 +1144,62 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
           </button>
         </div>
 
-        <div style={{ background: '#f8fafc', padding: '14px 16px', borderRadius: '8px', border: '1.5px solid #cbd5e1', marginBottom: '1.25rem' }}>
-          <div className="form-group" style={{ marginBottom: fixLabDays ? '0.85rem' : 0 }}>
-            <label className="form-label" style={{ fontWeight: 700, color: 'var(--iiui-navy)', marginBottom: '0.45rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span>Do you want to fix dedicated days for Practical Labs?</span>
-            </label>
-            <select
-              className="form-control"
-              value={fixLabDays ? 'yes' : 'no'}
-              onChange={(e) => {
-                const isYes = e.target.value === 'yes';
-                setFixLabDays(isYes);
-                setLabMode(isYes ? 'separate_days' : 'concurrent');
-              }}
-              style={{ fontWeight: 600, fontSize: '0.88rem' }}
-            >
-              <option value="yes">Yes &mdash; Fix dedicated days reserved for labs</option>
-              <option value="no">No &mdash; Concurrent (Labs run on regular exam days)</option>
-            </select>
+        <div style={{ marginBottom: '1.15rem' }}>
+          <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#475569', marginBottom: '0.5rem' }}>
+            1. Practical Lab Scheduling
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.6rem', marginBottom: labMode !== 'concurrent' ? '0.85rem' : 0 }}>
+            {[
+              {
+                id: 'separate_dates',
+                title: 'Separate Dates',
+                desc: 'Own dates for Labs (3–5 days) & Theory',
+              },
+              {
+                id: 'separate_days',
+                title: 'Last N Days',
+                desc: 'Reserve last 1–3 days of exam range',
+              },
+              {
+                id: 'concurrent',
+                title: 'Concurrent',
+                desc: 'Labs share regular theory exam days',
+              },
+            ].map((opt) => {
+              const active = labMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setLabMode(opt.id);
+                    setFixLabDays(opt.id === 'separate_days');
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: active ? '1.5px solid var(--iiui-green-700, #15803d)' : '1.5px solid #e2e8f0',
+                    background: active ? '#f0fdf4' : '#ffffff',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: '0.84rem', color: active ? '#166534' : 'var(--iiui-navy, #1e3a5f)', marginBottom: '2px' }}>
+                    {opt.title}
+                  </div>
+                  <div style={{ fontSize: '0.74rem', color: '#64748b', lineHeight: 1.35 }}>
+                    {opt.desc}
+                  </div>
+                </button>
+              );
+            })}
           </div>
 
-          {fixLabDays && (
-            <div className="form-group" style={{ marginBottom: 0, paddingTop: '0.65rem', borderTop: '1px dashed #cbd5e1' }}>
-              <label className="form-label" style={{ fontWeight: 700, fontSize: '0.84rem', color: '#1e293b', marginBottom: '0.35rem', display: 'block' }}>
-                How many days to fix for labs? (Maximum 3 days)
+          {labMode === 'separate_days' && (
+            <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+              <label className="form-label" style={{ fontWeight: 700, fontSize: '0.83rem', color: '#1e293b', marginBottom: '0.35rem', display: 'block' }}>
+                Days reserved for Labs (1–3 days)
               </label>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                 <input
@@ -1056,11 +1207,10 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                   min="1"
                   max="3"
                   className="form-control"
-                  style={{ width: '110px', fontWeight: 700, fontSize: '0.92rem' }}
+                  style={{ width: '96px', fontWeight: 700, fontSize: '0.9rem' }}
                   value={labDaysCount}
                   onChange={(e) => {
-                    const raw = e.target.value;
-                    const val = parseInt(raw, 10);
+                    const val = parseInt(e.target.value, 10);
                     if (val > 3) {
                       showBanner('Validation Error: Maximum 3 days can be fixed for labs.', 'danger');
                       setLabDaysCount(3);
@@ -1071,12 +1221,154 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                     }
                   }}
                 />
-                <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                  (The last <strong>{labDaysCount}</strong> exam {labDaysCount === 1 ? 'day' : 'days'} will be reserved exclusively for practical lab exams)
+                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                  Last <strong>{labDaysCount}</strong> exam {labDaysCount === 1 ? 'day' : 'days'} will be reserved for labs.
                 </span>
               </div>
             </div>
           )}
+
+          {labMode === 'separate_dates' && (
+            <div style={{ background: '#f0f9ff', padding: '12px 14px', borderRadius: '8px', border: '1.5px solid #bae6fd', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#0369a1' }}>
+                  Practical Lab Dates
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedLabTimings((v) => !v)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: '#0284c7',
+                    fontSize: '0.76rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                    padding: 0,
+                  }}
+                >
+                  {showAdvancedLabTimings ? 'Hide lab timings' : 'Customize lab timings'}
+                </button>
+              </div>
+
+              <div className="form-row">
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 600, fontSize: '0.8rem' }}>Lab Start Date</label>
+                  <DatePicker
+                    id="lab-start-date"
+                    value={labFromDate}
+                    onChange={setLabFromDate}
+                    onInvalid={(message) => showBanner(message, 'danger')}
+                    placeholder="Select Lab start date"
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 600, fontSize: '0.8rem' }}>Lab Days (Min 3, Max 5)</label>
+                  <input
+                    type="number"
+                    min="3"
+                    max="5"
+                    className="form-control"
+                    value={labExamDays}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      if (isNaN(val)) {
+                        setLabExamDays(3);
+                      } else if (val < 3) {
+                        showBanner('Validation Error: Minimum 3 days are required for labs.', 'danger');
+                        setLabExamDays(3);
+                      } else if (val > 5) {
+                        showBanner('Validation Error: Maximum 5 days can be given for labs.', 'danger');
+                        setLabExamDays(5);
+                      } else {
+                        setLabExamDays(val);
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+
+              {!showAdvancedLabTimings ? (
+                <div style={{ fontSize: '0.76rem', color: '#475569' }}>
+                  Lab schedule: <strong>{labSessionsPerDay} sessions/day</strong> starting <strong>{labStartTime}</strong> ({labDurationMinutes} mins each){labSkipWeekends ? ' · Weekends skipped' : ''}
+                </div>
+              ) : (
+                <div style={{ paddingTop: '0.5rem', borderTop: '1px dashed #bae6fd', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                  <div className="form-row">
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontWeight: 600, fontSize: '0.78rem' }}>Sessions / Day</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="4"
+                        className="form-control"
+                        value={labSessionsPerDay}
+                        onChange={(e) => setLabSessionsPerDay(Math.max(1, Math.min(4, parseInt(e.target.value, 10) || 1)))}
+                      />
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontWeight: 600, fontSize: '0.78rem' }}>Start Time</label>
+                      <input
+                        type="time"
+                        className="form-control"
+                        value={labStartTime}
+                        onChange={(e) => setLabStartTime(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontWeight: 600, fontSize: '0.78rem' }}>Lab Duration</label>
+                      <select
+                        className="form-control"
+                        value={labDurationMinutes}
+                        onChange={(e) => setLabDurationMinutes(Number(e.target.value))}
+                      >
+                        {DURATION_OPTIONS.map((option) => (
+                          <option key={option.minutes} value={option.minutes}>{option.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="form-row">
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontWeight: 600, fontSize: '0.78rem' }}>Short Break (mins)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="180"
+                        className="form-control"
+                        value={labBreakMinutes}
+                        onChange={(e) => setLabBreakMinutes(Math.max(1, Math.min(180, parseInt(e.target.value, 10) || 15)))}
+                      />
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontWeight: 600, fontSize: '0.78rem' }}>Long Break (mins)</label>
+                      <input
+                        type="number"
+                        min="30"
+                        max="240"
+                        className="form-control"
+                        value={labLongBreakMinutes}
+                        onChange={(e) => setLabLongBreakMinutes(Math.max(30, Math.min(240, parseInt(e.target.value, 10) || 30)))}
+                      />
+                    </div>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', color: '#334155', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={labSkipWeekends}
+                      onChange={(e) => setLabSkipWeekends(e.target.checked)}
+                    />
+                    <span>Skip weekends (Sat/Sun) for Lab dates</span>
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#475569', marginBottom: '0.5rem' }}>
+          2. {labMode === 'separate_dates' ? 'Theory Exam Dates & Schedule' : 'Exam Dates & Schedule'}
         </div>
 
         {generateMode === 'preset' ? (
@@ -1104,9 +1396,55 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
               </div>
             </div>
 
+            {labMode === 'separate_dates' && (
+              <div
+                style={{
+                  border: '1.5px solid #0284c7',
+                  borderRadius: '8px',
+                  padding: '0.9rem 1rem',
+                  background: '#f0f9ff',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span className="badge" style={{ background: '#0284c7', color: '#ffffff', fontWeight: 700, fontSize: '0.7rem' }}>
+                      LAB PRESET
+                    </span>
+                    <strong style={{ fontSize: '0.9rem', color: '#0369a1' }}>
+                      {presetTemplates.lab?.name || 'Practical Lab Examination'}
+                    </strong>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '2px 7px', borderRadius: '4px', background: '#bae6fd', color: '#0369a1' }}>
+                      {labExamDays} Days (3–5)
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn--sm btn--outline"
+                      style={{ padding: '2px 8px', fontSize: '0.72rem', borderColor: '#7dd3fc', color: '#0369a1', background: '#ffffff' }}
+                      onClick={(e) => handleOpenPresetEditor('lab', e)}
+                      title="Edit Lab Preset sessions & timings"
+                    >
+                      Edit Lab Preset
+                    </button>
+                  </div>
+                </div>
+                <div style={{ fontSize: '0.77rem', color: '#334155', display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+                  {(presetTemplates.lab?.sessions || []).map((sess, idx) => (
+                    <span key={idx}>
+                      &bull; {sess.label || `Lab ${idx + 1}`}: <strong>{formatTimeRange12(sess.start_time, sess.end_time)}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div>
-              <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.5rem', display: 'block' }}>
-                Select Preset Schedule
+              <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.5rem', display: 'block', color: '#166534' }}>
+                Select Theory Preset Schedule
               </label>
               <div className="preset-choice-grid">
                 {/* Midterm Card */}

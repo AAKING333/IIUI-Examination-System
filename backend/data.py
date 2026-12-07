@@ -1515,6 +1515,7 @@ class DataStore:
         sessions_per_day: Optional[int] = None,
         long_break_minutes: Optional[int] = None,
         exam_days: Optional[int] = None,
+        allow_lunch_overlap: bool = False,
     ) -> List[Dict[str, Any]]:
         import datetime
 
@@ -1568,10 +1569,13 @@ class DataStore:
         except ValueError as e:
             raise ValueError(f"Invalid time format: {e}")
 
+        if start_min < 8 * 60 + 30:
+            raise ValueError(f"Daily exam start time ({start_time}) cannot be before 08:30 AM.")
+
         if duration_minutes <= 0:
             raise ValueError("Paper duration must be greater than 0 minutes.")
         def crosses_lunch(s: int, e: int) -> bool:
-            return overlaps_lunch_break(s, e)
+            return False if allow_lunch_overlap else overlaps_lunch_break(s, e)
 
         if sessions_per_day is not None:
             if not (1 <= sessions_per_day <= 4):
@@ -1591,11 +1595,13 @@ class DataStore:
                 session_windows.append((cursor, cursor + duration_minutes))
                 cursor += duration_minutes
             end_min = session_windows[-1][1]
-            if end_min > 24 * 60 - 1:
-                raise ValueError("Daily sessions finish after midnight. Reduce the paper duration or the long break.")
+            if end_min > 19 * 60 + 10:
+                raise ValueError("Daily sessions finish after 07:10 PM. Reduce the paper duration, sessions per day, or break.")
         else:
             if end_min <= start_min:
                 raise ValueError("Day end time must be later than start time.")
+            if end_min > 19 * 60 + 10:
+                raise ValueError("Day end time cannot be after 07:10 PM.")
             if (end_min - start_min) < duration_minutes:
                 raise ValueError(f"Day window ({end_min - start_min}m) is shorter than the paper duration ({duration_minutes}m).")
             session_windows = []

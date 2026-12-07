@@ -281,20 +281,9 @@ def _clean_pdf_text(text):
 
 
 # ---------------------------------------------------------------- datesheet
-def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalterm=None):
-    """datesheet_entries: list from datesheet_state['datesheet'].
-    seating_by_slot: {slot_id: seating plan dict} for Room No. column.
-    Formats exactly to match the official IIUI reference datesheet layout."""
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Datesheet"
+def _populate_datesheet_sheet(ws, entries, seating_by_slot, term_heading, version="1.2"):
+    """Populate a single worksheet matching the official IIUI reference datesheet layout."""
     ws.views.sheetView[0].showGridLines = True
-
-    if is_finalterm is None:
-        is_final = len({e.get("date") for e in datesheet_entries if e.get("date")}) >= 10
-    else:
-        is_final = bool(is_finalterm)
-    term_heading = "FINAL TERM EXAMS DATESHEET (MALE) - FALL 2026" if is_final else "MIDTERM EXAMS DATESHEET (MALE) - FALL 2026"
 
     headers = [
         "Date  (Day)",
@@ -340,7 +329,7 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
 
     # 3. Group entries by date, then by slot, then by course_code
     entries_by_date = {}
-    for e in sorted(datesheet_entries, key=lambda x: (x.get("date", ""), x.get("start_time", ""))):
+    for e in sorted(entries, key=lambda x: (x.get("date", ""), x.get("start_time", ""))):
         d = e.get("date", "")
         entries_by_date.setdefault(d, []).append(e)
 
@@ -385,7 +374,6 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
             key = (e.get("slot_id", ""), e.get("start_time", ""), e.get("end_time", ""))
             slots_in_day.setdefault(key, []).append(e)
 
-        num_slots_in_day = len(slots_in_day)
         for slot_idx, ((slot_id, start_time, end_time), slot_entries) in enumerate(slots_in_day.items()):
             time_str = _format_time_range_12(start_time, end_time)
             total_students_session = sum(e.get("students", 0) for e in slot_entries)
@@ -454,7 +442,6 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
 
             for idx, sc in enumerate(slot_courses):
                 r = curr_row + idx
-                # Dynamic row height so wrapped course titles / room lists never clip
                 max_lines = max(
                     1,
                     (len(sc["course_name"]) + 35) // 36,
@@ -521,6 +508,54 @@ def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalte
                 _apply_border_range(ws, slot_start_row, 7, slot_start_row + k - 1, 7)
 
             curr_row += k
+
+
+def datesheet_xlsx(datesheet_entries, seating_by_slot, version="1.2", is_finalterm=None):
+    """datesheet_entries: list from datesheet_state['datesheet'].
+    seating_by_slot: {slot_id: seating plan dict} for Room No. column.
+    When Lab and Theory exams are on separate dates, generates separate
+    'Lab Datesheet' and 'Theory Datesheet' worksheets matching the official IIUI format."""
+    wb = Workbook()
+
+    if is_finalterm is None:
+        is_final = len({e.get("date") for e in datesheet_entries if e.get("date")}) >= 10
+    else:
+        is_final = bool(is_finalterm)
+
+    lab_entries = [e for e in datesheet_entries if e.get("is_lab")]
+    theory_entries = [e for e in datesheet_entries if not e.get("is_lab")]
+    lab_dates = {e.get("date") for e in lab_entries if e.get("date")}
+    theory_dates = {e.get("date") for e in theory_entries if e.get("date")}
+
+    is_split = bool(lab_entries and theory_entries and lab_dates.isdisjoint(theory_dates))
+
+    if is_split:
+        lab_first = min(lab_dates) <= min(theory_dates)
+        sections = (
+            [
+                ("Lab Datesheet", lab_entries, "LAB EXAMS DATESHEET (MALE) - FALL 2026"),
+                ("Theory Datesheet", theory_entries, "THEORY EXAMS DATESHEET (MALE) - FALL 2026"),
+            ]
+            if lab_first
+            else [
+                ("Theory Datesheet", theory_entries, "THEORY EXAMS DATESHEET (MALE) - FALL 2026"),
+                ("Lab Datesheet", lab_entries, "LAB EXAMS DATESHEET (MALE) - FALL 2026"),
+            ]
+        )
+        for idx, (sheet_name, entries, heading) in enumerate(sections):
+            ws = wb.active if idx == 0 else wb.create_sheet(title=sheet_name)
+            ws.title = sheet_name
+            _populate_datesheet_sheet(ws, entries, seating_by_slot, heading, version=version)
+    else:
+        ws = wb.active
+        ws.title = "Datesheet"
+        if lab_entries and not theory_entries:
+            term_heading = "LAB EXAMS DATESHEET (MALE) - FALL 2026"
+        elif is_final:
+            term_heading = "FINAL TERM EXAMS DATESHEET (MALE) - FALL 2026"
+        else:
+            term_heading = "MIDTERM EXAMS DATESHEET (MALE) - FALL 2026"
+        _populate_datesheet_sheet(ws, datesheet_entries, seating_by_slot, term_heading, version=version)
 
     buf = io.BytesIO()
     wb.save(buf)

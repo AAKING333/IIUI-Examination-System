@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/time-slots", tags=["Time Slots Management"])
 PRESETS_FILE = Path(__file__).resolve().parent.parent.parent / "presets_config.json"
 
 # Lab scheduling preference chosen when slots are generated.
-LAB_MODES = ("separate_days", "concurrent")
+LAB_MODES = ("separate_days", "separate_dates", "concurrent")
 DEFAULT_LAB_MODE = "separate_days"
 LAB_MODE_KEY = "lab_mode"
 LAB_DAYS_COUNT_KEY = "lab_days_count"
@@ -42,7 +42,7 @@ def _minutes_to_time(value: int) -> str:
     return f"{value // 60:02d}:{value % 60:02d}"
 
 
-def _validate_session_times(times: list) -> None:
+def _validate_session_times(times: list, allow_lunch_overlap: bool = False) -> None:
     previous_end = -1
     for start, end, _, _ in times:
         start_min = _time_to_minutes(start)
@@ -52,12 +52,22 @@ def _validate_session_times(times: list) -> None:
                 status_code=400,
                 detail=f"Preset session {start}-{end} must start and end within the same day.",
             )
+        if start_min < 8 * 60 + 30:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Preset session {start}-{end} starts before 08:30 AM.",
+            )
+        if end_min > 19 * 60 + 10:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Preset session {start}-{end} ends after 07:10 PM.",
+            )
         if start_min < previous_end:
             raise HTTPException(
                 status_code=400,
                 detail=f"Preset session {start}-{end} overlaps the session before it.",
             )
-        if overlaps_lunch_break(start_min, end_min):
+        if not allow_lunch_overlap and overlaps_lunch_break(start_min, end_min):
             raise HTTPException(
                 status_code=400,
                 detail=f"Preset session {start}-{end} falls in the lunch break. {LUNCH_BREAK_MESSAGE}",
@@ -131,8 +141,18 @@ DEFAULT_PRESET_TEMPLATES = {
         ],
         "friday_sessions": [
             {"start_time": "08:30", "end_time": "11:30", "label": "Morning 1", "slot_type": "written"},
-            {"start_time": "14:00", "end_time": "17:00", "label": "Evening 1", "slot_type": "written"},
-            {"start_time": "17:15", "end_time": "20:15", "label": "Evening 2", "slot_type": "written"},
+            {"start_time": "14:00", "end_time": "16:30", "label": "Evening 1", "slot_type": "written"},
+            {"start_time": "16:40", "end_time": "19:10", "label": "Evening 2", "slot_type": "written"},
+        ],
+    },
+    "lab": {
+        "name": "Practical Lab Examination",
+        "days": 4,
+        "long_break_minutes": 30,
+        "sessions": [
+            {"start_time": "08:45", "end_time": "11:15", "label": "Lab Morning 1", "slot_type": "lab"},
+            {"start_time": "11:30", "end_time": "14:00", "label": "Lab Morning 2", "slot_type": "lab"},
+            {"start_time": "14:30", "end_time": "17:00", "label": "Lab Evening", "slot_type": "lab"},
         ],
     },
 }
@@ -158,9 +178,9 @@ def save_lab_mode(mode: str, lab_days_count: Optional[int] = None) -> None:
     if mode not in LAB_MODES:
         raise HTTPException(
             status_code=400,
-            detail="Lab days must be either separate_days or concurrent.",
+            detail="Lab days must be separate_days, separate_dates, or concurrent.",
         )
-    if lab_days_count is not None and lab_days_count > 3:
+    if mode == "separate_days" and lab_days_count is not None and lab_days_count > 3:
         raise HTTPException(
             status_code=400,
             detail="Maximum 3 days can be fixed for labs.",
@@ -240,6 +260,11 @@ def save_presets_endpoint(templates: Dict[str, PresetTemplateIn]):
                 status_code=400,
                 detail=f"Terminal/Final exam days threshold cannot exceed 18 days (must be between 7 and 18 days). (Provided: {tpl.days} days)",
             )
+        if key == "lab" and (tpl.days < 3 or tpl.days > 5):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Lab exam days must be between 3 and 5 days. (Provided: {tpl.days} days)",
+            )
         if tpl.days > 18:
             raise HTTPException(
                 status_code=400,
@@ -249,11 +274,13 @@ def save_presets_endpoint(templates: Dict[str, PresetTemplateIn]):
         if tpl.friday_sessions is not None:
             _validate_session_count(key, tpl.friday_sessions)
         _validate_session_times(
-            [(s.start_time, s.end_time, s.label, s.slot_type) for s in tpl.sessions]
+            [(s.start_time, s.end_time, s.label, s.slot_type) for s in tpl.sessions],
+            allow_lunch_overlap=(key == "lab"),
         )
         if tpl.friday_sessions is not None:
             _validate_session_times(
-                [(s.start_time, s.end_time, s.label, s.slot_type) for s in tpl.friday_sessions]
+                [(s.start_time, s.end_time, s.label, s.slot_type) for s in tpl.friday_sessions],
+                allow_lunch_overlap=(key == "lab"),
             )
     clean = {k: v.model_dump() for k, v in templates.items()}
     save_preset_templates(clean)
@@ -315,10 +342,10 @@ def clear_all_time_slots():
 def auto_generate_time_slots_endpoint(params: AutoGenerateSlotsIn):
     mode = params.lab_mode or get_lab_mode()
     lab_days_count = params.lab_days_count
-    if params.lab_days_count is not None and params.lab_days_count > 3:
+    if mode == "separate_days" and params.lab_days_count is not None and params.lab_days_count > 3:
         raise HTTPException(status_code=400, detail="Maximum 3 days can be fixed for labs.")
     if params.lab_mode:
-        save_lab_mode(mode, lab_days_count)
+        save_lab_mode(mode, lab_days_count if mode == "separate_days" else None)
     try:
         new_slots = store.auto_generate_time_slots(
             from_date=params.from_date,
@@ -333,7 +360,41 @@ def auto_generate_time_slots_endpoint(params: AutoGenerateSlotsIn):
             sessions_per_day=params.sessions_per_day,
             long_break_minutes=params.long_break_minutes,
         )
-        apply_lab_days(mode, lab_days_count=lab_days_count)
+        if mode == "separate_dates":
+            theory_dates = {s["date"] for s in new_slots}
+            for s in new_slots:
+                s["slot_type"] = "written"
+            lab_skip_wk = params.lab_skip_weekends if params.lab_skip_weekends is not None else params.skip_weekends
+            lab_slots = store.auto_generate_time_slots(
+                from_date=params.lab_from_date,
+                to_date=params.lab_to_date,
+                exam_days=params.lab_exam_days,
+                start_time=params.lab_start_time or params.start_time,
+                end_time=params.end_time,
+                duration_minutes=params.lab_duration_minutes or params.duration_minutes,
+                break_minutes=params.lab_break_minutes or params.break_minutes,
+                skip_weekends=lab_skip_wk,
+                replace_existing=False,
+                sessions_per_day=params.lab_sessions_per_day or params.sessions_per_day,
+                long_break_minutes=params.lab_long_break_minutes if params.lab_long_break_minutes is not None else params.long_break_minutes,
+                allow_lunch_overlap=True,
+            )
+            lab_dates = {s["date"] for s in lab_slots}
+            overlap = sorted(theory_dates & lab_dates)
+            if overlap or not lab_slots:
+                # Roll back newly added slots if dates overlap
+                added_ids = {s["id"] for s in new_slots + lab_slots}
+                store.bulk_delete_time_slots(list(added_ids))
+                overlap_msg = f" ({', '.join(overlap)})" if overlap else ""
+                raise ValueError(
+                    f"Lab dates and Theory dates cannot overlap{overlap_msg}. "
+                    "Choose separate non-overlapping date ranges for Labs and Theory."
+                )
+            for s in lab_slots:
+                s["slot_type"] = "lab"
+            new_slots = lab_slots + new_slots
+        else:
+            apply_lab_days(mode, lab_days_count=lab_days_count)
         seating_cache.clear()
         return {
             "message": f"Successfully generated {len(new_slots)} time slots.",
@@ -458,11 +519,55 @@ def create_exam_preset(params: SlotPresetIn):
         next_id += 1
     mode = params.lab_mode or get_lab_mode()
     lab_days_count = params.lab_days_count
-    if params.lab_days_count is not None and params.lab_days_count > 3:
+    if mode == "separate_days" and params.lab_days_count is not None and params.lab_days_count > 3:
         raise HTTPException(status_code=400, detail="Maximum 3 days can be fixed for labs.")
     if params.lab_mode:
-        save_lab_mode(mode, lab_days_count)
-    apply_lab_days(mode, lab_days_count=lab_days_count, labs_first=(params.preset == "terminal"))
+        save_lab_mode(mode, lab_days_count if mode == "separate_days" else None)
+
+    if mode == "separate_dates":
+        theory_dates = {s["date"] for s in created}
+        for s in created:
+            s["slot_type"] = "written"
+        lab_tpl = templates.get("lab") or DEFAULT_PRESET_TEMPLATES["lab"]
+        lab_days = params.lab_exam_days or int(lab_tpl.get("days") or 4)
+        lab_sessions_list = lab_tpl.get("sessions") or DEFAULT_PRESET_TEMPLATES["lab"]["sessions"]
+        lab_sessions = params.lab_sessions_per_day or len(lab_sessions_list)
+        first_lab_s = lab_sessions_list[0] if lab_sessions_list else {"start_time": "08:45", "end_time": "11:15"}
+        default_lab_dur = store._time_to_minutes(first_lab_s["end_time"]) - store._time_to_minutes(first_lab_s["start_time"])
+        lab_duration = params.lab_duration_minutes or (default_lab_dur if default_lab_dur > 0 else 150)
+        lab_start = params.lab_start_time or first_lab_s.get("start_time", "08:45")
+        lab_break = params.lab_break_minutes or 15
+        lab_long_break = params.lab_long_break_minutes if params.lab_long_break_minutes is not None else int(lab_tpl.get("long_break_minutes") or 30)
+        lab_skip_wk = params.lab_skip_weekends if params.lab_skip_weekends is not None else True
+        try:
+            lab_slots = store.auto_generate_time_slots(
+                from_date=params.lab_from_date,
+                exam_days=lab_days,
+                start_time=lab_start,
+                duration_minutes=lab_duration,
+                break_minutes=lab_break,
+                skip_weekends=lab_skip_wk,
+                replace_existing=False,
+                sessions_per_day=lab_sessions,
+                long_break_minutes=lab_long_break,
+                allow_lunch_overlap=True,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        lab_dates = {s["date"] for s in lab_slots}
+        overlap = sorted(theory_dates & lab_dates)
+        if overlap:
+            added_ids = {s["id"] for s in created + lab_slots}
+            store.bulk_delete_time_slots(list(added_ids))
+            raise HTTPException(
+                status_code=400,
+                detail=f"Lab dates and Theory dates cannot overlap ({', '.join(overlap)}). Choose separate non-overlapping dates.",
+            )
+        for s in lab_slots:
+            s["slot_type"] = "lab"
+        created = lab_slots + created
+    else:
+        apply_lab_days(mode, lab_days_count=lab_days_count, labs_first=(params.preset == "terminal"))
     seating_cache.clear()
     return {
         "message": f"Created {len(created)} slots for the {params.preset} preset.",
