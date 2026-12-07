@@ -17,6 +17,7 @@ export default function DatesheetPage({
 
   // Instant Search filter
   const [searchQuery, setSearchQuery] = useState('');
+  const [datesheetView, setDatesheetView] = useState('theory'); // 'theory' | 'lab'
 
   // Room type helper for visual color differentiation (Imran's Note & PRD v3.0)
   const isLabRoom = (rName) => /lab/i.test(rName || '');
@@ -171,11 +172,16 @@ export default function DatesheetPage({
     return dateStr;
   };
 
+  // Theory vs Lab split (backend flags lab papers with is_lab)
+  const theoryEntries = useMemo(() => entries.filter((e) => !e.is_lab), [entries]);
+  const labEntries = useMemo(() => entries.filter((e) => e.is_lab), [entries]);
+  const scopedEntries = datesheetView === 'lab' ? labEntries : theoryEntries;
+
   // Filtered entries based on instant search
   const filteredEntries = useMemo(() => {
-    if (!searchQuery.trim()) return entries;
+    if (!searchQuery.trim()) return scopedEntries;
     const q = searchQuery.toLowerCase().trim();
-    return entries.filter((e) => {
+    return scopedEntries.filter((e) => {
       const codeMatch = (e.course_code || '').toLowerCase().includes(q);
       const titleMatch = (e.course_title || '').toLowerCase().includes(q);
       const instructorMatch = (e.instructor || '').toLowerCase().includes(q);
@@ -198,7 +204,7 @@ export default function DatesheetPage({
         roomMatch
       );
     });
-  }, [entries, searchQuery]);
+  }, [scopedEntries, searchQuery]);
 
   // Group filtered entries by Date -> Session Window -> Unique Course
   const groupedDatesheet = useMemo(() => {
@@ -465,6 +471,30 @@ export default function DatesheetPage({
 
       {/* Main Datesheet Card */}
       <div className="card-table-wrapper" style={{ padding: '1.25rem' }}>
+        {/* Theory / Lab tabs (hidden during print) */}
+        <div className="slot-tabs no-print" role="tablist" aria-label="Datesheet type" style={{ marginBottom: '0.9rem' }}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={datesheetView === 'theory'}
+            className={`slot-tab slot-tab--theory${datesheetView === 'theory' ? ' slot-tab--active' : ''}`}
+            onClick={() => setDatesheetView('theory')}
+          >
+            Theory Datesheet
+            <span className="slot-tab__count">{theoryEntries.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={datesheetView === 'lab'}
+            className={`slot-tab slot-tab--lab${datesheetView === 'lab' ? ' slot-tab--active' : ''}`}
+            onClick={() => setDatesheetView('lab')}
+          >
+            Lab Datesheet
+            <span className="slot-tab__count">{labEntries.length}</span>
+          </button>
+        </div>
+
         {/* Instant Search Bar (hidden during print) */}
         <div className="datesheet-filter-strip no-print">
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
@@ -472,9 +502,9 @@ export default function DatesheetPage({
               Official Datesheet Schedule
             </span>
             <span className="badge badge--muted" style={{ fontSize: '0.74rem' }}>
-              {filteredEntries.length === entries.length
-                ? `${entries.length} Papers Scheduled`
-                : `Showing ${filteredEntries.length} of ${entries.length} Papers`}
+              {filteredEntries.length === scopedEntries.length
+                ? `${scopedEntries.length} Papers Scheduled`
+                : `Showing ${filteredEntries.length} of ${scopedEntries.length} Papers`}
             </span>
           </div>
 
@@ -696,7 +726,7 @@ export default function DatesheetPage({
                 </React.Fragment>
               ))}
 
-              {filteredEntries.length === 0 && entries.length > 0 && (
+              {filteredEntries.length === 0 && scopedEntries.length > 0 && (
                 <tr>
                   <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem' }}>
                     <p style={{ margin: 0, fontWeight: 600, color: 'var(--itms-text-muted)' }}>
@@ -709,6 +739,24 @@ export default function DatesheetPage({
                       style={{ marginTop: '0.75rem' }}
                     >
                       Clear Search Filter
+                    </button>
+                  </td>
+                </tr>
+              )}
+
+              {scopedEntries.length === 0 && entries.length > 0 && (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem' }}>
+                    <p style={{ margin: 0, fontWeight: 600, color: 'var(--itms-text-muted)' }}>
+                      No {datesheetView === 'lab' ? 'lab' : 'theory'} papers scheduled in this datesheet.
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn--sm btn--outline"
+                      onClick={() => setDatesheetView(datesheetView === 'lab' ? 'theory' : 'lab')}
+                      style={{ marginTop: '0.75rem' }}
+                    >
+                      View {datesheetView === 'lab' ? 'Theory' : 'Lab'} Datesheet
                     </button>
                   </td>
                 </tr>

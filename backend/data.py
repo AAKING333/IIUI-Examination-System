@@ -1535,6 +1535,7 @@ class DataStore:
         long_break_minutes: Optional[int] = None,
         exam_days: Optional[int] = None,
         allow_lunch_overlap: bool = False,
+        holidays: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         import datetime
 
@@ -1542,6 +1543,11 @@ class DataStore:
             d_start = datetime.date.fromisoformat(from_date.strip())
         except ValueError as e:
             raise ValueError(f"Invalid date format (must be YYYY-MM-DD): {e}")
+
+        try:
+            holiday_dates = {datetime.date.fromisoformat(value.strip()) for value in (holidays or [])}
+        except ValueError as e:
+            raise ValueError(f"Invalid holiday date (must be YYYY-MM-DD): {e}")
 
         if d_start < datetime.date.today():
             raise ValueError(
@@ -1555,10 +1561,15 @@ class DataStore:
             d_end = d_start
             counted = 0
             while counted < exam_days:
-                if not (skip_weekends and d_end.weekday() in (5, 6)):
+                if not ((skip_weekends and d_end.weekday() in (5, 6)) or d_end in holiday_dates):
                     counted += 1
                 if counted < exam_days:
                     d_end += datetime.timedelta(days=1)
+                    if (d_end - d_start).days > 366:
+                        raise ValueError(
+                            "Could not find enough exam days within the next year. "
+                            "Check the holiday dates and exam duration."
+                        )
         else:
             if not to_date:
                 raise ValueError("Provide the number of exam days or an end date.")
@@ -1645,7 +1656,7 @@ class DataStore:
         one_day = datetime.timedelta(days=1)
 
         while curr_date <= d_end:
-            if skip_weekends and curr_date.weekday() in (5, 6):
+            if (skip_weekends and curr_date.weekday() in (5, 6)) or curr_date in holiday_dates:
                 curr_date += one_day
                 continue
 

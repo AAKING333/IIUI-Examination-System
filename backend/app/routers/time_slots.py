@@ -579,6 +579,7 @@ def create_exam_preset(params: SlotPresetIn):
                 sessions_per_day=lab_sessions,
                 long_break_minutes=lab_long_break,
                 allow_lunch_overlap=True,
+                holidays=params.study_holidays,
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))

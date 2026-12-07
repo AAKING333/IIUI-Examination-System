@@ -150,7 +150,8 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
     slot_type: 'written',
   }));
   const [presetDate, setPresetDate] = useState(() => getTodayISO());
-  const [studyHolidays, setStudyHolidays] = useState('');
+  const [studyHolidays, setStudyHolidays] = useState([]);
+  const [holidayDraft, setHolidayDraft] = useState('');
   const [selectedPreset, setSelectedPreset] = useState('midterm'); // 'midterm' | 'terminal'
   const [labMode, setLabMode] = useState('separate_days'); // 'separate_days' | 'separate_dates' | 'concurrent'
   const [fixLabDays, setFixLabDays] = useState(true);
@@ -731,14 +732,11 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       return;
     }
 
-    const holidayValues = studyHolidays
-      .split(',')
-      .map((date) => date.trim())
-      .filter(Boolean);
+    const holidayValues = studyHolidays;
     const invalidHoliday = holidayValues.find((date) => !isValidISODate(date));
     if (invalidHoliday) {
       showBanner(
-        `Validation Error: "${invalidHoliday}" is not a valid study-holiday date. Use YYYY-MM-DD format.`,
+        `Validation Error: "${invalidHoliday}" is not a valid holiday date.`,
         'danger'
       );
       return;
@@ -746,7 +744,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
     const pastHoliday = holidayValues.find((date) => date < today);
     if (pastHoliday) {
       showBanner(
-        `Validation Error: Study holiday ${formatLongDate(pastHoliday)} has already passed. Only ${formatLongDate(today)} or later dates are allowed.`,
+        `Validation Error: Holiday ${formatLongDate(pastHoliday)} has already passed. Only ${formatLongDate(today)} or later dates are allowed.`,
         'danger'
       );
       return;
@@ -771,6 +769,23 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
     } else {
       executePreset(preset);
     }
+  };
+
+  const addStudyHoliday = () => {
+    if (!holidayDraft || !isValidISODate(holidayDraft)) {
+      showBanner('Validation Error: Pick a valid holiday date from the calendar.', 'danger');
+      return;
+    }
+    if (holidayDraft < getTodayISO()) {
+      showBanner(`Validation Error: ${formatLongDate(holidayDraft)} has already passed.`, 'danger');
+      return;
+    }
+    setStudyHolidays((current) => (current.includes(holidayDraft) ? current : [...current, holidayDraft].sort()));
+    setHolidayDraft('');
+  };
+
+  const removeStudyHoliday = (date) => {
+    setStudyHolidays((current) => current.filter((entry) => entry !== date));
   };
 
   const executePreset = async (preset) => {
@@ -814,7 +829,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         body: JSON.stringify({
           preset,
           from_date: presetDate,
-          study_holidays: studyHolidays.split(',').map((date) => date.trim()).filter(Boolean),
+          study_holidays: studyHolidays,
           replace_existing: true,
           requested_days: template?.days,
           long_break_minutes: Number(template?.long_break_minutes) || 120,
@@ -1550,14 +1565,69 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label" style={{ fontWeight: 600 }}>Study Holidays (Optional)</label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    value={studyHolidays}
-                    onChange={(e) => setStudyHolidays(e.target.value)}
-                    placeholder="e.g. 2026-11-27, 2026-12-01"
-                  />
+                  <label className="form-label" style={{ fontWeight: 600 }}>Official Holidays (Optional)</label>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <DatePicker
+                        id="preset-holiday-date"
+                        value={holidayDraft}
+                        onChange={setHolidayDraft}
+                        placeholder="Pick a holiday date"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--outline"
+                      style={{ whiteSpace: 'nowrap' }}
+                      onClick={addStudyHoliday}
+                      disabled={!holidayDraft}
+                    >
+                      Add Holiday
+                    </button>
+                  </div>
+                  {studyHolidays.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
+                      {studyHolidays.map((date) => (
+                        <span
+                          key={date}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '3px 7px 3px 10px',
+                            borderRadius: '999px',
+                            background: '#f0fdf4',
+                            border: '1px solid #bbf7d0',
+                            fontSize: '0.74rem',
+                            fontWeight: 600,
+                            color: '#166534',
+                          }}
+                        >
+                          {formatLongDate(date)}
+                          <button
+                            type="button"
+                            onClick={() => removeStudyHoliday(date)}
+                            aria-label={`Remove holiday ${formatLongDate(date)}`}
+                            title="Remove holiday"
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: '#166534',
+                              cursor: 'pointer',
+                              fontSize: '0.95rem',
+                              lineHeight: 1,
+                              padding: '0 2px',
+                            }}
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '6px' }}>
+                    Skipped for both theory and lab scheduling.
+                  </div>
                 </div>
               </div>
             </div>
