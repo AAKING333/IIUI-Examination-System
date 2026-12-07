@@ -305,6 +305,8 @@ def generate_datesheet(
                 if typ == "regular":
                     day_regs = [p for p in student_regular_days.get(r, {}).get(slot["date"], []) if not p["is_lab"]]
                     if day_regs:
+                        if is_terminal_or_final:
+                            return False
                         allowed = (code in _SECOND_REGULAR_CODES) or any(p["code"] in _SECOND_REGULAR_CODES for p in day_regs)
                         if not allowed:
                             return False
@@ -446,6 +448,17 @@ def generate_datesheet(
 
     def slot_priority(code: str, s: Dict[str, Any], rng: Optional[random.Random] = None):
         gap_pen = get_batch_gap_penalty(code, s) if is_terminal_or_final else 0
+        # Strongly avoid putting 2 regular papers on the same day for any student (even in Midterm)
+        same_day_reg_pen = 0
+        if not is_terminal_or_final:
+            s_date_str = s.get("date", "")
+            for u in written_groups[code]:
+                for r in u.get("regular_roll_numbers", []):
+                    if any(not p.get("is_lab") for p in student_regular_days.get(r, {}).get(s_date_str, [])):
+                        same_day_reg_pen = 1000
+                        break
+                if same_day_reg_pen:
+                    break
         current_written = [u for u in slot_courses_map[s["id"]] if not u.get("is_lab")]
         curr = sum(len(u["student_roll_numbers"]) for u in current_written)
         tot = curr + course_weight[code]
@@ -458,11 +471,11 @@ def generate_datesheet(
             date_index = distinct_dates.index(s["date"]) if s["date"] in distinct_dates else 999
             shift_rank = 0 if is_morning(s) else 2
             if c_count == 1 and tot <= 255:
-                return (gap_pen, date_index, shift_rank, 0, -tot, noise)
+                return (same_day_reg_pen, gap_pen, date_index, shift_rank, 0, -tot, noise)
             if c_count == 0:
                 s_num = rng.randint(0, 1000) if rng else int(re.sub(r"\D", "", s["id"]) or 0)
-                return (gap_pen, date_index, shift_rank, 1, s_num, noise)
-            return (gap_pen, date_index, shift_rank, 2, -tot, noise)
+                return (same_day_reg_pen, gap_pen, date_index, shift_rank, 1, s_num, noise)
+            return (same_day_reg_pen, gap_pen, date_index, shift_rank, 2, -tot, noise)
 
         # Preference: Pair courses from different classes/batches in the same slot
         # so rooms alternate between 2 different classes (e.g. F23 PDC + F26/F22)
