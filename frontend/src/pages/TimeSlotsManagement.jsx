@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Modal from '../components/Modal.jsx';
 import DatePicker from '../components/DatePicker.jsx';
+import NumberInput from '../components/NumberInput.jsx';
 import { masterDataService } from '../services/index.js';
 import { extractErrorMessage } from '../services/apiClient.js';
 import { formatTime12, formatTimeRange12, formatSlotTime, formatDateAndSlotTime } from '../utils/timeFormat.js';
@@ -19,6 +20,7 @@ const LUNCH_END_MIN = 14 * 60;
 const MIN_LONG_BREAK_MINUTES = 30;
 const MAX_LONG_BREAK_MINUTES = 240;
 const MAX_SESSION_BREAK_MINUTES = 60;
+const PRESET_LAST_END_MIN = { terminal: 16 * 60 + 45, lab: 17 * 60 };
 const DURATION_OPTIONS = [
   { minutes: 60, label: '1 hour' },
   { minutes: 75, label: '1 hr 15 min' },
@@ -162,6 +164,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
   const [labLongBreakMinutes, setLabLongBreakMinutes] = useState(30);
   const [labSkipWeekends, setLabSkipWeekends] = useState(true);
   const [showAdvancedLabTimings, setShowAdvancedLabTimings] = useState(false);
+  const [slotView, setSlotView] = useState('theory'); // 'theory' | 'lab'
 
   // Opened from the dashboard / datesheet "unscheduled papers" modal: jump straight into the custom generator
   const cameFromDashboardRef = useRef(false);
@@ -195,10 +198,10 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
     terminal: {
       name: 'Terminal Examination',
       days: 18,
-      long_break_minutes: 120,
+      long_break_minutes: 180,
       sessions: [
-        { start_time: '08:45', end_time: '11:45', label: 'Morning', slot_type: 'written' },
-        { start_time: '14:00', end_time: '17:00', label: 'Evening', slot_type: 'written' },
+        { start_time: '08:45', end_time: '11:15', label: 'Morning', slot_type: 'written' },
+        { start_time: '14:15', end_time: '16:45', label: 'Evening', slot_type: 'written' },
       ],
     },
     lab: {
@@ -324,6 +327,14 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         showBanner?.(`Validation Error: Session ${idx + 1} (${session.end_time}) ends after 07:10 PM. Daily sessions cannot end after 07:10 PM.`, 'danger');
         return;
       }
+      const presetLastEnd = PRESET_LAST_END_MIN[editingPresetKey];
+      if (presetLastEnd && end > presetLastEnd) {
+        showBanner?.(
+          `Validation Error: ${editingPresetKey === 'terminal' ? 'Terminal theory' : 'Lab'} sessions must end by ${formatTime12(timeFromMinutes(presetLastEnd))}. Session ${idx + 1} ends at ${formatTime12(session.end_time)}.`,
+          'danger'
+        );
+        return;
+      }
       if (start < LUNCH_END_MIN && end > LUNCH_START_MIN) {
         showBanner?.(`Validation Error: Session ${idx + 1} (${session.start_time}–${session.end_time}) falls in the 1:00 PM – 2:00 PM lunch break.`, 'danger');
         return;
@@ -341,6 +352,17 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
         });
     if (lunchClash) {
       showBanner?.(`Validation Error: With a ${breakMinutes}-minute long break, session ${lunchClash.start_time}–${lunchClash.end_time} falls in the 1:00 PM – 2:00 PM lunch break.`, 'danger');
+      return;
+    }
+    const presetLastEnd = PRESET_LAST_END_MIN[editingPresetKey];
+    const lateSession = presetLastEnd
+      ? appliedSessions.find((session) => minutesFromTime(session.end_time) > presetLastEnd)
+      : null;
+    if (lateSession) {
+      showBanner?.(
+        `Validation Error: With a ${breakMinutes}-minute long break, the last session ends at ${formatTime12(lateSession.end_time)}. ${editingPresetKey === 'terminal' ? 'Terminal theory sessions must end by 04:45 PM.' : 'Lab sessions must end by 05:00 PM.'}`,
+        'danger'
+      );
       return;
     }
 
@@ -376,34 +398,45 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
 
   const distinctDays = Array.from(new Set(slots.map((s) => s.date))).length;
 
-  // Group slots into one block per examination day.
-  const dayBlocks = useMemo(() => {
-    const dayMap = new Map();
-    const sorted = [...slots].sort(
-      (a, b) =>
-        String(a.date || '').localeCompare(String(b.date || '')) ||
-        String(a.start_time || '').localeCompare(String(b.start_time || ''))
-    );
-    sorted.forEach((slot) => {
-      const key = slot.date || 'Unscheduled';
-      if (!dayMap.has(key)) dayMap.set(key, []);
-      dayMap.get(key).push(slot);
-    });
+  // Group slots into one block per examination day, kept separate for theory and labs.
+  const slotDayBlocks = useMemo(() => {
+    const build = (list) => {
+      const dayMap = new Map();
+      const sorted = [...list].sort(
+        (a, b) =>
+          String(a.date || '').localeCompare(String(b.date || '')) ||
+          String(a.start_time || '').localeCompare(String(b.start_time || ''))
+      );
+      sorted.forEach((slot) => {
+        const key = slot.date || 'Unscheduled';
+        if (!dayMap.has(key)) dayMap.set(key, []);
+        dayMap.get(key).push(slot);
+      });
 
-    return Array.from(dayMap.entries()).map(([date, daySlots]) => {
-      const parsed = parseISODate(date);
-      return {
-        date,
-        slots: daySlots,
-        isPast: date < todayISO,
-        weekday: parsed
-          ? parsed.toLocaleDateString('en-US', { weekday: 'long' })
-          : 'Unscheduled',
-        dateDisplay: parsed
-          ? parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-          : 'No date assigned',
-      };
-    });
+      return Array.from(dayMap.entries()).map(([date, daySlots]) => {
+        const parsed = parseISODate(date);
+        return {
+          date,
+          slots: daySlots,
+          isPast: date < todayISO,
+          weekday: parsed
+            ? parsed.toLocaleDateString('en-US', { weekday: 'long' })
+            : 'Unscheduled',
+          dateDisplay: parsed
+            ? parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+            : 'No date assigned',
+        };
+      });
+    };
+
+    const theorySlots = slots.filter((slot) => slot.slot_type !== 'lab');
+    const labSlots = slots.filter((slot) => slot.slot_type === 'lab');
+    return {
+      theory: build(theorySlots),
+      lab: build(labSlots),
+      theoryCount: theorySlots.length,
+      labCount: labSlots.length,
+    };
   }, [slots, todayISO]);
 
   // Helper time math
@@ -742,26 +775,36 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
 
   const executePreset = async (preset) => {
     const today = getTodayISO();
-    if (labMode === 'separate_days' && Number(labDaysCount) > 3) {
-      showBanner('Validation Error: Maximum 3 days can be fixed for labs.', 'danger');
+    const labTemplate = presetTemplates.lab;
+    const labPresetDays = Number(labTemplate?.days) || 4;
+    if (labPresetDays < 3 || labPresetDays > 5) {
+      showBanner('Validation Error: Lab preset days must be between 3 and 5.', 'danger');
       return;
     }
-    if (labMode === 'separate_dates') {
-      const today = getTodayISO();
-      if (!labFromDate || !isValidISODate(labFromDate)) {
-        showBanner('Validation Error: Choose a valid Lab Start Date.', 'danger');
-        return;
-      }
-      if (labFromDate < today) {
-        showBanner(`Validation Error: Lab Start Date must be ${formatLongDate(today)} or later.`, 'danger');
-        return;
-      }
-      const labDaysNum = Number(labExamDays);
-      if (!Number.isFinite(labDaysNum) || labDaysNum < 3 || labDaysNum > 5) {
-        showBanner('Validation Error: Lab exam days must be between 3 and 5 days.', 'danger');
-        return;
-      }
+    if (!labFromDate || !isValidISODate(labFromDate)) {
+      showBanner('Validation Error: Choose a valid Lab Start Date.', 'danger');
+      return;
     }
+    if (labFromDate < today) {
+      showBanner(`Validation Error: Lab Start Date must be ${formatLongDate(today)} or later.`, 'danger');
+      return;
+    }
+    const labPresetSessions = (labTemplate?.sessions || []).filter((sess) => sess?.start_time && sess?.end_time);
+    const firstLabSession = labPresetSessions[0] || { start_time: '08:45', end_time: '11:15' };
+    const firstLabGap = labPresetSessions.length > 1
+      ? timeToMin(labPresetSessions[1].start_time) - timeToMin(firstLabSession.end_time)
+      : 0;
+    const labPayload = {
+      lab_mode: 'separate_dates',
+      lab_from_date: labFromDate,
+      lab_exam_days: labPresetDays,
+      lab_start_time: firstLabSession.start_time,
+      lab_duration_minutes: Math.max(15, timeToMin(firstLabSession.end_time) - timeToMin(firstLabSession.start_time)),
+      lab_break_minutes: firstLabGap > 0 ? firstLabGap : 15,
+      lab_sessions_per_day: Math.min(4, Math.max(1, labPresetSessions.length || 3)),
+      lab_long_break_minutes: Math.max(30, Number(labTemplate?.long_break_minutes) || 30),
+      lab_skip_weekends: true,
+    };
     setIsSubmitting(true);
     try {
       const template = presetTemplates[preset];
@@ -776,18 +819,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
           requested_days: template?.days,
           long_break_minutes: Number(template?.long_break_minutes) || 120,
           custom_sessions: template?.sessions,
-          lab_mode: labMode,
-          lab_days_count: labMode === 'separate_days' ? Number(labDaysCount) : undefined,
-          ...(labMode === 'separate_dates' ? {
-            lab_from_date: labFromDate,
-            lab_exam_days: Number(labExamDays),
-            lab_start_time: labStartTime,
-            lab_duration_minutes: Number(labDurationMinutes),
-            lab_break_minutes: Number(labBreakMinutes),
-            lab_sessions_per_day: Number(labSessionsPerDay),
-            lab_long_break_minutes: Number(labLongBreakMinutes),
-            lab_skip_weekends: labSkipWeekends,
-          } : {}),
+          ...labPayload,
         }),
       });
       if (!res.ok) {
@@ -901,6 +933,146 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
     }
   };
 
+  const renderDayBlocks = (groups, kind) => groups.map((group) => {
+    const isLab = kind === 'lab';
+    return (
+      <section
+        key={group.date}
+        className={`slot-day-block${group.isPast ? ' slot-day-block--past' : ''}`}
+        style={{
+          borderLeft: isLab ? '5px solid #0284c7' : '5px solid #15803d',
+          background: isLab ? '#f8fcff' : '#ffffff',
+        }}
+        aria-label={`${group.weekday}, ${group.dateDisplay}: ${group.slots.length} ${isLab ? 'lab' : 'theory'} session${group.slots.length === 1 ? '' : 's'}`}
+      >
+        <header
+          className="slot-day-block__header"
+          style={{
+            background: isLab ? '#e0f2fe' : '#f0fdf4',
+            borderBottom: isLab ? '1px solid #bae6fd' : '1px solid #dcfce7',
+          }}
+        >
+          <div className="slot-day-block__date">
+            <span className="slot-day-block__weekday" style={{ color: isLab ? '#0369a1' : '#166534' }}>{group.weekday}</span>
+            <span className="slot-day-block__dateText">{group.dateDisplay}</span>
+          </div>
+          <div className="slot-day-block__meta">
+            {group.isPast && <span className="badge badge--muted">Past</span>}
+            <span
+              className="badge"
+              style={{ background: isLab ? '#0284c7' : '#15803d', color: '#ffffff', fontWeight: 700 }}
+            >
+              {isLab ? 'LAB DAY' : 'THEORY DAY'}
+            </span>
+            <span className="badge badge--info">
+              {group.slots.length} session{group.slots.length === 1 ? '' : 's'}
+            </span>
+          </div>
+        </header>
+
+        <div className="slot-day-block__ids" aria-label="Slot IDs for this day">
+          {group.slots.map((s) => (
+            <span key={s.id} className="slot-id-chip">{s.id}</span>
+          ))}
+        </div>
+
+        <ul className="slot-day-block__rows">
+          {group.slots.map((s) => (
+            <li key={s.id} className="slot-day-row">
+              <span className="slot-day-row__id">{s.id}</span>
+              <div className="slot-day-row__session">
+                <strong>{formatTimeRange12(s.start_time, s.end_time)}</strong>
+                {s.label && <span className="slot-day-row__label">{s.label}</span>}
+              </div>
+              <div className="slot-day-row__actions">
+                <button
+                  type="button"
+                  className="btn btn--outline btn--sm"
+                  onClick={() => handleOpenEdit(s)}
+                  title="Edit time slot"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--danger btn--sm"
+                  onClick={() => setDeleteConfirm(s)}
+                  title="Delete time slot"
+                >
+                  Delete
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  });
+
+  const renderLabPresetCard = ({ withDate = false } = {}) => (
+    <div
+      style={{
+        border: '1px solid #bae6fd',
+        borderRadius: '8px',
+        padding: '0.65rem 0.85rem',
+        background: '#ffffff',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0.35rem',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span className="badge" style={{ background: '#0284c7', color: '#ffffff', fontWeight: 700, fontSize: '0.7rem' }}>
+            LAB PRESET
+          </span>
+          <strong style={{ fontSize: '0.88rem', color: '#0369a1' }}>
+            {presetTemplates.lab?.name || 'Practical Lab Examination'}
+          </strong>
+          <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '2px 7px', borderRadius: '4px', background: '#e0f2fe', color: '#0369a1' }}>
+            {presetTemplates.lab?.days || 4} Days (3–5)
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          {withDate && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#0369a1', whiteSpace: 'nowrap' }}>Lab Start</span>
+              <div style={{ width: '170px' }}>
+                <DatePicker
+                  id="preset-lab-start-date"
+                  value={labFromDate}
+                  onChange={setLabFromDate}
+                  onInvalid={(message) => showBanner(message, 'danger')}
+                  placeholder="Select lab start date"
+                />
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn btn--sm btn--outline"
+            style={{ padding: '2px 8px', fontSize: '0.72rem', borderColor: '#7dd3fc', color: '#0369a1', background: '#ffffff' }}
+            onClick={(e) => handleOpenPresetEditor('lab', e)}
+            title="Edit Lab Preset sessions & timings"
+          >
+            Edit Lab Preset
+          </button>
+        </div>
+      </div>
+      <div style={{ fontSize: '0.77rem', color: '#334155', lineHeight: 1.6 }}>
+        {(presetTemplates.lab?.sessions || []).map((sess, idx) => (
+          <span key={idx} style={{ whiteSpace: 'nowrap' }}>
+            {idx > 0 && <span style={{ color: '#94a3b8' }}> &middot; </span>}
+            <strong>{formatTimeRange12(sess.start_time, sess.end_time)}</strong>
+          </span>
+        ))}
+        {presetTemplates.lab?.sessions?.length ? (
+          <span style={{ color: '#64748b' }}> &middot; {presetTemplates.lab?.sessions.length} sessions/day</span>
+        ) : null}
+      </div>
+    </div>
+  );
+
   return (
     <div className="itms-dash__main">
       <div className="itms-dash__pageHeader">
@@ -951,6 +1123,20 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
 
         <article className="itms-dash__statCard">
           <div className="itms-dash__statBody">
+            <span className="itms-dash__statLabel">Theory Slots</span>
+            <span className="itms-dash__statValue" style={{ color: '#15803d' }}>{slotDayBlocks.theoryCount}</span>
+          </div>
+        </article>
+
+        <article className="itms-dash__statCard">
+          <div className="itms-dash__statBody">
+            <span className="itms-dash__statLabel">Lab Slots</span>
+            <span className="itms-dash__statValue" style={{ color: '#0284c7' }}>{slotDayBlocks.labCount}</span>
+          </div>
+        </article>
+
+        <article className="itms-dash__statCard">
+          <div className="itms-dash__statBody">
             <span className="itms-dash__statLabel">Scheduled Exam Days</span>
             <span className="itms-dash__statValue">{distinctDays} Days</span>
           </div>
@@ -967,87 +1153,72 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
       </section>
 
       <div className="slot-day-list">
-        {dayBlocks.map((group) => {
-          const isLabDay = group.slots.length > 0 && group.slots.every((s) => s.slot_type === 'lab');
-          const hasLabSlot = group.slots.some((s) => s.slot_type === 'lab');
-          return (
-          <section
-            key={group.date}
-            className={`slot-day-block${group.isPast ? ' slot-day-block--past' : ''}`}
-            style={{
-              borderLeft: isLabDay ? '5px solid #0284c7' : '5px solid #15803d',
-              background: isLabDay ? '#f8fcff' : '#ffffff',
-            }}
-            aria-label={`${group.weekday}, ${group.dateDisplay}: ${group.slots.length} session${group.slots.length === 1 ? '' : 's'}`}
+        <div className="slot-tabs" role="tablist" aria-label="Slot type">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={slotView === 'theory'}
+            className={`slot-tab slot-tab--theory${slotView === 'theory' ? ' slot-tab--active' : ''}`}
+            onClick={() => setSlotView('theory')}
           >
-            <header
-              className="slot-day-block__header"
-              style={{
-                background: isLabDay ? '#e0f2fe' : '#f0fdf4',
-                borderBottom: isLabDay ? '1px solid #bae6fd' : '1px solid #dcfce7',
-              }}
-            >
-              <div className="slot-day-block__date">
-                <span className="slot-day-block__weekday" style={{ color: isLabDay ? '#0369a1' : '#166534' }}>{group.weekday}</span>
-                <span className="slot-day-block__dateText">{group.dateDisplay}</span>
-              </div>
-              <div className="slot-day-block__meta">
-                {group.isPast && <span className="badge badge--muted">Past</span>}
-                {isLabDay ? (
-                  <span className="badge" style={{ background: '#0284c7', color: '#ffffff', fontWeight: 700 }}>LAB DAY</span>
-                ) : (
-                  <span className="badge" style={{ background: '#15803d', color: '#ffffff', fontWeight: 700 }}>
-                    {hasLabSlot ? 'THEORY + LAB' : 'THEORY DAY'}
-                  </span>
-                )}
-                <span className="badge badge--info">
-                  {group.slots.length} session{group.slots.length === 1 ? '' : 's'}
+            Theory Slots
+            <span className="slot-tab__count">{slotDayBlocks.theoryCount}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={slotView === 'lab'}
+            className={`slot-tab slot-tab--lab${slotView === 'lab' ? ' slot-tab--active' : ''}`}
+            onClick={() => setSlotView('lab')}
+          >
+            Lab Slots
+            <span className="slot-tab__count">{slotDayBlocks.labCount}</span>
+          </button>
+        </div>
+
+        {slotView === 'theory' ? (
+          <section className="slot-group slot-group--theory" role="tabpanel" aria-labelledby="theory-slots-heading">
+            <header className="slot-group__header">
+              <div>
+                <h2 id="theory-slots-heading" className="slot-group__title">Theory Exam Slots</h2>
+                <span className="slot-group__meta">
+                  {slotDayBlocks.theoryCount} session{slotDayBlocks.theoryCount === 1 ? '' : 's'} across {slotDayBlocks.theory.length} day{slotDayBlocks.theory.length === 1 ? '' : 's'}
                 </span>
               </div>
+              <span className="slot-group__badge slot-group__badge--theory">THEORY</span>
             </header>
-
-            <div className="slot-day-block__ids" aria-label="Slot IDs for this day">
-              {group.slots.map((s) => (
-                <span key={s.id} className="slot-id-chip">{s.id}</span>
-              ))}
-            </div>
-
-            <ul className="slot-day-block__rows">
-              {group.slots.map((s) => (
-                <li key={s.id} className="slot-day-row">
-                  <span className="slot-day-row__id">{s.id}</span>
-                  <div className="slot-day-row__session">
-                    <strong>{formatTimeRange12(s.start_time, s.end_time)}</strong>
-                    {s.label && <span className="slot-day-row__label">{s.label}</span>}
-                  </div>
-                  <div className="slot-day-row__actions">
-                    <button
-                      type="button"
-                      className="btn btn--outline btn--sm"
-                      onClick={() => handleOpenEdit(s)}
-                      title="Edit time slot"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--danger btn--sm"
-                      onClick={() => setDeleteConfirm(s)}
-                      title="Delete time slot"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            {slots.length > 0 && slotDayBlocks.theory.length === 0 ? (
+              <div className="slot-day-empty">
+                <p>No theory slots configured yet.</p>
+              </div>
+            ) : (
+              renderDayBlocks(slotDayBlocks.theory, 'theory')
+            )}
           </section>
-          );
-        })}
+        ) : (
+          <section className="slot-group slot-group--lab" role="tabpanel" aria-labelledby="lab-slots-heading">
+            <header className="slot-group__header">
+              <div>
+                <h2 id="lab-slots-heading" className="slot-group__title">Practical Lab Slots</h2>
+                <span className="slot-group__meta">
+                  {slotDayBlocks.labCount} session{slotDayBlocks.labCount === 1 ? '' : 's'} across {slotDayBlocks.lab.length} day{slotDayBlocks.lab.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <span className="slot-group__badge slot-group__badge--lab">LAB</span>
+            </header>
+            {slots.length > 0 && slotDayBlocks.lab.length === 0 ? (
+              <div className="slot-day-empty">
+                <p>No lab slots configured. Lab sessions are created by the Separate Dates or Last N Days lab mode.</p>
+              </div>
+            ) : (
+              renderDayBlocks(slotDayBlocks.lab, 'lab')
+            )}
+          </section>
+        )}
 
         {slots.length === 0 && (
           <div className="slot-day-empty">
-            <p>No time slots configured. Click "Auto Generate Time Slots" above to generate them automatically.</p>
+            <p>No time slots configured. Click "Generate Time Slots" above to generate them automatically.</p>
           </div>
         )}
       </div>
@@ -1144,6 +1315,7 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
           </button>
         </div>
 
+        {generateMode === 'custom' && (
         <div style={{ marginBottom: '1.15rem' }}>
           <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#475569', marginBottom: '0.5rem' }}>
             1. Practical Lab Scheduling
@@ -1202,23 +1374,14 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                 Days reserved for Labs (1–3 days)
               </label>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <input
-                  type="number"
-                  min="1"
-                  max="3"
-                  className="form-control"
+                <NumberInput
+                  min={1}
+                  max={3}
                   style={{ width: '96px', fontWeight: 700, fontSize: '0.9rem' }}
                   value={labDaysCount}
-                  onChange={(e) => {
-                    const val = parseInt(e.target.value, 10);
-                    if (val > 3) {
-                      showBanner('Validation Error: Maximum 3 days can be fixed for labs.', 'danger');
-                      setLabDaysCount(3);
-                    } else if (val < 1 || isNaN(val)) {
-                      setLabDaysCount(1);
-                    } else {
-                      setLabDaysCount(val);
-                    }
+                  onChange={setLabDaysCount}
+                  onOutOfRange={(raw) => {
+                    if (raw > 3) showBanner('Validation Error: Maximum 3 days can be fixed for labs.', 'danger');
                   }}
                 />
                 <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
@@ -1265,25 +1428,18 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                 </div>
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label" style={{ fontWeight: 600, fontSize: '0.8rem' }}>Lab Days (Min 3, Max 5)</label>
-                  <input
-                    type="number"
-                    min="3"
-                    max="5"
-                    className="form-control"
+                  <NumberInput
+                    min={3}
+                    max={5}
                     value={labExamDays}
-                    onChange={(e) => {
-                      const val = parseInt(e.target.value, 10);
-                      if (isNaN(val)) {
-                        setLabExamDays(3);
-                      } else if (val < 3) {
-                        showBanner('Validation Error: Minimum 3 days are required for labs.', 'danger');
-                        setLabExamDays(3);
-                      } else if (val > 5) {
-                        showBanner('Validation Error: Maximum 5 days can be given for labs.', 'danger');
-                        setLabExamDays(5);
-                      } else {
-                        setLabExamDays(val);
-                      }
+                    onChange={setLabExamDays}
+                    onOutOfRange={(raw) => {
+                      showBanner(
+                        raw < 3
+                          ? 'Validation Error: Minimum 3 days are required for labs.'
+                          : 'Validation Error: Maximum 5 days can be given for labs.',
+                        'danger'
+                      );
                     }}
                   />
                 </div>
@@ -1298,13 +1454,11 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                   <div className="form-row">
                     <div className="form-group" style={{ marginBottom: 0 }}>
                       <label className="form-label" style={{ fontWeight: 600, fontSize: '0.78rem' }}>Sessions / Day</label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="4"
-                        className="form-control"
+                      <NumberInput
+                        min={1}
+                        max={4}
                         value={labSessionsPerDay}
-                        onChange={(e) => setLabSessionsPerDay(Math.max(1, Math.min(4, parseInt(e.target.value, 10) || 1)))}
+                        onChange={setLabSessionsPerDay}
                       />
                     </div>
                     <div className="form-group" style={{ marginBottom: 0 }}>
@@ -1332,24 +1486,20 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                   <div className="form-row">
                     <div className="form-group" style={{ marginBottom: 0 }}>
                       <label className="form-label" style={{ fontWeight: 600, fontSize: '0.78rem' }}>Short Break (mins)</label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="180"
-                        className="form-control"
+                      <NumberInput
+                        min={1}
+                        max={180}
                         value={labBreakMinutes}
-                        onChange={(e) => setLabBreakMinutes(Math.max(1, Math.min(180, parseInt(e.target.value, 10) || 15)))}
+                        onChange={setLabBreakMinutes}
                       />
                     </div>
                     <div className="form-group" style={{ marginBottom: 0 }}>
                       <label className="form-label" style={{ fontWeight: 600, fontSize: '0.78rem' }}>Long Break (mins)</label>
-                      <input
-                        type="number"
-                        min="30"
-                        max="240"
-                        className="form-control"
+                      <NumberInput
+                        min={30}
+                        max={240}
                         value={labLongBreakMinutes}
-                        onChange={(e) => setLabLongBreakMinutes(Math.max(30, Math.min(240, parseInt(e.target.value, 10) || 30)))}
+                        onChange={setLabLongBreakMinutes}
                       />
                     </div>
                   </div>
@@ -1363,84 +1513,54 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                   </label>
                 </div>
               )}
+              {renderLabPresetCard()}
             </div>
           )}
         </div>
+        )}
 
-        <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#475569', marginBottom: '0.5rem' }}>
-          2. {labMode === 'separate_dates' ? 'Theory Exam Dates & Schedule' : 'Exam Dates & Schedule'}
-        </div>
+        {generateMode === 'custom' && (
+          <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#475569', marginBottom: '0.5rem' }}>
+            2. {labMode === 'separate_dates' ? 'Theory Exam Dates & Schedule' : 'Exam Dates & Schedule'}
+          </div>
+        )}
 
         {generateMode === 'preset' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label" style={{ fontWeight: 600 }}>Exam Start Date</label>
-                <DatePicker
-                  id="preset-start-date"
-                  value={presetDate}
-                  onChange={setPresetDate}
-                  onInvalid={(message) => showBanner(message, 'danger')}
-                  placeholder="Select first examination date"
-                />
+            <div>
+              <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#475569', marginBottom: '0.5rem' }}>
+                1. Practical Lab Preset
               </div>
-              <div className="form-group">
-                <label className="form-label" style={{ fontWeight: 600 }}>Study Holidays (Optional)</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={studyHolidays}
-                  onChange={(e) => setStudyHolidays(e.target.value)}
-                  placeholder="e.g. 2026-11-27, 2026-12-01"
-                />
-              </div>
+              {renderLabPresetCard({ withDate: true })}
             </div>
 
-            {labMode === 'separate_dates' && (
-              <div
-                style={{
-                  border: '1.5px solid #0284c7',
-                  borderRadius: '8px',
-                  padding: '0.9rem 1rem',
-                  background: '#f0f9ff',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.5rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span className="badge" style={{ background: '#0284c7', color: '#ffffff', fontWeight: 700, fontSize: '0.7rem' }}>
-                      LAB PRESET
-                    </span>
-                    <strong style={{ fontSize: '0.9rem', color: '#0369a1' }}>
-                      {presetTemplates.lab?.name || 'Practical Lab Examination'}
-                    </strong>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '2px 7px', borderRadius: '4px', background: '#bae6fd', color: '#0369a1' }}>
-                      {labExamDays} Days (3–5)
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn--sm btn--outline"
-                      style={{ padding: '2px 8px', fontSize: '0.72rem', borderColor: '#7dd3fc', color: '#0369a1', background: '#ffffff' }}
-                      onClick={(e) => handleOpenPresetEditor('lab', e)}
-                      title="Edit Lab Preset sessions & timings"
-                    >
-                      Edit Lab Preset
-                    </button>
-                  </div>
+            <div>
+              <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#475569', marginBottom: '0.5rem' }}>
+                2. Theory Preset Schedule
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label" style={{ fontWeight: 600 }}>Exam Start Date</label>
+                  <DatePicker
+                    id="preset-start-date"
+                    value={presetDate}
+                    onChange={setPresetDate}
+                    onInvalid={(message) => showBanner(message, 'danger')}
+                    placeholder="Select first examination date"
+                  />
                 </div>
-                <div style={{ fontSize: '0.77rem', color: '#334155', display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
-                  {(presetTemplates.lab?.sessions || []).map((sess, idx) => (
-                    <span key={idx}>
-                      &bull; {sess.label || `Lab ${idx + 1}`}: <strong>{formatTimeRange12(sess.start_time, sess.end_time)}</strong>
-                    </span>
-                  ))}
+                <div className="form-group">
+                  <label className="form-label" style={{ fontWeight: 600 }}>Study Holidays (Optional)</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={studyHolidays}
+                    onChange={(e) => setStudyHolidays(e.target.value)}
+                    placeholder="e.g. 2026-11-27, 2026-12-01"
+                  />
                 </div>
               </div>
-            )}
+            </div>
 
             <div>
               <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.5rem', display: 'block', color: '#166534' }}>
@@ -1501,19 +1621,16 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                     </div>
                   </div>
 
-                  <div style={{ fontSize: '0.78rem', color: '#475569', lineHeight: 1.5, paddingLeft: '1.45rem' }}>
-                    <div style={{ fontWeight: 600, marginBottom: '3px' }}>
-                      {presetTemplates.midterm?.sessions?.length || 4} daily sessions:
-                    </div>
+                  <div style={{ fontSize: '0.77rem', color: '#475569', lineHeight: 1.6, paddingLeft: '1.45rem' }}>
                     {(presetTemplates.midterm?.sessions || []).map((sess, idx) => (
-                      <div key={idx} style={{ color: '#475569', display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}>
-                        <span>&bull; {sess.label || `Slot ${idx + 1}`}:</span>
+                      <span key={idx} style={{ whiteSpace: 'nowrap' }}>
+                        {idx > 0 && <span style={{ color: '#94a3b8' }}> &middot; </span>}
                         <strong style={{ color: 'var(--iiui-navy)' }}>{formatTimeRange12(sess.start_time, sess.end_time)}</strong>
-                      </div>
+                      </span>
                     ))}
                     {presetBreakSummary(presetTemplates.midterm) && (
-                      <div style={{ marginTop: '4px', color: '#166534', fontWeight: 600 }}>
-                        Morning &rarr; Evening break: {presetBreakSummary(presetTemplates.midterm)}
+                      <div style={{ marginTop: '2px', color: '#166534', fontWeight: 600 }}>
+                        Break: {presetBreakSummary(presetTemplates.midterm)}
                       </div>
                     )}
                   </div>
@@ -1573,19 +1690,16 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                     </div>
                   </div>
 
-                  <div style={{ fontSize: '0.78rem', color: '#475569', lineHeight: 1.5, paddingLeft: '1.45rem' }}>
-                    <div style={{ fontWeight: 600, marginBottom: '3px' }}>
-                      {presetTemplates.terminal?.sessions?.length || 2} daily sessions:
-                    </div>
+                  <div style={{ fontSize: '0.77rem', color: '#475569', lineHeight: 1.6, paddingLeft: '1.45rem' }}>
                     {(presetTemplates.terminal?.sessions || []).map((sess, idx) => (
-                      <div key={idx} style={{ color: '#475569', display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}>
-                        <span>&bull; {sess.label || `Slot ${idx + 1}`}:</span>
+                      <span key={idx} style={{ whiteSpace: 'nowrap' }}>
+                        {idx > 0 && <span style={{ color: '#94a3b8' }}> &middot; </span>}
                         <strong style={{ color: 'var(--iiui-navy)' }}>{formatTimeRange12(sess.start_time, sess.end_time)}</strong>
-                      </div>
+                      </span>
                     ))}
                     {presetBreakSummary(presetTemplates.terminal) && (
-                      <div style={{ marginTop: '4px', color: '#0369a1', fontWeight: 600 }}>
-                        Morning &rarr; Evening break: {presetBreakSummary(presetTemplates.terminal)}
+                      <div style={{ marginTop: '2px', color: '#0369a1', fontWeight: 600 }}>
+                        Break: {presetBreakSummary(presetTemplates.terminal)}
                       </div>
                     )}
                   </div>
@@ -1615,21 +1729,14 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                 <label className="form-label" htmlFor="auto-exam-days">
                   Number of Exam Days
                 </label>
-                <input
+                <NumberInput
                   id="auto-exam-days"
-                  type="number"
                   min={MIN_EXAM_DAYS}
                   max={MAX_EXAM_DAYS}
                   step={1}
-                  className="form-control"
+                  allowEmpty
                   value={autoForm.exam_days}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    setAutoForm({
-                      ...autoForm,
-                      exam_days: raw === '' ? '' : Math.min(MAX_EXAM_DAYS, Math.max(0, Number(raw))),
-                    });
-                  }}
+                  onChange={(days) => setAutoForm((current) => ({ ...current, exam_days: days }))}
                   required
                 />
                 <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '4px' }}>
@@ -1685,21 +1792,14 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                   <label className="form-label" htmlFor="auto-break-minutes">
                     Break Between Sessions (minutes)
                   </label>
-                  <input
+                  <NumberInput
                     id="auto-break-minutes"
-                    type="number"
                     min={0}
                     max={MAX_SESSION_BREAK_MINUTES}
                     step={5}
-                    className="form-control"
+                    allowEmpty
                     value={autoForm.break_minutes}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setAutoForm({
-                        ...autoForm,
-                        break_minutes: raw === '' ? '' : Math.min(MAX_SESSION_BREAK_MINUTES, Math.max(0, Number(raw))),
-                      });
-                    }}
+                    onChange={(minutes) => setAutoForm((current) => ({ ...current, break_minutes: minutes }))}
                   />
                 </div>
               )}
@@ -1711,23 +1811,14 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                   <label className="form-label" htmlFor="auto-long-break-minutes">
                     Long Break &mdash; Morning to Afternoon (minutes)
                   </label>
-                  <input
+                  <NumberInput
                     id="auto-long-break-minutes"
-                    type="number"
-                    min={MIN_LONG_BREAK_MINUTES}
+                    min={0}
                     max={MAX_LONG_BREAK_MINUTES}
                     step={5}
-                    className="form-control"
+                    allowEmpty
                     value={autoForm.long_break_minutes}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setAutoForm({
-                        ...autoForm,
-                        long_break_minutes: raw === ''
-                          ? ''
-                          : Math.min(MAX_LONG_BREAK_MINUTES, Math.max(0, Number(raw))),
-                      });
-                    }}
+                    onChange={(minutes) => setAutoForm((current) => ({ ...current, long_break_minutes: minutes }))}
                   />
                 </div>
               )}
@@ -1838,15 +1929,28 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
             </div>
           </div>
 
-          <div className="form-group">
-            <label className="form-label">Session Label</label>
-            <input
-              type="text"
-              className="form-control"
-              placeholder="e.g. Morning 1, Afternoon 1"
-              value={singleFormData.label}
-              onChange={(e) => setSingleFormData({ ...singleFormData, label: e.target.value })}
-            />
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label">Slot Type</label>
+              <select
+                className="form-control"
+                value={singleFormData.slot_type}
+                onChange={(e) => setSingleFormData({ ...singleFormData, slot_type: e.target.value })}
+              >
+                <option value="written">Theory / Written</option>
+                <option value="lab">Practical Lab</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Session Label</label>
+              <input
+                type="text"
+                className="form-control"
+                placeholder="e.g. Morning 1, Afternoon 1"
+                value={singleFormData.label}
+                onChange={(e) => setSingleFormData({ ...singleFormData, label: e.target.value })}
+              />
+            </div>
           </div>
         </form>
       </Modal>
@@ -1962,15 +2066,13 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
               </div>
               <div className="form-group" style={{ maxWidth: '170px' }}>
                 <label className="form-label" style={{ fontWeight: 600 }}>
-                  Total Days {editingPresetKey === 'midterm' ? '(6-9)' : '(7-18)'}
+                  Total Days {editingPresetKey === 'midterm' ? '(6-9)' : editingPresetKey === 'lab' ? '(3-5)' : '(7-18)'}
                 </label>
-                <input
-                  type="number"
-                  min={editingPresetKey === 'midterm' ? 6 : 7}
-                  max={editingPresetKey === 'midterm' ? 9 : 18}
-                  className="form-control"
+                <NumberInput
+                  min={editingPresetKey === 'midterm' ? 6 : editingPresetKey === 'lab' ? 3 : 7}
+                  max={editingPresetKey === 'midterm' ? 9 : editingPresetKey === 'lab' ? 5 : 18}
                   value={presetEditForm.days}
-                  onChange={(e) => setPresetEditForm({ ...presetEditForm, days: parseInt(e.target.value, 10) || 1 })}
+                  onChange={(days) => setPresetEditForm((form) => ({ ...form, days }))}
                   required
                 />
               </div>
@@ -1986,30 +2088,20 @@ export default function TimeSlotsManagement({ slots = [], onRefresh, showBanner,
                     <label htmlFor="preset-long-break" style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--iiui-navy)' }}>
                       Morning &rarr; Evening Break
                     </label>
-                    <input
+                    <NumberInput
                       id="preset-long-break"
-                      type="number"
                       min={MIN_LONG_BREAK_MINUTES}
                       max={MAX_LONG_BREAK_MINUTES}
                       step={5}
-                      className="form-control"
                       style={{ width: '92px', fontSize: '0.78rem', padding: '4px 8px' }}
                       value={presetEditForm.long_break_minutes}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === '') {
-                          setPresetEditForm({ ...presetEditForm, long_break_minutes: '' });
-                          return;
-                        }
-                        const breakMinutes = Math.min(MAX_LONG_BREAK_MINUTES, Math.max(0, Number(raw)));
-                        setPresetEditForm({
-                          ...presetEditForm,
-                          long_break_minutes: breakMinutes,
-                          sessions: breakMinutes >= MIN_LONG_BREAK_MINUTES
-                            ? applyLongBreak(presetEditForm.sessions, breakMinutes)
-                            : presetEditForm.sessions,
-                        });
-                      }}
+                      onChange={(breakMinutes) => setPresetEditForm((form) => ({
+                        ...form,
+                        long_break_minutes: breakMinutes,
+                        sessions: breakMinutes >= MIN_LONG_BREAK_MINUTES
+                          ? applyLongBreak(form.sessions, breakMinutes)
+                          : form.sessions,
+                      }))}
                       aria-label="Long break in minutes (30 to 240)"
                     />
                     <span style={{ fontSize: '0.7rem', color: 'var(--itms-text-muted)' }}>min</span>

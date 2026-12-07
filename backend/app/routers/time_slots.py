@@ -32,6 +32,9 @@ EXPECTED_DAILY_SESSIONS = {"midterm": 4, "terminal": 3}
 # Number of sessions before the long morning-to-afternoon break.
 MORNING_SESSIONS = {"midterm": 2, "terminal": 1}
 
+# Official closing times: terminal theory ends 4:45 PM, practical labs end 5:00 PM.
+PRESET_LAST_END_MIN = {"terminal": 16 * 60 + 45, "lab": 17 * 60}
+
 
 def _time_to_minutes(value: str) -> int:
     hours, minutes = value.split(":")
@@ -113,6 +116,27 @@ def _validate_session_count(preset: str, sessions: list) -> None:
             detail=f"The {preset.title()} preset cannot exceed 8 daily sessions (provided: {len(sessions)}).",
         )
 
+
+def _validate_preset_end_caps(preset: str, sessions: list) -> None:
+    """Terminal theory must finish by 4:45 PM; practical labs must finish by 5:00 PM."""
+    limit = PRESET_LAST_END_MIN.get(preset)
+    if limit is None:
+        return
+    limit_label = "04:45 PM" if preset == "terminal" else "05:00 PM"
+    for session in sessions:
+        start = getattr(session, "start_time", None) or session["start_time"]
+        end = getattr(session, "end_time", None) or session["end_time"]
+        end_min = _time_to_minutes(end)
+        if end_min > limit:
+            label = "Terminal theory" if preset == "terminal" else "Lab"
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"{label} session {start}-{end} ends after {limit_label}. "
+                    f"{label} sessions must end by {limit_label}."
+                ),
+            )
+
 DEFAULT_PRESET_TEMPLATES = {
     "midterm": {
         "name": "Midterm Examination",
@@ -134,15 +158,14 @@ DEFAULT_PRESET_TEMPLATES = {
     "terminal": {
         "name": "Terminal Examination",
         "days": 18,
-        "long_break_minutes": 150,
+        "long_break_minutes": 180,
         "sessions": [
-            {"start_time": "08:30", "end_time": "11:30", "label": "Morning", "slot_type": "written"},
-            {"start_time": "14:00", "end_time": "16:30", "label": "Evening", "slot_type": "written"},
+            {"start_time": "08:45", "end_time": "11:15", "label": "Morning", "slot_type": "written"},
+            {"start_time": "14:15", "end_time": "16:45", "label": "Evening", "slot_type": "written"},
         ],
         "friday_sessions": [
-            {"start_time": "08:30", "end_time": "11:30", "label": "Morning 1", "slot_type": "written"},
-            {"start_time": "14:00", "end_time": "16:30", "label": "Evening 1", "slot_type": "written"},
-            {"start_time": "16:40", "end_time": "19:10", "label": "Evening 2", "slot_type": "written"},
+            {"start_time": "08:45", "end_time": "11:15", "label": "Morning", "slot_type": "written"},
+            {"start_time": "14:15", "end_time": "16:45", "label": "Evening", "slot_type": "written"},
         ],
     },
     "lab": {
@@ -271,8 +294,10 @@ def save_presets_endpoint(templates: Dict[str, PresetTemplateIn]):
                 detail=f"Exam duration cannot exceed the maximum threshold of 18 days. (Provided: {tpl.days} days)",
             )
         _validate_session_count(key, tpl.sessions)
+        _validate_preset_end_caps(key, tpl.sessions)
         if tpl.friday_sessions is not None:
             _validate_session_count(key, tpl.friday_sessions)
+            _validate_preset_end_caps(key, tpl.friday_sessions)
         _validate_session_times(
             [(s.start_time, s.end_time, s.label, s.slot_type) for s in tpl.sessions],
             allow_lunch_overlap=(key == "lab"),
@@ -436,6 +461,7 @@ def create_exam_preset(params: SlotPresetIn):
 
     if params.custom_sessions:
         _validate_session_count(params.preset, params.custom_sessions)
+        _validate_preset_end_caps(params.preset, params.custom_sessions)
         regular_times = [(s.start_time, s.end_time, s.label or f"Session {i+1}", s.slot_type) for i, s in enumerate(params.custom_sessions)]
         _validate_session_times(regular_times)
         friday_times = regular_times
@@ -445,6 +471,8 @@ def create_exam_preset(params: SlotPresetIn):
         regular_times = [(s["start_time"], s["end_time"], s.get("label", ""), s.get("slot_type", "written")) for s in sessions]
         friday_sessions = template.get("friday_sessions") or sessions
         _validate_session_count(params.preset, friday_sessions)
+        _validate_preset_end_caps(params.preset, sessions)
+        _validate_preset_end_caps(params.preset, friday_sessions)
         friday_times = [(s["start_time"], s["end_time"], s.get("label", ""), s.get("slot_type", "written")) for s in friday_sessions]
         long_break = params.long_break_minutes or template.get("long_break_minutes") or 120
         regular_times = _apply_long_break(regular_times, long_break, params.preset)

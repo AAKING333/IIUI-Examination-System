@@ -58,7 +58,7 @@
   },
   "terminal": {
     "name": "Terminal Examination",
-    "days": 10,
+    "days": 12,
     "sessions": [
       {
         "start_time": "08:45",

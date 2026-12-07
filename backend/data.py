@@ -627,19 +627,15 @@ class DataStore:
             self.instructor_assignments = persisted["instructor_assignments"]
             self.students = persisted["students"]
             self.time_slots = persisted["time_slots"]
+            if self._ensure_seed_rooms():
+                self.save()
             self._rebuild_indexes()
         else:
             self.reset_to_seed()
             self.save()
 
-    def reset_to_seed(self):
-        """Rebuild the master data from the real Fall 2026 enrollment master.
-
-        Rooms and section sizes come from the DCS Male midterm seating plans and
-        batch rosters. Registration numbers, names, course enrolments, repeaters
-        and instructor allocations are the real Fall 2026 records.
-        """
-        self.rooms = [
+    def _seed_rooms(self):
+        return [
             {"id": "R26", "name": "Room 26", "rows": 10, "columns": 7, "capacity": 70, "department": "CS", "reserve_capacity": 5, "invigilators_required": 3, "room_type": "hall"},
             {"id": "R18", "name": "Room 18", "rows": 10, "columns": 6, "capacity": 60, "department": "IT", "reserve_capacity": 5, "invigilators_required": 2, "room_type": "hall"},
             {"id": "R21", "name": "Room 21", "rows": 7, "columns": 5, "capacity": 35, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
@@ -653,6 +649,29 @@ class DataStore:
             {"id": "LAB-6", "name": "Lab 6", "rows": 5, "columns": 8, "capacity": 40, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
             {"id": "LAB-7", "name": "Lab 7", "rows": 5, "columns": 8, "capacity": 40, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "lab"},
         ]
+
+    def _ensure_seed_rooms(self) -> bool:
+        """Add seed rooms that are missing from an existing database (e.g. Lab 6)."""
+        existing_ids = {room.get("id") for room in self.rooms}
+        existing_names = {str(room.get("name", "")).strip().lower() for room in self.rooms}
+        added = False
+        for room in self._seed_rooms():
+            if room["id"] in existing_ids or room["name"].strip().lower() in existing_names:
+                continue
+            self.rooms.append(dict(room))
+            existing_ids.add(room["id"])
+            existing_names.add(room["name"].strip().lower())
+            added = True
+        return added
+
+    def reset_to_seed(self):
+        """Rebuild the master data from the real Fall 2026 enrollment master.
+
+        Rooms and section sizes come from the DCS Male midterm seating plans and
+        batch rosters. Registration numbers, names, course enrolments, repeaters
+        and instructor allocations are the real Fall 2026 records.
+        """
+        self.rooms = self._seed_rooms()
 
         seed = json.loads(_REAL_SEED_PATH.read_text(encoding="utf-8"))
 

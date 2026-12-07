@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import Modal from '../components/Modal.jsx';
+import NumberInput from '../components/NumberInput.jsx';
 
 const defaultForm = (room_type = 'hall') => ({
   name: '',
@@ -491,13 +492,11 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
           <div className="form-row">
             <div className="form-group">
               <label className="form-label">Required Invigilators</label>
-              <input
-                type="number"
-                min="1"
-                max="10"
-                className="form-control"
+              <NumberInput
+                min={1}
+                max={10}
                 value={formData.invigilators_required}
-                onChange={(e) => setFormData({ ...formData, invigilators_required: parseInt(e.target.value, 10) || 1 })}
+                onChange={(count) => setFormData((prev) => ({ ...prev, invigilators_required: count }))}
                 required
               />
             </div>
@@ -506,25 +505,21 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
           <div className="form-row">
             <div className="form-group">
               <label className="form-label">Number of Rows (Max 15)</label>
-              <input
-                type="number"
-                min="1"
-                max="15"
-                className="form-control"
+              <NumberInput
+                min={1}
+                max={15}
                 value={formData.rows}
-                onChange={(e) => handleDimensionsChange(e.target.value, formData.columns)}
+                onChange={(rows) => handleDimensionsChange(rows, formData.columns)}
                 required
               />
             </div>
             <div className="form-group">
               <label className="form-label">Number of Columns (Max 11)</label>
-              <input
-                type="number"
-                min="1"
-                max="11"
-                className="form-control"
+              <NumberInput
+                min={1}
+                max={11}
                 value={formData.columns}
-                onChange={(e) => handleDimensionsChange(formData.rows, e.target.value)}
+                onChange={(columns) => handleDimensionsChange(formData.rows, columns)}
                 required
               />
             </div>
@@ -533,26 +528,22 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
           <div className="form-row">
             <div className="form-group">
               <label className="form-label">Regular Capacity (Max 165)</label>
-              <input
-                type="number"
-                min="1"
-                max="165"
-                className="form-control"
+              <NumberInput
+                min={1}
+                max={165}
                 value={formData.capacity}
-                onChange={(e) => setFormData({ ...formData, capacity: parseInt(e.target.value, 10) || 0 })}
+                onChange={(capacity) => setFormData((prev) => ({ ...prev, capacity }))}
                 required
               />
               <span className="form-hint">Default: Rows &times; Columns ({Number(formData.rows || 0) * Number(formData.columns || 0)} seats, max 165).</span>
             </div>
             <div className="form-group">
               <label className="form-label">Reserve Buffer</label>
-              <input
-                type="number"
-                min="0"
-                max="100"
-                className="form-control"
+              <NumberInput
+                min={0}
+                max={100}
                 value={formData.reserve_capacity}
-                onChange={(e) => setFormData({ ...formData, reserve_capacity: parseInt(e.target.value, 10) || 0 })}
+                onChange={(reserve) => setFormData((prev) => ({ ...prev, reserve_capacity: reserve }))}
                 disabled={formData.room_type === 'lab'}
               />
               <span className="form-hint">

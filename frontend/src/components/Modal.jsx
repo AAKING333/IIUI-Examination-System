@@ -15,6 +15,13 @@ export default function Modal({
   const titleId = useId();
   const cardRef = useRef(null);
   const restoreFocusRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  const busyRef = useRef(busy);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    busyRef.current = busy;
+  });
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -27,8 +34,8 @@ export default function Modal({
     }
 
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && !busy) {
-        onClose();
+      if (e.key === 'Escape' && !busyRef.current) {
+        onCloseRef.current();
         return;
       }
       if (e.key !== 'Tab' || !cardRef.current) return;
@@ -63,7 +70,7 @@ export default function Modal({
         previous.focus();
       }
     };
-  }, [isOpen, onClose, busy]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
