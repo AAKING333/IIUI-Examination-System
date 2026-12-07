@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from database import database
+from app.config import CHAIRMAN_MARKERS, SENIOR_ROLE_MARKERS
 
 _REAL_SEED_PATH = Path(__file__).with_name("seed_fall2026.json")
 
@@ -628,6 +629,7 @@ class DataStore:
             if self._ensure_seed_rooms():
                 self.save()
             self._rebuild_indexes()
+            self._ensure_seed_teachers()
         else:
             self.reset_to_seed()
             self.save()
@@ -659,6 +661,52 @@ class DataStore:
             self.rooms.append(dict(room))
             existing_ids.add(room["id"])
             existing_names.add(room["name"].strip().lower())
+            added = True
+        return added
+
+    def _ensure_seed_teachers(self) -> bool:
+        """Create faculty directory rows for assigned instructors not yet listed.
+
+        The teachers table has no other seed path, so without this the Faculty
+        page stays empty on a fresh database even though instructors are
+        assigned.  Designations chosen here match the rank markers used by the
+        invigilation rules so duty caps do not change.
+        """
+        existing = database.list_teachers()
+        listed = {t["name"].strip().lower() for t in existing}
+        next_num = 0
+        for t in existing:
+            match = re.match(r"TCH-(\d+)$", str(t.get("id", "")))
+            if match:
+                next_num = max(next_num, int(match.group(1)))
+
+        names = sorted({
+            str(a.get("instructor", "")).strip()
+            for a in self.instructor_assignments
+            if str(a.get("instructor", "")).strip()
+        })
+        added = False
+        for name in names:
+            if name.lower() in listed:
+                continue
+            normalized = re.sub(r"[^a-z]", "", name.lower())
+            if any(marker in normalized for marker in CHAIRMAN_MARKERS):
+                designation = "Chairman"
+            elif any(marker in normalized for marker in SENIOR_ROLE_MARKERS):
+                designation = "Professor"
+            else:
+                designation = "Lecturer"
+            next_num += 1
+            database.upsert_teacher({
+                "id": f"TCH-{next_num:03d}",
+                "name": name,
+                "designation": designation,
+                "department": "Computer Science",
+                "email": "",
+                "phone": "",
+                "is_active": 1,
+            })
+            listed.add(name.lower())
             added = True
         return added
 
@@ -738,6 +786,7 @@ class DataStore:
                 })
                 sid += 1
         self._rebuild_indexes()
+        self._ensure_seed_teachers()
         database.reset_operational_data()
         self.save()
 
@@ -1534,7 +1583,7 @@ class DataStore:
         exam_days: Optional[int] = None,
         allow_lunch_overlap: bool = False,
         holidays: Optional[List[str]] = None,
-        allow_time_overlap: bool = False,
+        session_times: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         import datetime
 
@@ -1606,7 +1655,30 @@ class DataStore:
         def crosses_lunch(s: int, e: int) -> bool:
             return False if allow_lunch_overlap else overlaps_lunch_break(s, e)
 
-        if sessions_per_day is not None:
+        if session_times:
+            session_windows = []
+            session_labels = []
+            previous_end = None
+            for idx, sess in enumerate(session_times):
+                try:
+                    s_min = self._time_to_minutes(sess["start_time"])
+                    e_min = self._time_to_minutes(sess["end_time"])
+                except (KeyError, TypeError, ValueError):
+                    raise ValueError(f"Session {idx + 1} must have valid start and end times.")
+                if s_min < 8 * 60 + 30:
+                    raise ValueError(f"Session {idx + 1} start time ({sess['start_time']}) cannot be before 08:30 AM.")
+                if e_min > 19 * 60 + 10:
+                    raise ValueError(f"Session {idx + 1} end time ({sess['end_time']}) cannot be after 07:10 PM.")
+                if e_min <= s_min:
+                    raise ValueError(
+                        f"Session {idx + 1} end time ({sess['end_time']}) must be later than its start time ({sess['start_time']})."
+                    )
+                if previous_end is not None and s_min < previous_end:
+                    raise ValueError(f"Session {idx + 1} ({sess['start_time']}) overlaps the session before it.")
+                previous_end = e_min
+                session_windows.append((s_min, e_min))
+                session_labels.append(str(sess.get("label") or f"Session {idx + 1}"))
+        elif sessions_per_day is not None:
             if not (1 <= sessions_per_day <= 4):
                 raise ValueError("Daily sessions must be between 1 and 4.")
             if sessions_per_day >= 2 and long_break_minutes is None:
@@ -1665,21 +1737,21 @@ class DataStore:
                 s_start_str = min_to_time(curr_slot_start)
                 s_end_str = min_to_time(curr_slot_end)
 
-                exists = False
-                if not allow_time_overlap:
-                    exists = any(
-                        s["date"] == date_str and s["start_time"] == s_start_str and s["end_time"] == s_end_str
-                        for s in self.time_slots
-                    )
-                    overlapping = [
-                        s for s in self.time_slots if s["date"] == date_str
-                        and curr_slot_start < self._time_to_minutes(s["end_time"])
-                        and self._time_to_minutes(s["start_time"]) < curr_slot_end
-                    ]
-                    if overlapping and not exists:
-                        raise ValueError(f"Generated slot {date_str} {s_start_str}-{s_end_str} overlaps an existing slot.")
+                exists = any(
+                    s["date"] == date_str and s["start_time"] == s_start_str and s["end_time"] == s_end_str
+                    for s in self.time_slots
+                )
+                overlapping = [
+                    s for s in self.time_slots if s["date"] == date_str
+                    and curr_slot_start < self._time_to_minutes(s["end_time"])
+                    and self._time_to_minutes(s["start_time"]) < curr_slot_end
+                ]
+                if overlapping and not exists:
+                    raise ValueError(f"Generated slot {date_str} {s_start_str}-{s_end_str} overlaps an existing slot.")
                 if not exists:
-                    if sessions_per_day == 1:
+                    if session_times:
+                        label = session_labels[session_num - 1]
+                    elif sessions_per_day == 1:
                         label = "Morning" if curr_slot_start < 13 * 60 else "Evening"
                     elif sessions_per_day == 2:
                         label = "Morning" if session_num == 1 else "Evening"

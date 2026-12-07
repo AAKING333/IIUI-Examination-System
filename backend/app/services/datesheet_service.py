@@ -142,6 +142,14 @@ def generate_datesheet_schedule(lab_mode: str = None) -> dict:
     return datesheet_state
 
 
+def is_current_datesheet_final() -> bool:
+    """Final-term when the published datesheet was flagged or spans 10+ dates."""
+    entries = datesheet_state.get("datesheet") or []
+    return bool(datesheet_state.get("is_finalterm")) or len(
+        {e.get("date") for e in entries if e.get("date")}
+    ) >= 10
+
+
 def get_datesheet_with_synced_rooms() -> dict:
     """Returns active datesheet state with real-time synced room allocations."""
     sync_datesheet_rooms(datesheet_state)

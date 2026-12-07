@@ -82,7 +82,7 @@ class AutoGenerateSlotsIn(BaseModel):
     )
     lab_from_date: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     lab_to_date: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
-    lab_exam_days: Optional[int] = Field(None, ge=3, le=5, description="Number of lab exam days (minimum 3, maximum 5).")
+    lab_exam_days: Optional[int] = Field(None, ge=3, le=4, description="Number of lab exam days (minimum 3, maximum 4).")
     lab_start_time: Optional[str] = Field(None, pattern=r"^\d{2}:\d{2}$")
     lab_duration_minutes: Optional[int] = Field(None, ge=15, le=360)
     lab_break_minutes: Optional[int] = Field(None, ge=1, le=180)
@@ -184,10 +184,10 @@ class AutoGenerateSlotsIn(BaseModel):
                 if lab_start > lab_end:
                     raise ValueError("Lab Start Date cannot be greater than Lab End Date.")
                 lab_span = (lab_end - lab_start).days + 1
-                if lab_span < 3 or lab_span > 5:
-                    raise ValueError("Lab exam days must be between 3 and 5 days (minimum 3, maximum 5).")
-            elif not (3 <= self.lab_exam_days <= 5):
-                raise ValueError("Lab exam days must be between 3 and 5 days (minimum 3, maximum 5).")
+                if lab_span < 3 or lab_span > 4:
+                    raise ValueError("Lab exam days must be between 3 and 4 days (minimum 3, maximum 4).")
+            elif not (3 <= self.lab_exam_days <= 4):
+                raise ValueError("Lab exam days must be between 3 and 4 days (minimum 3, maximum 4).")
             if self.lab_start_time:
                 lp = self.lab_start_time.split(":")
                 if int(lp[0]) * 60 + int(lp[1]) < 8 * 60 + 30:
@@ -220,10 +220,6 @@ class SlotPresetIn(BaseModel):
     preset: str = Field(..., pattern="^(midterm|terminal)$")
     from_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     study_holidays: List[str] = Field(default_factory=list)
-    allow_boundary_overlap: bool = Field(
-        False,
-        description="Allow Lab and Theory ranges to share exactly one boundary day (e.g. lab ends on the day theory starts).",
-    )
     replace_existing: bool = False
     requested_days: Optional[int] = Field(None, ge=1, le=18)
     custom_sessions: Optional[List[PresetSessionIn]] = None
@@ -243,7 +239,7 @@ class SlotPresetIn(BaseModel):
         description="Number of dedicated lab days (1 to 3) when lab_mode is separate_days.",
     )
     lab_from_date: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
-    lab_exam_days: Optional[int] = Field(None, ge=3, le=5, description="Number of lab exam days (minimum 3, maximum 5).")
+    lab_exam_days: Optional[int] = Field(None, ge=3, le=4, description="Number of lab exam days (minimum 3, maximum 4).")
     lab_start_time: Optional[str] = Field(None, pattern=r"^\d{2}:\d{2}$")
     lab_duration_minutes: Optional[int] = Field(None, ge=15, le=360)
     lab_break_minutes: Optional[int] = Field(None, ge=1, le=180)

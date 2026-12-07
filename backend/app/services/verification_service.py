@@ -12,6 +12,9 @@ from app.services.seating_service import resolve_seating_plan
 
 def compile_student_exam_allocations() -> List[dict]:
     """Builds the comprehensive administrative verification roster of all student exam placements."""
+    is_final = bool(datesheet_state.get("is_finalterm")) or len(
+        {e.get("date") for e in datesheet_state.get("datesheet") or [] if e.get("date")}
+    ) >= 10
     seat_of = {}
     for entry in datesheet_state.get("datesheet", []):
         sid = entry["slot_id"]
@@ -122,6 +125,7 @@ def compile_student_exam_allocations() -> List[dict]:
                 "faculty": student["faculty"],
                 "datesheet_version": datesheet_state.get("version"),
                 "datesheet_status": datesheet_state.get("status", "PUBLISHED"),
+                "is_finalterm": is_final,
                 "ineligible_courses": ineligible_courses,
                 "papers": papers,
             })
@@ -170,14 +174,16 @@ def get_roll_slip_payload(clean_roll: str, as_student: bool = False) -> dict:
             p["seating_release_notice"] = "Active desk allocation verified."
 
     halls = sorted(list(set(p["room"] for p in papers if p.get("room") and p.get("room") != "Revealed 30 min before exam")))
+    is_final = bool(matched.get("is_finalterm")) if matched else False
 
     return {
+        "is_finalterm": is_final,
         "institution": {
             "name": "International Islamic University, Islamabad",
             "department": "Department of Computer Science & Information Technology",
             "faculty": "Faculty of Computing and Information Technology",
             "campus": "Male Campus, Sector H-10, Islamabad",
-            "session": "Midterm Examination Fall-2026",
+            "session": "Final Term Examination Fall-2026" if is_final else "Midterm Examination Fall-2026",
             "branch": "Examination Branch",
         },
         "student": {

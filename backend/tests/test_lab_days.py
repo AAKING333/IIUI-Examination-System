@@ -181,12 +181,12 @@ class LabDaysConfigurationTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertIn("overlap", ctx.exception.detail.lower())
 
-    def test_separate_dates_enforces_min_3_and_max_5_lab_days(self):
+    def test_separate_dates_enforces_min_3_and_max_4_lab_days(self):
         today = datetime.date.today()
         lab_from = (today + datetime.timedelta(days=1)).isoformat()
         theory_from = (today + datetime.timedelta(days=12)).isoformat()
 
-        for invalid_days in (2, 6):
+        for invalid_days in (2, 5):
             with self.assertRaises(ValidationError):
                 AutoGenerateSlotsIn(
                     from_date=theory_from,
@@ -198,7 +198,7 @@ class LabDaysConfigurationTests(unittest.TestCase):
                     lab_exam_days=invalid_days,
                 )
 
-        for valid_days in (3, 4, 5):
+        for valid_days in (3, 4):
             req = AutoGenerateSlotsIn(
                 from_date=theory_from,
                 exam_days=8,

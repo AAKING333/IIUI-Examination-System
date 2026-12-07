@@ -1,12 +1,15 @@
 """Datesheet generation — greedy packing algorithm (v2).
 
 BACK-PAPER & TEACHER CLASH RULES (v2):
+  Per cohort (program, batch), per day:
+    (b) at most 1 written paper on any date.
   Per student, per day:
     (a) never 2 papers in the same time slot,
-    (b) at most 1 REGULAR paper per day,
-    (c) at most 2 papers per day in total.
-  Allowed per day: 1 regular alone, 1 back alone, or 1 regular + 1 back
-  in DIFFERENT slots. Regular papers therefore never clash.
+    (c) at most 1 REGULAR written paper,
+    (d) at most 2 papers per day in total.
+  A genuine repeater may therefore still sit a regular paper plus a back
+  paper on one day (different slots), but a batch never gets two papers
+  of its own on the same day.
   A course can be regular for some students and back for others — the
   check is per student, per enrolment type (see data.enrolment_type).
 
@@ -28,10 +31,13 @@ import re
 import time
 from data import store, enrolment_type
 
-# Courses allowed to share a day with another regular paper (NR-12 exception).
-_SECOND_REGULAR_CODES = ("ISLAMIC1", "GEC 103/GEC 104", "GEC 103 / GEC 104", "M101", "SE346", "SE 346", "URC 302", "URC302")
-# Courses that also allow a third course in the same session.
+# Service courses sorted after regular small courses when packing slots.
 _THIRD_SLOT_CODES = ("M101", "SE346", "SE 346", "URC 302", "URC302", "GEC 103/GEC 104", "GEC 103 / GEC 104")
+
+# Maximum gap (calendar days) allowed between two consecutive written papers of
+# the same program+batch cohort. 3 days is normal, 4 is the exceptional ceiling
+# (e.g. Thursday -> Monday); anything above is a scheduling violation.
+MAX_COHORT_GAP_DAYS = 4
 
 
 def get_course_teachers(course: Dict[str, Any]) -> List[str]:
@@ -227,6 +233,125 @@ def generate_datesheet(
 
     slot_courses_map: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
 
+    # Terminal study-gap feasibility: some cohorts simply have more papers than
+    # the maximum number of non-adjacent exam dates, so they keep one forced
+    # back-to-back pair. Cohorts that *can* avoid consecutive days are pushed to
+    # do so by the local-search pass after the plan is complete.
+    theory_date_list = sorted(d for d in distinct_dates if d not in lab_dates)
+
+    def _max_independent_dates(dates: List[str]) -> List[str]:
+        """One maximum-size set of pairwise non-adjacent dates (DP + backtrack)."""
+        n = len(dates)
+        dp = [0] * (n + 1)
+        for i in range(1, n + 1):
+            di = datetime.strptime(dates[i - 1], "%Y-%m-%d").date()
+            prev = 0
+            for j in range(i - 1, 0, -1):
+                if (di - datetime.strptime(dates[j - 1], "%Y-%m-%d").date()).days > 1:
+                    prev = j
+                    break
+            dp[i] = max(dp[i - 1], dp[prev] + 1)
+        chosen: List[str] = []
+        i = n
+        while i > 0:
+            if dp[i] != dp[i - 1]:
+                chosen.append(dates[i - 1])
+                di = datetime.strptime(dates[i - 1], "%Y-%m-%d").date()
+                i -= 1
+                while i > 0 and (di - datetime.strptime(dates[i - 1], "%Y-%m-%d").date()).days <= 1:
+                    i -= 1
+            else:
+                i -= 1
+        return sorted(chosen)
+
+    max_independent_dates = _max_independent_dates(theory_date_list)
+    max_non_adjacent_dates = len(max_independent_dates)
+
+
+    cohort_course_sets = defaultdict(set)
+    for code, units in written_groups.items():
+        for u in units:
+            if _is_misc_rpt_unit(u):
+                continue
+            if u.get("program") and u.get("batch"):
+                cohort_course_sets[(u["program"], u["batch"])].add(code)
+    # Lower bound on back-to-back pairs: any cohort with more papers than the
+    # maximum non-adjacent date count must keep at least the excess pairs.
+    forced_adjacent_pairs = sum(
+        max(0, len(codes) - max_non_adjacent_dates)
+        for codes in cohort_course_sets.values()
+    )
+
+    # Reference course->date assignment for the terminal study-gap rule. A
+    # cohort gets no consecutive-day papers (unless it has more papers than the
+    # maximum non-adjacent date count) and no gap wider than
+    # MAX_COHORT_GAP_DAYS. Shared courses stay on one date. The greedy placement
+    # prefers these dates; where teacher/room limits force a deviation, the
+    # post-pass repairs take over.
+    csp_preferred_dates: Dict[str, str] = {}
+    _csp_enabled = is_terminal_or_final and len(theory_dates) >= 2
+    if _csp_enabled:
+        csp_dates = sorted(theory_dates)
+        csp_date_objs = [datetime.strptime(d, "%Y-%m-%d").date() for d in csp_dates]
+        code_cohorts: Dict[str, List[tuple]] = defaultdict(list)
+        for cohort, codes in cohort_course_sets.items():
+            for c in codes:
+                code_cohorts[c].append(cohort)
+        csp_courses = sorted(code_cohorts, key=lambda c: (-len(code_cohorts[c]), c))
+
+        def _solve_csp_reference(rng: Optional[random.Random] = None) -> Dict[str, str]:
+            assignment: Dict[str, int] = {}
+            nodes = [0]
+            node_cap = 8000 if rng else 60000
+            # A rotation (not a full shuffle) samples a different reference
+            # assignment while keeping the most-constrained-first order mostly
+            # intact, so backtracking stays fast.
+            courses = list(csp_courses)
+            if rng and courses:
+                k = rng.randrange(len(courses))
+                courses = courses[k:] + courses[:k]
+
+            def _ok(code: str, d: int) -> bool:
+                for cohort in code_cohorts[code]:
+                    strict = len(cohort_course_sets[cohort]) <= max_non_adjacent_dates
+                    for other, od in assignment.items():
+                        if other == code or other not in cohort_course_sets[cohort]:
+                            continue
+                        gap = abs((csp_date_objs[d] - csp_date_objs[od]).days)
+                        if gap < (2 if strict else 1):
+                            return False
+                return True
+
+            def _wide_ok() -> bool:
+                for cohort, codes in cohort_course_sets.items():
+                    ds = sorted(csp_date_objs[assignment[c]] for c in codes if c in assignment)
+                    for a, b in zip(ds, ds[1:]):
+                        if (b - a).days > MAX_COHORT_GAP_DAYS:
+                            return False
+                return True
+
+            def _solve(i: int) -> bool:
+                nodes[0] += 1
+                if nodes[0] > node_cap:
+                    return False
+                if i == len(courses):
+                    return _wide_ok()
+                code = courses[i]
+                for d in range(len(csp_dates)):
+                    if _ok(code, d):
+                        assignment[code] = d
+                        if _solve(i + 1):
+                            return True
+                        del assignment[code]
+                return False
+
+            if _solve(0):
+                return {c: csp_dates[d] for c, d in assignment.items()}
+            return {}
+
+        csp_preferred_dates = _solve_csp_reference()
+
+
     # Large courses (>145 students across BSCS & BSIT) and Small courses (<=145 students)
     hall_cap = sum(room["capacity"] for room in room_groups[False])
     large_courses = sorted(
@@ -267,6 +392,22 @@ def generate_datesheet(
         if len(current_codes) >= max_c and code not in current_codes:
             return False
 
+        # At most one Misc/RPT course per written slot: two separate Misc/RPT
+        # papers in one session would clash for repeaters taking both.
+        if candidate_is_misc_rpt:
+            for scheduled_unit in current_units:
+                if _is_misc_rpt_unit(scheduled_unit) and scheduled_unit["code"] != code:
+                    return False
+
+        # One written paper per cohort per day: a batch never sits two papers
+        # of its own on the same date.
+        for u in units:
+            if _is_misc_rpt_unit(u):
+                continue
+            cohort = (u.get("program"), u.get("batch"))
+            if slot["date"] in batch_written_dates.get(cohort, {}):
+                return False
+
         for u in units:
             for t in get_course_teachers(u):
                 if slot["id"] in teacher_courses[t]:
@@ -290,10 +431,6 @@ def generate_datesheet(
         s_date = datetime.strptime(slot["date"], "%Y-%m-%d").date()
         s_is_eve = is_evening(slot)
         s_is_mor = is_morning(slot)
-
-        # Note: Consecutive-day study gaps are handled as a soft priority in
-        # get_batch_gap_penalty / slot_priority (prioritizing high credit-hour courses)
-        # rather than a hard block, so tight schedules (e.g. 10 theory days) still succeed.
 
         for u in units:
             for r in u["student_roll_numbers"]:
@@ -415,6 +552,38 @@ def generate_datesheet(
                     penalty += 50 * max(1, credits)
         return penalty
 
+    def _cohort_written_dates(entries=None) -> Dict[tuple, set]:
+        entries = datesheet if entries is None else entries
+        out = defaultdict(set)
+        for e in entries:
+            if e.get("is_lab") or _is_misc_rpt_unit(e):
+                continue
+            p, b = e.get("program"), e.get("batch")
+            if p and b:
+                out[(p, b)].add(e["date"])
+        return out
+
+    def _cohort_gap_stats(entries=None) -> tuple:
+        """(gaps wider than MAX_COHORT_GAP_DAYS, consecutive-day gaps)."""
+        wide = 0
+        consecutive = 0
+        for dates in _cohort_written_dates(entries).values():
+            ds = sorted(dates)
+            for a, b in zip(ds, ds[1:]):
+                gap = (
+                    datetime.strptime(b, "%Y-%m-%d").date()
+                    - datetime.strptime(a, "%Y-%m-%d").date()
+                ).days
+                if gap > MAX_COHORT_GAP_DAYS:
+                    wide += 1
+                elif gap < 2:
+                    consecutive += 1
+        return wide, consecutive
+
+    def _gap_violations(entries=None) -> int:
+        """Count cohort paper gaps wider than MAX_COHORT_GAP_DAYS."""
+        return _cohort_gap_stats(entries)[0]
+
     all_written_codes = sorted(
         list(written_groups.keys()),
         key=lambda c: sum(len(u["student_roll_numbers"]) for u in written_groups[c]),
@@ -480,13 +649,23 @@ def generate_datesheet(
         # Preference: Pair courses from different classes/batches in the same slot
         # so rooms alternate between 2 different classes (e.g. F23 PDC + F26/F22)
         # and rooms are fully utilized (>=95% utilization without vacant columns).
+        preferred = csp_preferred_dates.get(code)
+        pref_rank = 0 if not preferred or s["date"] == preferred else 1
+        # When the preferred date is blocked, stay as close to it as possible so
+        # a fallback does not open a >MAX_COHORT_GAP_DAYS hole.
+        pref_dist = 0
+        if pref_rank:
+            pref_dist = abs(
+                (datetime.strptime(s["date"], "%Y-%m-%d").date()
+                 - datetime.strptime(preferred, "%Y-%m-%d").date()).days
+            )
         if c_count == 1 and tot <= 255:
-            return (gap_pen, 0, -tot, noise)
+            return (pref_rank, gap_pen, pref_dist, 0, -tot, noise)
         elif c_count == 0:
             s_num = rng.randint(0, 1000) if rng else int(re.sub(r"\D", "", s["id"]) or 0)
-            return (gap_pen, 1, s_num, noise)
+            return (pref_rank, gap_pen, pref_dist, 1, s_num, noise)
         else:
-            return (gap_pen, 2, -tot, noise)
+            return (pref_rank, gap_pen, pref_dist, 2, -tot, noise)
 
     def _unplace_all(placed: List[tuple]) -> None:
         for code, slot in reversed(placed):
@@ -504,8 +683,16 @@ def generate_datesheet(
                 return False, placed
         return True, placed
 
-    base_order = sorted(
-        all_written_codes,
+    # Misc/RPT papers share a hard one-per-session rule and have no study-gap
+    # preference, so they are placed first to guarantee a slot before the
+    # regular papers fill the sessions.
+    misc_first = sorted(
+        (c for c in all_written_codes
+         if any(_is_misc_rpt_unit(u) for u in written_groups[c])),
+        key=lambda c: (-course_weight[c], c),
+    )
+    base_order = misc_first + sorted(
+        [c for c in all_written_codes if c not in misc_first],
         key=lambda c: (-course_weight[c], -conflict_degree[c], c),
     )
 
@@ -520,11 +707,29 @@ def generate_datesheet(
             is_large = 1 if w > 140 else 0
             perturb = order_rng.uniform(-0.3, 0.3) if not is_large else 0.0
             return (-is_large, -credits if is_terminal_or_final else 0, -w * (1 + perturb), -conflict_degree[c], c)
-        return sorted(all_written_codes, key=_sort_key)
+        return misc_first + sorted(
+            [c for c in all_written_codes if c not in misc_first], key=_sort_key
+        )
 
     # 2. Schedule Lab units (each dedicated to 1 teacher in an available lab)
     lab_rooms_pool = room_groups[True]
     total_lab_rooms = len(lab_rooms_pool)
+
+    dedicated_lab_dates_count = (
+        len(lab_dates) if lab_mode in ("separate_days", "separate_week", "separate_dates") else 0
+    )
+    cohort_lab_codes = defaultdict(set)
+    for u in lab_units:
+        if u.get("program") and u.get("batch"):
+            cohort_lab_codes[(u["program"], u["batch"])].add(u["code"])
+
+    def _cohort_needs_double_lab_day(unit: Dict[str, Any]) -> bool:
+        # A batch with more lab papers than dedicated lab days must sit two
+        # labs on at least one day (e.g. 5 labs over 4 days).
+        if dedicated_lab_dates_count <= 0:
+            return False
+        cohort = (unit.get("program"), unit.get("batch"))
+        return len(cohort_lab_codes.get(cohort, ())) > dedicated_lab_dates_count
 
     def needed_labs_count(u: Dict[str, Any]) -> int:
         return max(1, math.ceil(len(u.get("student_roll_numbers", [])) / 40))
@@ -566,7 +771,10 @@ def generate_datesheet(
             if typ == "regular":
                 day_labs = [p for p in student_regular_days.get(r, {}).get(slot["date"], []) if p["is_lab"]]
                 if day_labs:
-                    return False
+                    # Normally one lab per day; only batches with more lab
+                    # papers than lab days may sit a second lab the same day.
+                    if len(day_labs) >= 2 or not _cohort_needs_double_lab_day(unit):
+                        return False
             # NR-03 Evening-to-Morning (Theory & Lab, Regular & Repeaters)
             for p in student_regular_papers.get(r, []):
                 diff = (s_date - p["date"]).days
@@ -707,13 +915,28 @@ def generate_datesheet(
         return True, placed
 
     # --- Joint written & lab search loop ---
-    best_overall_unplaced = 999
+    # CSP-guided plans are tracked separately: they follow a reference assignment
+    # with no consecutive papers, so a forced deviation there is cheaper to
+    # repair than an unconstrained plan with more pairs.
+    best_overall_key = (999, 999, 999)  # (unplaced, wide gaps, consecutive gaps)
     best_overall_datesheet = None
     best_overall_remaining_labs = list(lab_units)
+    best_soft_key = (999, 999, 999)
+    best_soft_datesheet = None
+    best_soft_remaining_labs = list(lab_units)
     remaining_labs = list(lab_units)
     outer_deadline = time.monotonic() + 10.0
 
-    for w_attempt in range(40):
+    for w_attempt in range(16):
+        # Greedy attempts use the soft rules; the no-consecutive-days terminal
+        # rule is enforced via the CSP date preference, and any deviations
+        # (teacher/room blocks) are repaired afterwards by local search.
+        if _csp_enabled and w_attempt < 16:
+            csp_preferred_dates = _solve_csp_reference(
+                random.Random(4242 + w_attempt) if w_attempt else None
+            )
+        elif _csp_enabled:
+            csp_preferred_dates = {}
         ok, placed = _greedy_pass(
             _order_for(w_attempt),
             random.Random(7777 + w_attempt) if w_attempt else None,
@@ -756,12 +979,24 @@ def generate_datesheet(
                     break
 
         unp_count = len(remaining_labs)
-        if unp_count < best_overall_unplaced:
-            best_overall_unplaced = unp_count
-            best_overall_datesheet = list(datesheet)
-            best_overall_remaining_labs = list(remaining_labs)
+        wide_gaps, close_gaps = _cohort_gap_stats()
+        if not is_terminal_or_final:
+            # Midterms intentionally compress papers into consecutive days.
+            close_gaps = 0
+        plan_key = (unp_count, wide_gaps, close_gaps)
+        if csp_preferred_dates:
+            if plan_key < best_overall_key:
+                best_overall_key = plan_key
+                best_overall_datesheet = list(datesheet)
+                best_overall_remaining_labs = list(remaining_labs)
+        elif plan_key < best_soft_key:
+            best_soft_key = plan_key
+            best_soft_datesheet = list(datesheet)
+            best_soft_remaining_labs = list(remaining_labs)
 
-        if unp_count == 0:
+        # A complete plan still needs every cohort's paper gaps within the limit,
+        # and (when possible) no back-to-back papers.
+        if plan_key == (0, 0, 0):
             break
 
         # Reset state for next attempt
@@ -782,13 +1017,396 @@ def generate_datesheet(
     if best_overall_datesheet is not None:
         datesheet = best_overall_datesheet
         remaining_labs = best_overall_remaining_labs
-        # Rebuild slot_courses_map from datesheet so written courses are never falsely reported unplaced
+    elif best_soft_datesheet is not None:
+        datesheet = best_soft_datesheet
+        remaining_labs = best_soft_remaining_labs
+
+    if best_overall_datesheet is not None or best_soft_datesheet is not None:
+        # Rebuild every bookkeeping map from the chosen plan; the post-passes
+        # below must see the exact state that the plan represents.
+        def _rebuild_state() -> None:
+            for s in sorted_slots:
+                slot_courses_map[s["id"]] = []
+            teacher_courses.clear()
+            student_slots.clear()
+            student_regular_days.clear()
+            student_regular_papers.clear()
+            student_day_count.clear()
+            batch_written_dates.clear()
+
+            for d in datesheet:
+                entry = dict(d)
+                entry["code"] = d.get("course_code") or d.get("code")
+                entry["student_roll_numbers"] = list(d.get("student_rolls", []))
+                slot_courses_map[d["slot_id"]].append(entry)
+                is_lab_entry = bool(d.get("is_lab"))
+                for t in get_course_teachers(entry):
+                    teacher_courses[t][d["slot_id"]] = entry["code"]
+                s_date = datetime.strptime(d["date"], "%Y-%m-%d").date()
+                s_is_mor = is_morning(d)
+                s_is_eve = is_evening(d)
+                for r in entry["student_roll_numbers"]:
+                    student_slots.setdefault(r, set()).add(d["slot_id"])
+                    student_day_count.setdefault(r, {}).setdefault(d["date"], 0)
+                    student_day_count[r][d["date"]] += 1
+                    if enrolment_type(r, entry["code"]) == "regular":
+                        student_regular_days.setdefault(r, {}).setdefault(d["date"], []).append({
+                            "code": entry["code"], "is_lab": is_lab_entry,
+                        })
+                    student_regular_papers[r].append({
+                        "code": entry["code"], "date": s_date,
+                        "is_evening": s_is_eve, "is_morning": s_is_mor,
+                        "slot_id": d["slot_id"],
+                    })
+                if not is_lab_entry and d.get("program") and d.get("batch"):
+                    batch_written_dates[(d["program"], d["batch"])][d["date"]] += 1
+
+        _rebuild_state()
+
+        slot_by_id = {s["id"]: s for s in sorted_slots}
+
+        def _is_theory_slot(s: Dict[str, Any]) -> bool:
+            if lab_mode in ("separate_days", "separate_week", "separate_dates"):
+                return s.get("slot_type") != "lab" and s["date"] not in lab_dates
+            return True
+
+        def _written_codes_in(slot_id: str) -> List[str]:
+            codes = []
+            for u in slot_courses_map[slot_id]:
+                if u.get("is_lab"):
+                    continue
+                code = u.get("code") or u.get("course_code")
+                if code and code not in codes:
+                    codes.append(code)
+            return codes
+
+        def _slot_of_code(code: str) -> Optional[Dict[str, Any]]:
+            for d in datesheet:
+                if not d.get("is_lab") and d.get("course_code") == code:
+                    return slot_by_id.get(d["slot_id"])
+            return None
+
+        def _violating_gaps() -> List[tuple]:
+            gaps = []
+            for cohort, dates in _cohort_written_dates().items():
+                ds = sorted(dates)
+                for a, b in zip(ds, ds[1:]):
+                    gap = (
+                        datetime.strptime(b, "%Y-%m-%d").date()
+                        - datetime.strptime(a, "%Y-%m-%d").date()
+                    ).days
+                    if gap > MAX_COHORT_GAP_DAYS:
+                        gaps.append((cohort, a, b))
+            return gaps
+
+        def _codes_of_cohort_on(cohort: tuple, date_str: str) -> List[str]:
+            codes = []
+            for d in datesheet:
+                if d.get("is_lab") or _is_misc_rpt_unit(d) or d.get("date") != date_str:
+                    continue
+                if (d.get("program"), d.get("batch")) == cohort:
+                    c = d.get("course_code")
+                    if c and c not in codes:
+                        codes.append(c)
+            return codes
+
+        def _try_move(code: str, src: Dict[str, Any], target: Dict[str, Any],
+                      before: int) -> bool:
+            unplace_written_course(code, src)
+            if can_place_written_course(code, target):
+                place_written_course(code, target)
+                if _gap_violations() < before:
+                    return True
+                unplace_written_course(code, target)
+            place_written_course(code, src)
+            return False
+
+        slots_by_day = defaultdict(list)
         for s in sorted_slots:
-            slot_courses_map[s["id"]] = []
-        for d in datesheet:
-            entry = dict(d)
-            entry["code"] = d.get("course_code") or d.get("code")
-            slot_courses_map[d["slot_id"]].append(entry)
+            slots_by_day[s["date"]].append(s)
+
+        # Gap repair: move a paper sitting at the far edge of a >4-day hole
+        # into one of the idle dates in between. Only accept moves that
+        # strictly reduce the number of violations, so this always converges.
+        for _ in range(16):
+            violations = _violating_gaps()
+            if not violations:
+                break
+            before = len(violations)
+            improved = False
+            for cohort, a, b in violations:
+                intermediate = [dd for dd in distinct_dates if a < dd < b]
+                if not intermediate:
+                    continue
+                for code in _codes_of_cohort_on(cohort, b):
+                    src = _slot_of_code(code)
+                    if src is None:
+                        continue
+                    # Keep the source session populated so we do not create a
+                    # new one-session day while fixing this gap.
+                    if len(_written_codes_in(src["id"])) <= 1:
+                        continue
+                    for tdate in intermediate:
+                        for tslot in [s for s in sorted_slots if s["date"] == tdate]:
+                            if tslot["id"] == src["id"] or not _is_theory_slot(tslot):
+                                continue
+                            if _try_move(code, src, tslot, before):
+                                improved = True
+                                break
+                        if improved:
+                            break
+                    if improved:
+                        break
+                if improved:
+                    break
+            if not improved:
+                break
+
+        # Targeted terminal repair: push every cohort that can fit onto the
+        # maximum non-adjacent date set. Those dates are pairwise at least two
+        # calendar days apart, so any cohort living entirely inside the set has
+        # a free day between every pair of papers.
+        if is_terminal_or_final and max_independent_dates:
+            target_set = set(max_independent_dates)
+            by_size = sorted(cohort_course_sets, key=lambda c: -len(cohort_course_sets[c]))
+            for _ in range(3):
+                changed = False
+                for cohort in by_size:
+                    codes = [c for c in cohort_course_sets[cohort] if _slot_of_code(c)]
+                    if len(codes) > len(target_set):
+                        continue
+                    for _ in range(8):
+                        cohort_dates = {
+                            d["date"] for d in datesheet
+                            if not d.get("is_lab") and not _is_misc_rpt_unit(d)
+                            and (d.get("program"), d.get("batch")) == cohort
+                        }
+                        outside = sorted(d for d in cohort_dates if d not in target_set)
+                        if not outside:
+                            break
+                        missing = [d for d in max_independent_dates if d not in cohort_dates]
+                        moved = False
+                        for d in outside:
+                            for code in _codes_of_cohort_on(cohort, d):
+                                src = _slot_of_code(code)
+                                if src is None or len(_written_codes_in(src["id"])) <= 1:
+                                    continue
+                                wide_before, close_before = _cohort_gap_stats()
+                                for tdate in missing:
+                                    for tslot in slots_by_day[tdate]:
+                                        if tslot["id"] == src["id"] or not _is_theory_slot(tslot):
+                                            continue
+                                        unplace_written_course(code, src)
+                                        if not can_place_written_course(code, tslot):
+                                            place_written_course(code, src)
+                                            continue
+                                        place_written_course(code, tslot)
+                                        wide_after, close_after = _cohort_gap_stats()
+                                        new_dates = {
+                                            e["date"] for e in datesheet
+                                            if not e.get("is_lab") and not _is_misc_rpt_unit(e)
+                                            and (e.get("program"), e.get("batch")) == cohort
+                                        }
+                                        new_outside = sum(1 for x in new_dates if x not in target_set)
+                                        if (wide_after <= wide_before and close_after <= close_before
+                                                and new_outside < len(outside)):
+                                            moved = True
+                                            break
+                                        unplace_written_course(code, tslot)
+                                        place_written_course(code, src)
+                                    if moved:
+                                        break
+                                if moved:
+                                    break
+                            if moved:
+                                break
+                        if not moved:
+                            break
+                        changed = True
+                if not changed:
+                    break
+
+        # Consecutive-day repair (terminal rule): a regular cohort should get at
+        # least one free calendar day between papers. Move a paper away from a
+        # back-to-back pair to a date that is non-adjacent to the other paper,
+        # accepting only moves that reduce the pair count without opening a
+        # >MAX_COHORT_GAP_DAYS hole. Cohorts with more papers than the maximum
+        # non-adjacent date set allows will keep one unavoidable pair.
+        if is_terminal_or_final:
+            def _as_date(s: str):
+                return datetime.strptime(s, "%Y-%m-%d").date()
+
+            for _ in range(24):
+                wide_before, close_before = _cohort_gap_stats()
+                if close_before == 0:
+                    break
+                pairs = []
+                for cohort, dates in _cohort_written_dates().items():
+                    ds = sorted(dates)
+                    for x, y in zip(ds, ds[1:]):
+                        if (_as_date(y) - _as_date(x)).days == 1:
+                            pairs.append((cohort, x, y))
+                improved = False
+                for cohort, a, b in pairs:
+                    for edge, other in ((b, a), (a, b)):
+                        for code in _codes_of_cohort_on(cohort, edge):
+                            src = _slot_of_code(code)
+                            if src is None:
+                                continue
+                            if len(_written_codes_in(src["id"])) <= 1:
+                                continue
+                            for tdate in distinct_dates:
+                                if abs((_as_date(tdate) - _as_date(other)).days) < 2:
+                                    continue
+                                for tslot in [s for s in sorted_slots if s["date"] == tdate]:
+                                    if tslot["id"] == src["id"] or not _is_theory_slot(tslot):
+                                        continue
+                                    unplace_written_course(code, src)
+                                    if not can_place_written_course(code, tslot):
+                                        place_written_course(code, src)
+                                        continue
+                                    place_written_course(code, tslot)
+                                    wide_after, close_after = _cohort_gap_stats()
+                                    if wide_after <= wide_before and close_after < close_before:
+                                        improved = True
+                                        break
+                                    unplace_written_course(code, tslot)
+                                    place_written_course(code, src)
+                                if improved:
+                                    break
+                            if improved:
+                                break
+                        if improved:
+                            break
+                    if improved:
+                        break
+                if not improved:
+                    break
+
+        # Local search: single-move repairs stop at local minima, and the
+        # remaining consecutive pairs often need a chain of relocations. Each
+        # step either targets a back-to-back pair (move one edge paper to a date
+        # non-adjacent to the other paper) or takes a random legal move.
+        # Sideways moves are allowed (tabu prevents cycling); only legal
+        # placements are considered, so hard rules always hold.
+        if is_terminal_or_final:
+            def _plan_cost() -> tuple:
+                wide, close = _cohort_gap_stats()
+                single_days = sum(
+                    1 for day_slots in slots_by_day.values()
+                    if sum(1 for s in day_slots if _written_codes_in(s["id"])) == 1
+                )
+                return wide * 1000 + close * 100, wide, close
+
+            movable = [c for c in written_groups if _slot_of_code(c) is not None]
+            best_plan = list(datesheet)
+            best_cost, wide_now, close_now = _plan_cost()
+            rng = random.Random(9091)
+            tabu: Dict[tuple, int] = {}
+
+            def _try_apply(code: str, target: Dict[str, Any], it: int):
+                src = _slot_of_code(code)
+                if src is None or src["id"] == target["id"] or not _is_theory_slot(target):
+                    return None
+                if tabu.get((code, target["id"]), -1) > it:
+                    return None
+                unplace_written_course(code, src)
+                if not can_place_written_course(code, target):
+                    place_written_course(code, src)
+                    return None
+                place_written_course(code, target)
+                new_cost, wide, close = _plan_cost()
+                if new_cost <= best_cost:
+                    tabu[(code, src["id"])] = it + 6
+                    return new_cost, wide, close
+                unplace_written_course(code, target)
+                place_written_course(code, src)
+                return None
+
+            for it in range(600):
+                if wide_now == 0 and close_now <= forced_adjacent_pairs:
+                    break
+                pair_list = []
+                for cohort, dates in _cohort_written_dates().items():
+                    ds = sorted(dates)
+                    for x, y in zip(ds, ds[1:]):
+                        if (_as_date(y) - _as_date(x)).days == 1:
+                            pair_list.append((cohort, x, y))
+                applied = None
+                if pair_list and rng.random() < 0.75:
+                    cohort, a, b = rng.choice(pair_list)
+                    edge, other = (b, a) if rng.random() < 0.5 else (a, b)
+                    cohort_dates = _cohort_written_dates().get(cohort, set())
+                    candidates = [
+                        d for d in distinct_dates
+                        if d != edge and d not in cohort_dates
+                        and abs((_as_date(d) - _as_date(other)).days) >= 2
+                    ]
+                    rng.shuffle(candidates)
+                    edge_codes = list(_codes_of_cohort_on(cohort, edge))
+                    rng.shuffle(edge_codes)
+                    for code in edge_codes[:2]:
+                        for tdate in candidates[:3]:
+                            for tslot in slots_by_day[tdate]:
+                                applied = _try_apply(code, tslot, it)
+                                if applied:
+                                    break
+                            if applied:
+                                break
+                        if applied:
+                            break
+                else:
+                    code = rng.choice(movable)
+                    applied = _try_apply(
+                        code, sorted_slots[rng.randrange(len(sorted_slots))], it
+                    )
+                if applied:
+                    new_cost, wide_now, close_now = applied
+                    if new_cost < best_cost:
+                        best_cost = new_cost
+                        best_plan = list(datesheet)
+            if best_cost < _plan_cost()[0]:
+                datesheet = list(best_plan)
+                _rebuild_state()
+
+        # Force both sessions: for every day that only uses one session,
+        # relocate a whole written course group into the idle session without
+        # breaking any existing rule or adding a cohort gap violation.
+        for date_str in sorted(slots_by_day):
+            day_slots = slots_by_day[date_str]
+            used = [s for s in day_slots if _written_codes_in(s["id"])]
+            idle = [
+                s for s in day_slots
+                if not _written_codes_in(s["id"]) and _is_theory_slot(s)
+            ]
+            if len(used) != 1 or not idle:
+                continue
+            target = idle[0]
+            base_wide, base_close = _cohort_gap_stats()
+            filled = False
+            for src in sorted_slots:
+                if src["date"] == date_str:
+                    continue
+                src_codes = _written_codes_in(src["id"])
+                if len(src_codes) <= 1:
+                    continue
+                for code in list(src_codes):
+                    unplace_written_course(code, src)
+                    if can_place_written_course(code, target):
+                        place_written_course(code, target)
+                        wide, close = _cohort_gap_stats()
+                        if wide <= base_wide and close <= base_close:
+                            filled = True
+                            base_wide, base_close = wide, close
+                        else:
+                            unplace_written_course(code, target)
+                            place_written_course(code, src)
+                    else:
+                        place_written_course(code, src)
+                    if filled:
+                        break
+                if filled:
+                    break
 
     for code in written_groups:
         if not any(u["code"] == code for u_list in slot_courses_map.values() for u in u_list):

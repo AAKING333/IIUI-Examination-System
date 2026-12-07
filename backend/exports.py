@@ -47,9 +47,10 @@ HEADER_FONT = Font(name="Times New Roman", size=11, bold=True, color="FFFFFF")
 DATE_BANNER_FILL = PatternFill("solid", fgColor="14532D")  # Dark Forest Green for crisp Day separation
 DATE_BANNER_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
 SLOT_SEP_FILL = PatternFill("solid", fgColor="E2EFE8")  # Light soft mint/slate tint for slot separation
-MORNING_SESSION_FILL = PatternFill("solid", fgColor="C5E0B4")  # Soft Sage Green for Morning sessions
-EVENING_SESSION_FILL = PatternFill("solid", fgColor="92D050")  # Fresh Bright Green for Evening sessions
-SESSION_SUBHEADER_FONT = Font(name="Times New Roman", size=11, bold=True, italic=True, color="0B3B2C")
+MORNING_SESSION_FILL = PatternFill("solid", fgColor="FDF0D2")  # Warm amber for Morning sessions (matches web/PDF)
+EVENING_SESSION_FILL = PatternFill("solid", fgColor="EDE9FE")  # Soft violet for Evening sessions (matches web/PDF)
+SESSION_MORNING_FONT = Font(name="Times New Roman", size=11, bold=True, italic=True, color="92400E")
+SESSION_EVENING_FONT = Font(name="Times New Roman", size=11, bold=True, italic=True, color="5B21B6")
 
 DATA_FONT = Font(name="Times New Roman", size=10, bold=False, color="111827")
 DATA_BOLD_FONT = Font(name="Times New Roman", size=10, bold=True, color="111827")
@@ -393,7 +394,7 @@ def _populate_datesheet_sheet(ws, entries, seating_by_slot, term_heading, versio
             ws.row_dimensions[curr_row].height = 22
             ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols)
             sub_cell = ws.cell(row=curr_row, column=1, value=session_label)
-            sub_cell.font = SESSION_SUBHEADER_FONT
+            sub_cell.font = SESSION_MORNING_FONT if is_morning_slot else SESSION_EVENING_FONT
             sub_cell.fill = session_fill
             sub_cell.alignment = CENTER_ALIGN
             for col_i in range(1, ncols + 1):

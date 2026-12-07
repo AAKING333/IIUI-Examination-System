@@ -93,7 +93,7 @@
   "lab_days_count": 1,
   "lab": {
     "name": "Practical Lab Examination",
-    "days": 5,
+    "days": 4,
     "sessions": [
       {
         "start_time": "08:45",
@@ -102,8 +102,8 @@
         "slot_type": "lab"
       },
       {
-        "start_time": "14:15",
-        "end_time": "16:45",
+        "start_time": "14:00",
+        "end_time": "16:30",
         "label": "Evening",
         "slot_type": "lab"
       }
@@ -116,12 +116,12 @@
         "slot_type": "lab"
       },
       {
-        "start_time": "14:15",
-        "end_time": "16:45",
+        "start_time": "14:00",
+        "end_time": "16:30",
         "label": "Evening",
         "slot_type": "lab"
       }
     ],
-    "long_break_minutes": 180
+    "long_break_minutes": 30
   }
 }

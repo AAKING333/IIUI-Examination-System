@@ -10,9 +10,15 @@ from app.services.datesheet_service import (
     get_datesheet_with_synced_rooms,
     compile_datesheet_xlsx_buffer,
     compile_datesheet_pdf_buffer,
+    is_current_datesheet_final,
 )
 
 router = APIRouter(prefix="/api/datesheet", tags=["Datesheet Management"])
+
+
+def _export_filename(extension: str) -> str:
+    term = "Final_Term" if is_current_datesheet_final() else "Midterm"
+    return f"IIUI_{term}_Exam_Datesheet_Fall_2026.{extension}"
 
 
 @router.post("/generate")
@@ -45,7 +51,7 @@ def export_datesheet_xlsx():
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="IIUI_Midterm_Exam_Datesheet_Fall_2026.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="{_export_filename("xlsx")}"'},
     )
 
 
@@ -56,5 +62,5 @@ def export_datesheet_pdf():
     return StreamingResponse(
         buf,
         media_type="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="IIUI_Midterm_Exam_Datesheet_Fall_2026.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="{_export_filename("pdf")}"'},
     )

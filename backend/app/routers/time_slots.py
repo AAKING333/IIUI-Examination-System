@@ -137,20 +137,6 @@ def _validate_preset_end_caps(preset: str, sessions: list) -> None:
                 ),
             )
 
-def _is_single_boundary_day(overlap: list, theory_dates: set, lab_dates: set) -> bool:
-    """True when the two date ranges share exactly one day and it is the touching boundary
-    (lab end = theory start, or theory end = lab start)."""
-    if len(overlap) != 1 or not theory_dates or not lab_dates:
-        return False
-    shared = overlap[0]
-    theory = sorted(theory_dates)
-    labs = sorted(lab_dates)
-    return (
-        (shared == labs[-1] and shared == theory[0])
-        or (shared == theory[-1] and shared == labs[0])
-    )
-
-
 DEFAULT_PRESET_TEMPLATES = {
     "midterm": {
         "name": "Midterm Examination",
@@ -297,10 +283,10 @@ def save_presets_endpoint(templates: Dict[str, PresetTemplateIn]):
                 status_code=400,
                 detail=f"Terminal/Final exam days threshold cannot exceed 18 days (must be between 7 and 18 days). (Provided: {tpl.days} days)",
             )
-        if key == "lab" and (tpl.days < 3 or tpl.days > 5):
+        if key == "lab" and (tpl.days < 3 or tpl.days > 4):
             raise HTTPException(
                 status_code=400,
-                detail=f"Lab exam days must be between 3 and 5 days. (Provided: {tpl.days} days)",
+                detail=f"Lab exam days must be between 3 and 4 days. (Provided: {tpl.days} days)",
             )
         if tpl.days > 18:
             raise HTTPException(
@@ -573,45 +559,50 @@ def create_exam_preset(params: SlotPresetIn):
         lab_tpl = templates.get("lab") or DEFAULT_PRESET_TEMPLATES["lab"]
         lab_days = params.lab_exam_days or int(lab_tpl.get("days") or 4)
         lab_sessions_list = lab_tpl.get("sessions") or DEFAULT_PRESET_TEMPLATES["lab"]["sessions"]
-        lab_sessions = params.lab_sessions_per_day or len(lab_sessions_list)
-        first_lab_s = lab_sessions_list[0] if lab_sessions_list else {"start_time": "08:45", "end_time": "11:15"}
-        default_lab_dur = store._time_to_minutes(first_lab_s["end_time"]) - store._time_to_minutes(first_lab_s["start_time"])
-        lab_duration = params.lab_duration_minutes or (default_lab_dur if default_lab_dur > 0 else 150)
-        lab_start = params.lab_start_time or first_lab_s.get("start_time", "08:45")
         lab_break = params.lab_break_minutes or 15
         lab_long_break = params.lab_long_break_minutes if params.lab_long_break_minutes is not None else int(lab_tpl.get("long_break_minutes") or 30)
         lab_skip_wk = params.lab_skip_weekends if params.lab_skip_weekends is not None else True
         try:
-            lab_slots = store.auto_generate_time_slots(
-                from_date=params.lab_from_date,
-                exam_days=lab_days,
-                start_time=lab_start,
-                duration_minutes=lab_duration,
-                break_minutes=lab_break,
-                skip_weekends=lab_skip_wk,
-                replace_existing=False,
-                sessions_per_day=lab_sessions,
-                long_break_minutes=lab_long_break,
-                allow_lunch_overlap=True,
-                holidays=params.study_holidays,
-                allow_time_overlap=params.allow_boundary_overlap,
-            )
+            if lab_sessions_list:
+                # Use the preset's session times verbatim; only the dates are generated.
+                lab_slots = store.auto_generate_time_slots(
+                    from_date=params.lab_from_date,
+                    exam_days=lab_days,
+                    skip_weekends=lab_skip_wk,
+                    replace_existing=False,
+                    allow_lunch_overlap=True,
+                    holidays=params.study_holidays,
+                    session_times=lab_sessions_list,
+                )
+            else:
+                first_lab_s = {"start_time": "08:45", "end_time": "11:15"}
+                default_lab_dur = store._time_to_minutes(first_lab_s["end_time"]) - store._time_to_minutes(first_lab_s["start_time"])
+                lab_slots = store.auto_generate_time_slots(
+                    from_date=params.lab_from_date,
+                    exam_days=lab_days,
+                    start_time=params.lab_start_time or first_lab_s["start_time"],
+                    duration_minutes=params.lab_duration_minutes or default_lab_dur,
+                    break_minutes=lab_break,
+                    skip_weekends=lab_skip_wk,
+                    replace_existing=False,
+                    sessions_per_day=params.lab_sessions_per_day or 3,
+                    long_break_minutes=lab_long_break,
+                    allow_lunch_overlap=True,
+                    holidays=params.study_holidays,
+                )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         lab_dates = {s["date"] for s in lab_slots}
         overlap = sorted(theory_dates & lab_dates)
-        boundary_shared = _is_single_boundary_day(overlap, theory_dates, lab_dates)
-        if overlap and not (params.allow_boundary_overlap and boundary_shared):
+        if overlap:
             added_ids = {s["id"] for s in created + lab_slots}
             store.bulk_delete_time_slots(list(added_ids))
-            hint = (
-                " Only one boundary day may be shared (lab end = theory start, or theory end = lab start)."
-                if params.allow_boundary_overlap else
-                " Choose separate non-overlapping dates, or enable sharing a single boundary day."
-            )
             raise HTTPException(
                 status_code=400,
-                detail=f"Lab dates and Theory dates cannot overlap ({', '.join(overlap)}).{hint}",
+                detail=(
+                    f"Lab dates and Theory dates cannot overlap ({', '.join(overlap)}). "
+                    "Choose separate non-overlapping dates."
+                ),
             )
         for s in lab_slots:
             s["slot_type"] = "lab"
