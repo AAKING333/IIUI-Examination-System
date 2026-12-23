@@ -8,6 +8,7 @@ class DutyGenerationIn(BaseModel):
     preserve_manual: bool = True
     duty_cap: int = Field(default=4, ge=3, le=4)
     release_invalid_manual: bool = False
+    exam_type: Optional[str] = Field(default=None, pattern="^(theory|lab)$")
 
 
 class DutyCreateIn(BaseModel):

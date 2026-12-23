@@ -89,13 +89,40 @@ def _faculty_policy_map() -> Dict[str, dict]:
     return result
 
 
+def _explicit_policy_role(name: str) -> Optional[str]:
+    """Return an admin-saved policy role for this teacher, if any."""
+    policy = _faculty_policy_map().get(normalize_name(name))
+    if policy and policy.get("role"):
+        role = str(policy["role"]).strip().lower()
+        if role in FACULTY_ROLES:
+            return role
+    return None
+
+
+def _teacher_designation(name: str) -> str:
+    """Return the lowercase Teachers-page designation for a faculty member."""
+    normalized = normalize_name(name)
+    if not normalized:
+        return ""
+    for teacher in database.list_teachers():
+        if normalize_name(teacher.get("name", "")) == normalized:
+            return str(teacher.get("designation") or "").lower()
+    return ""
+
+
 def _default_faculty_role(name: str) -> str:
     """Return the departmental default role for a teacher.
 
-    Admin policy overrides always win (see ``_faculty_role``); these markers
-    only seed the defaults documented in the rulings.
+    Admin policy overrides always win (see ``_faculty_role``); the Teachers
+    designation marks visiting/Chairman faculty, and the remaining marker
+    lists seed the defaults documented in the rulings.
     """
     normalized = normalize_name(name)
+    designation = _teacher_designation(name)
+    if "visiting" in designation:
+        return "visiting"
+    if "chairman" in designation:
+        return "chairman"
     if any(marker in normalized for marker in CHAIRMAN_MARKERS):
         return "chairman"
     if any(marker in normalized for marker in SENIOR_ROLE_MARKERS):
@@ -110,15 +137,13 @@ def _default_faculty_role(name: str) -> str:
 
 
 def _faculty_role(name: str) -> str:
-    """Resolve a teacher's role: admin policy first, then marker defaults."""
+    """Resolve a teacher's role: admin policy first, then designation/marker defaults."""
     normalized = normalize_name(name)
     if not normalized:
         return "regular"
-    policy = _faculty_policy_map().get(normalized)
-    if policy and policy.get("role"):
-        role = str(policy["role"]).strip().lower()
-        if role in FACULTY_ROLES:
-            return role
+    explicit = _explicit_policy_role(name)
+    if explicit:
+        return explicit
     return _default_faculty_role(name)
 
 
@@ -157,12 +182,11 @@ def is_dire_need_senior(name: str) -> bool:
 def _teacher_category(name: str) -> str:
     """Classify faculty member into academic rank category from teachers table."""
     normalized = normalize_name(name)
-    teachers_by_norm = {normalize_name(t.get("name", "")): t for t in database.list_teachers()}
-    t = teachers_by_norm.get(normalized)
-    desig = (t.get("designation") or "").lower() if t else ""
-    if "visiting" in desig:
+    desig = _teacher_designation(name)
+    explicit = _explicit_policy_role(name)
+    if "visiting" in desig and explicit in (None, "visiting"):
         return "visiting"
-    if "chairman" in desig:
+    if "chairman" in desig and explicit in (None, "chairman"):
         return "chairman"
     if "associate professor" in desig:
         return "associate"
@@ -497,7 +521,21 @@ def _safe_context(slot: dict, state: dict) -> dict:
         }
 
 
-def _selected_slots(state: dict, slot_ids: Optional[List[str]] = None) -> List[dict]:
+def _slot_exam_type(state: dict, slot: dict) -> str:
+    slot_type = str(slot.get("slot_type") or "").strip().lower()
+    if slot_type == "lab":
+        return "lab"
+    if slot_type in ("written", "theory"):
+        return "theory"
+    entries = [e for e in state.get("datesheet", []) if e.get("slot_id") == slot.get("id")]
+    return "lab" if entries and all(e.get("is_lab") for e in entries) else "theory"
+
+
+def _selected_slots(
+    state: dict,
+    slot_ids: Optional[List[str]] = None,
+    exam_type: Optional[str] = None,
+) -> List[dict]:
     known_slots = {slot["id"]: slot for slot in store.get_time_slots()}
     if slot_ids:
         selected_ids = set(slot_ids)
@@ -515,6 +553,13 @@ def _selected_slots(state: dict, slot_ids: Optional[List[str]] = None) -> List[d
     selected.sort(key=_slot_sort_key)
     if not selected:
         raise HTTPException(status_code=400, detail="No known datesheet slots are available.")
+    if exam_type in ("theory", "lab"):
+        selected = [slot for slot in selected if _slot_exam_type(state, slot) == exam_type]
+        if not selected:
+            raise HTTPException(
+                status_code=400,
+                detail=f"No {exam_type} exam slots are available in the datesheet selection.",
+            )
     return selected
 
 
@@ -2624,6 +2669,7 @@ def generate_duties(
     preserve_manual: bool = True,
     duty_cap: int = MAX_EXTRA_DUTIES,
     release_invalid_manual: bool = False,
+    exam_type: Optional[str] = None,
 ) -> dict:
     """Generate or recalculate duties while enforcing all departmental rules."""
     with _ROSTER_LOCK:
@@ -2641,7 +2687,7 @@ def generate_duties(
                 detail=f"Extra-duty cap must be between {MIN_EXTRA_DUTIES} and {MAX_EXTRA_DUTIES}.",
             )
 
-        target_slots = _selected_slots(state, slot_ids_filter)
+        target_slots = _selected_slots(state, slot_ids_filter, exam_type=exam_type)
         target_ids = {slot["id"] for slot in target_slots}
         for slot in target_slots:
             if not _slot_has_papers(state, slot["id"]):
@@ -3033,6 +3079,7 @@ def recalculate_duties(
     preserve_manual: bool = True,
     duty_cap: int = MAX_EXTRA_DUTIES,
     release_invalid_manual: bool = False,
+    exam_type: Optional[str] = None,
 ) -> dict:
     """Alias for generate_duties used by the explicit recalculate endpoint."""
     return generate_duties(
@@ -3040,6 +3087,7 @@ def recalculate_duties(
         preserve_manual=preserve_manual,
         duty_cap=duty_cap,
         release_invalid_manual=release_invalid_manual,
+        exam_type=exam_type,
     )
 
 

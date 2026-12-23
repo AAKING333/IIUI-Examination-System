@@ -93,6 +93,7 @@ export default function InvigilatorsPage({
   const [duties, setDuties] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isRecalculating, setIsRecalculating] = useState(false);
+  const [recalcExamType, setRecalcExamType] = useState('theory');
 
   // Unified Export Reports dropdown state
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -215,6 +216,30 @@ export default function InvigilatorsPage({
     onIssuesSummaryChange?.({ total: rosterIssues.length, errors: errCnt });
   }, [rosterIssues, stats.error_count, onIssuesSummaryChange]);
 
+  // Recalculate duties handler
+  const handleRecalculate = async (targetSlotId = '') => {
+    setIsRecalculating(true);
+    try {
+      const payload = {
+        slot_ids: targetSlotId ? [targetSlotId] : [],
+        preserve_manual: preserveManual,
+        duty_cap: extraDutyCap,
+      };
+      if (!targetSlotId) payload.exam_type = recalcExamType;
+      const result = await examOpsService.recalculateDuties(payload);
+      await loadRoster();
+      const parts = [`${result.generated_count || 0} duties scheduled`];
+      if (result.preserved_manual_count) {
+        parts.push(`${result.preserved_manual_count} manual overrides preserved`);
+      }
+      showBanner?.(`Roster updated: ${parts.join(', ')}.`, 'success');
+    } catch (err) {
+      showBanner?.(`Recalculation error: ${err.message}`, 'danger');
+    } finally {
+      setIsRecalculating(false);
+    }
+  };
+
   // ECR shift swap & override handlers
   const handleSwapEcrShifts = async (examDate) => {
     setIsUpdatingEcrShift(examDate);
@@ -259,8 +284,13 @@ export default function InvigilatorsPage({
         instructor: instructorName,
         role: newRole,
       });
-      showBanner?.(`Updated role for ${instructorName} to '${newRole}'. Please recalculate duties to apply rotation.`, 'success');
       await loadRoster();
+      if (isDatesheetPublished) {
+        await handleRecalculate();
+        showBanner?.(`Updated role for ${instructorName} to '${newRole}' and recalculated duties.`, 'success');
+      } else {
+        showBanner?.(`Updated role for ${instructorName} to '${newRole}'. Publish the datesheet before recalculating duties.`, 'success');
+      }
     } catch (err) {
       showBanner?.(`Failed to update teacher role: ${err.message}`, 'danger');
     } finally {
@@ -358,28 +388,6 @@ export default function InvigilatorsPage({
       showBanner?.(`Failed to remove unavailability: ${err.message}`, 'danger');
     } finally {
       setRemovingUnavailableId('');
-    }
-  };
-
-  // Recalculate duties handler
-  const handleRecalculate = async (targetSlotId = '') => {
-    setIsRecalculating(true);
-    try {
-      const result = await examOpsService.recalculateDuties({
-        slot_ids: targetSlotId ? [targetSlotId] : [],
-        preserve_manual: preserveManual,
-        duty_cap: extraDutyCap,
-      });
-      await loadRoster();
-      const parts = [`${result.generated_count || 0} duties scheduled`];
-      if (result.preserved_manual_count) {
-        parts.push(`${result.preserved_manual_count} manual overrides preserved`);
-      }
-      showBanner?.(`Roster updated: ${parts.join(', ')}.`, 'success');
-    } catch (err) {
-      showBanner?.(`Recalculation error: ${err.message}`, 'danger');
-    } finally {
-      setIsRecalculating(false);
     }
   };
 
@@ -601,17 +609,25 @@ export default function InvigilatorsPage({
         });
         setPolicyRows(await refreshPolicyRows());
         await loadRoster();
-        showBanner?.(
-          `Saved policy for ${row.instructor}. Recalculate the roster to redesign duties.`,
-          'success'
-        );
+        if (isDatesheetPublished) {
+          await handleRecalculate();
+          showBanner?.(
+            `Saved policy for ${row.instructor} and recalculated duties.`,
+            'success'
+          );
+        } else {
+          showBanner?.(
+            `Saved policy for ${row.instructor}. Publish the datesheet before recalculating duties.`,
+            'success'
+          );
+        }
       } catch (err) {
         showBanner?.(`Could not save policy: ${err.message}`, 'danger');
       } finally {
         setSavingPolicy('');
       }
     },
-    [refreshPolicyRows, loadRoster, showBanner]
+    [refreshPolicyRows, loadRoster, showBanner, isDatesheetPublished, handleRecalculate]
   );
 
   const handleAddFaculty = useCallback(
@@ -1131,6 +1147,30 @@ export default function InvigilatorsPage({
           >
             + Assign Duty
           </button>
+
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              color: 'var(--itms-text-secondary)',
+              whiteSpace: 'nowrap',
+            }}
+            title="Choose whether to recalculate Theory or Lab exam duties"
+          >
+            Exam Type
+            <select
+              className="form-control"
+              style={{ width: 'auto', fontWeight: 600, fontSize: '0.78rem', padding: '5px 8px' }}
+              value={recalcExamType}
+              onChange={(e) => setRecalcExamType(e.target.value)}
+            >
+              <option value="theory">Theory</option>
+              <option value="lab">Lab</option>
+            </select>
+          </label>
 
           <label
             style={{

@@ -125,6 +125,7 @@ function getCourseColor(code, roomCourses = []) {
 export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [] }, courses = [], students = [], rooms = [], planGenerating = false }) {
   const [selectedSlotId, setSelectedSlotId] = useState('');
   const [selectedDate, setSelectedDate] = useState('');
+  const [examType, setExamType] = useState('theory');
   const [plan, setPlan] = useState(null);
   const [duties, setDuties] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -175,9 +176,17 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
   const [dismissedAlerts, setDismissedAlerts] = useState({});
   const notificationRef = useRef(null);
 
+  const typedSlots = useMemo(() => {
+    const activeIds = new Set(
+      ((datesheet && datesheet.datesheet) || []).map((d) => d.slot_id).filter(Boolean)
+    );
+    const baseSlots = activeIds.size > 0 ? slots.filter((s) => activeIds.has(s.id)) : slots;
+    return baseSlots.filter((s) => (s.slot_type === 'lab') === (examType === 'lab'));
+  }, [slots, datesheet, examType]);
+
   const distinctDates = useMemo(() => {
-    return Array.from(new Set(slots.map((s) => s.date))).filter(Boolean);
-  }, [slots]);
+    return Array.from(new Set(typedSlots.map((s) => s.date))).filter(Boolean);
+  }, [typedSlots]);
 
   const courseMap = useMemo(() => {
     const map = {};
@@ -194,25 +203,30 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
 
   // Set default slot & date if none selected
   useEffect(() => {
-    if (slots.length > 0) {
-      if (!selectedSlotId || !slots.some((s) => s.id === selectedSlotId)) {
-        setSelectedSlotId(slots[0].id);
-        setSelectedDate(slots[0].date);
+    if (typedSlots.length > 0) {
+      if (!selectedSlotId || !typedSlots.some((s) => s.id === selectedSlotId)) {
+        setSelectedSlotId(typedSlots[0].id);
+        setSelectedDate(typedSlots[0].date);
       } else if (!selectedDate) {
-        const found = slots.find((s) => s.id === selectedSlotId);
+        const found = typedSlots.find((s) => s.id === selectedSlotId);
         if (found) setSelectedDate(found.date);
       }
+    } else {
+      setSelectedSlotId('');
+      setSelectedDate('');
+      setPlan(null);
     }
-  }, [slots, selectedSlotId, selectedDate]);
+  }, [typedSlots, selectedSlotId, selectedDate]);
 
   const availableSlotsForDate = useMemo(() => {
-    if (!selectedDate) return slots;
-    return slots.filter((s) => s.date === selectedDate);
-  }, [slots, selectedDate]);
+    if (!selectedDate) return typedSlots;
+    const forDate = typedSlots.filter((s) => s.date === selectedDate);
+    return forDate.length > 0 ? forDate : typedSlots;
+  }, [typedSlots, selectedDate]);
 
   const currentSlot = useMemo(() => {
-    return slots.find((s) => s.id === selectedSlotId);
-  }, [slots, selectedSlotId]);
+    return typedSlots.find((s) => s.id === selectedSlotId);
+  }, [typedSlots, selectedSlotId]);
 
   const activeRooms = useMemo(() => {
     if (!plan || !plan.rooms) return [];
@@ -538,14 +552,17 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
       const cols = room.seating_sheet.columns || [];
       if (!cols.length) return;
       const maxRowsNow = Math.max(room.rows || 0, ...cols.map((c) => (c.roll_nos || []).length), 0);
-      const totalUsable = Number(room.total_usable_seats || (room.capacity + (room.reserve_capacity || 0)));
-      let seatedNow = cols.reduce((acc, c) => acc + (c.roll_nos || []).filter((x) => String(x || '').trim()).length, 0);
+      const hasBuffer = Boolean(room.has_buffer_row || (Number(room.capacity || 0) >= 50 && Number(room.reserve_capacity || 0) > 0));
 
-      // Fill existing empty cells first
+      // Fill existing empty cells only — never add rows to a room.
       for (let r = 0; r < maxRowsNow && studentIdx < sourceStudents.length; r++) {
         for (let c = 0; c < cols.length && studentIdx < sourceStudents.length; c++) {
           const col = cols[c];
           while ((col.roll_nos || []).length <= r) col.roll_nos.push('');
+          if (hasBuffer) {
+            const colHeight = Number(room.column_heights?.[c] ?? room.rows ?? 0);
+            if (colHeight > 0 && r === colHeight - 1) continue;
+          }
           if (!String(col.roll_nos[r] || '').trim()) {
             const st = sourceStudents[studentIdx++];
             col.roll_nos[r] = st.roll;
@@ -555,29 +572,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
               col.instructor = st.instructor;
               col.paper_header = st.paper_header;
             }
-            seatedNow += 1;
           }
-        }
-      }
-
-      // Expand rows into reserve capacity if needed
-      while (studentIdx < sourceStudents.length && seatedNow < totalUsable) {
-        const newRowIdx = Math.max(room.rows || 0, ...cols.map((c) => (c.roll_nos || []).length), 0);
-        room.rows = newRowIdx + 1;
-        room.capacity = Number(room.capacity || 0) + cols.length;
-        room.usable_capacity = Number(room.usable_capacity || 0) + cols.length;
-        for (let c = 0; c < cols.length && studentIdx < sourceStudents.length && seatedNow < totalUsable; c++) {
-          const col = cols[c];
-          while ((col.roll_nos || []).length <= newRowIdx) col.roll_nos.push('');
-          const st = sourceStudents[studentIdx++];
-          col.roll_nos[newRowIdx] = st.roll;
-          if (!col.paper || col.paper === '—' || String(col.paper).includes('Vacant')) {
-            col.paper = st.paper;
-            col.course_code = st.course_code;
-            col.instructor = st.instructor;
-            col.paper_header = st.paper_header;
-          }
-          seatedNow += 1;
         }
       }
 
@@ -641,7 +636,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     setSelectedSeat(null);
     setHasChanges(false);
     setSelectedDate(newDate);
-    const slotsForDate = slots.filter((s) => s.date === newDate);
+    const slotsForDate = typedSlots.filter((s) => s.date === newDate);
     if (slotsForDate.length > 0) {
       setSelectedSlotId(slotsForDate[0].id);
     }
@@ -658,7 +653,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     setSelectedSeat(null);
     setHasChanges(false);
     setSelectedSlotId(newSlotId);
-    const found = slots.find((s) => s.id === newSlotId);
+    const found = typedSlots.find((s) => s.id === newSlotId);
     if (found && found.date !== selectedDate) {
       setSelectedDate(found.date);
     }
@@ -725,7 +720,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
     if (!selectedSlotId) return;
     setIsLoading(true);
     try {
-      const data = await seatingService.regeneratePlan(selectedSlotId);
+      const data = await seatingService.regeneratePlan(selectedSlotId, examType);
       setPlan(orderRoomsCoursesFirst(data));
       setSelectedSeat(null);
       setHasChanges(false);
@@ -1968,18 +1963,37 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
           </div>
         </div>
 
-        {/* Second Row: All filters and action buttons in ONE single row */}
+        {/* Second Row: All filters and action buttons bounded inside the screen */}
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            flexWrap: 'nowrap',
-            gap: '1rem',
+            flexWrap: 'wrap',
+            gap: '0.75rem 1rem',
+            width: '100%',
+            maxWidth: '100%',
+            minWidth: 0,
           }}
         >
-          {/* Left filters: Date and Time */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexShrink: 0 }}>
+          {/* Left filters: Exam Type, Date and Time */}
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem 1rem', flex: '1 1 560px', minWidth: 0 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', maxWidth: '100%' }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--itms-text-muted)', whiteSpace: 'nowrap' }}>Exam Type:</span>
+              <select
+                className="form-control"
+                style={{ width: 'auto', fontWeight: 600, fontSize: '0.84rem', padding: '6px 10px' }}
+                value={examType}
+                onChange={(e) => {
+                  setExamType(e.target.value);
+                  setPlan(null);
+                }}
+                title="Choose theory or lab exam seating"
+              >
+                <option value="theory">Theory</option>
+                <option value="lab">Lab</option>
+              </select>
+            </div>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
               <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--itms-text-muted)', whiteSpace: 'nowrap' }}>Exam Day &amp; Date:</span>
               <select
@@ -2006,6 +2020,9 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                 onChange={(e) => handleTimeChange(e.target.value)}
                 title="Select examination session slot"
               >
+                {availableSlotsForDate.length === 0 && (
+                  <option value="">No {examType} slots</option>
+                )}
                 {availableSlotsForDate.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.label ? `${s.label} · ${formatTimeRange12(s.start_time, s.end_time)}` : formatTimeRange12(s.start_time, s.end_time)}
@@ -2016,12 +2033,12 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
           </div>
 
           {/* Right actions: Recalculate, Export Excel, Print Seating Plans... */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '0.6rem', flex: '0 1 auto', maxWidth: '100%', minWidth: 0 }}>
             <button
               type="button"
               className="btn btn--outline"
               onClick={handleRegenerate}
-              disabled={isLoading || planGenerating || !selectedSlotId || isPrintingAll}
+              disabled={isLoading || planGenerating || !selectedSlotId || isPrintingAll || typedSlots.length === 0}
               title={planGenerating ? 'Examination plan is generating — seating will refresh when it completes' : 'Recalculate allocations for this slot'}
               style={{ whiteSpace: 'nowrap' }}
             >
@@ -2211,6 +2228,20 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
         <div className="alert-banner alert-banner--warning no-print">
           <div>
             <strong>Notice:</strong> {errorMsg}
+          </div>
+        </div>
+      )}
+
+      {plan?.low_fill_warnings?.length > 0 && !bulkPlans.length && (
+        <div className="alert-banner alert-banner--warning no-print">
+          <div>
+            <strong>Low-fill room warning:</strong>{' '}
+            {plan.low_fill_warnings.map((warning, idx) => (
+              <span key={warning.room_id || idx}>
+                {idx > 0 ? ' ' : ''}
+                {warning.message}
+              </span>
+            ))}
           </div>
         </div>
       )}

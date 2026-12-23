@@ -9,6 +9,7 @@ from app.services.seating_service import (
     resolve_seating_plan,
     save_custom_seating_plan as save_plan_service,
     regenerate_seating_plan as regenerate_plan_service,
+    apply_seating_rooms_to_datesheet as apply_rooms_service,
 )
 from app.state import datesheet_state
 
@@ -28,9 +29,20 @@ def save_custom_seating_plan(payload: dict):
 
 
 @router.post("/generate")
-def regenerate_seating_plan(slot_id: str = Query(..., description="ID of the time slot")):
+def regenerate_seating_plan(
+    slot_id: str = Query(..., description="ID of the time slot"),
+    exam_type: Optional[str] = Query(None, pattern="^(theory|lab)$", description="Exam type: theory or lab"),
+):
     """Clears custom seating overrides for the slot and recalculates algorithmic layout."""
-    return regenerate_plan_service(slot_id)
+    return regenerate_plan_service(slot_id, exam_type=exam_type)
+
+
+@router.post("/apply-rooms")
+def apply_rooms_to_datesheet(
+    slot_id: Optional[str] = Query(None, description="Apply rooms for this slot; omit to apply all slots"),
+):
+    """Writes generated seating-plan room numbers into the active datesheet."""
+    return apply_rooms_service(slot_id=slot_id)
 
 
 def _resolve_plans_for_export(slot_id: Optional[str], scope: str, date: Optional[str]):

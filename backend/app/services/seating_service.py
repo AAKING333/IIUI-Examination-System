@@ -13,6 +13,7 @@ from seating import (
     build_seating_plan,
     build_seating_sheet,
     check_adjacent_columns,
+    is_low_fill_room,
     room_column_heights,
 )
 from app.state import datesheet_state, seating_cache
@@ -31,11 +32,62 @@ def _strip_section_suffix(paper_raw: str) -> str:
     return re.sub(r"\s*\(Sec\s+[^)]+\)$", "", cleaned).strip()
 
 
+def _compute_allocated_rooms(plan: dict, s_entries: list) -> dict:
+    """Maps datesheet entry ids to the rooms used by a seating plan."""
+    allocated_by_entry = defaultdict(list)
+    for r in plan.get("rooms", []):
+        if r.get("seated", 0) <= 0:
+            continue
+        r_name = r.get("room_name") or r.get("name") or str(r.get("room_id"))
+        col_papers = [_strip_section_suffix(p) for p in (r.get("column_papers") or []) if p]
+        col_teachers = [t for t in (r.get("column_teachers") or []) if t]
+
+        seated_rolls_by_course = defaultdict(set)
+        for row in r.get("grid", []):
+            for seat in row:
+                if seat and seat.get("roll_no") and seat.get("course_code"):
+                    code_clean = _strip_section_suffix(seat["course_code"])
+                    seated_rolls_by_course[code_clean].add(seat["roll_no"])
+
+        sheet = r.get("seating_sheet")
+        if sheet and sheet.get("columns"):
+            for col in sheet["columns"]:
+                paper_raw = col.get("paper") or ""
+                cell_papers = col.get("cell_papers") or []
+                for r_idx, roll in enumerate(col.get("roll_nos", [])):
+                    r_str = str(roll or "").strip()
+                    if not r_str or r_str.lower() == "buffer":
+                        continue
+                    cell_p = (cell_papers[r_idx] if r_idx < len(cell_papers) and cell_papers[r_idx] else paper_raw).strip()
+                    code_clean = _strip_section_suffix(cell_p)
+                    seated_rolls_by_course[code_clean].add(r_str)
+
+        for e in s_entries:
+            # Theory courses normally use halls but may overflow into labs; lab courses
+            # may also sit in vacant alternating columns of already-open halls.
+            e_code = e.get("course_code", "")
+            e_inst = e.get("instructor", "")
+            c = store.get_course(e_code)
+            e_rolls = set(c.get("student_roll_numbers", [])) if c else set()
+
+            matched = False
+            course_seated_rolls = seated_rolls_by_course.get(e_code, set())
+            if e_rolls and course_seated_rolls and (e_rolls & course_seated_rolls):
+                matched = True
+            elif e_code in col_papers or bool(course_seated_rolls):
+                if not e_inst or e_inst in col_teachers or len(col_teachers) == 0:
+                    matched = True
+
+            if matched and r_name not in allocated_by_entry[id(e)]:
+                allocated_by_entry[id(e)].append(r_name)
+    return allocated_by_entry
+
+
 def sync_datesheet_rooms(state: dict) -> None:
     """Enriches datesheet entries in real-time from active seating plan allocations."""
     if not state or not state.get("datesheet"):
         return
-    if state.get("rooms_locked"):
+    if state.get("rooms_locked") and not state.get("rooms_from_seating"):
         return
     entries = state["datesheet"]
     slot_entries = defaultdict(list)
@@ -49,61 +101,59 @@ def sync_datesheet_rooms(state: dict) -> None:
             plan = resolve_seating_plan(sid)
         except Exception:
             continue
-        allocated_by_entry = defaultdict(list)
-        for r in plan.get("rooms", []):
-            if r.get("seated", 0) <= 0:
-                continue
-            r_name = r.get("room_name") or r.get("name") or str(r.get("room_id"))
-            r_source = store.get_room(r.get("room_id")) or {}
-            is_lab_room = r_source.get("room_type") == "lab" or "lab" in r_name.lower()
-            col_papers = [_strip_section_suffix(p) for p in (r.get("column_papers") or []) if p]
-            col_teachers = [t for t in (r.get("column_teachers") or []) if t]
-
-            seated_rolls_by_course = defaultdict(set)
-            for row in r.get("grid", []):
-                for seat in row:
-                    if seat and seat.get("roll_no") and seat.get("course_code"):
-                        code_clean = _strip_section_suffix(seat["course_code"])
-                        seated_rolls_by_course[code_clean].add(seat["roll_no"])
-
-            sheet = r.get("seating_sheet")
-            if sheet and sheet.get("columns"):
-                for col in sheet["columns"]:
-                    paper_raw = col.get("paper") or ""
-                    cell_papers = col.get("cell_papers") or []
-                    for r_idx, roll in enumerate(col.get("roll_nos", [])):
-                        r_str = str(roll or "").strip()
-                        if not r_str or r_str.lower() == "buffer":
-                            continue
-                        cell_p = (cell_papers[r_idx] if r_idx < len(cell_papers) and cell_papers[r_idx] else paper_raw).strip()
-                        code_clean = _strip_section_suffix(cell_p)
-                        seated_rolls_by_course[code_clean].add(r_str)
-
-            for e in s_entries:
-                e_is_lab = bool(e.get("is_lab"))
-                # Written papers use halls (never labs); lab courses primarily use labs
-                # but may also sit in vacant alternating columns of already-open halls.
-                if not e_is_lab and is_lab_room:
-                    continue
-
-                e_code = e.get("course_code", "")
-                e_inst = e.get("instructor", "")
-                c = store.get_course(e_code)
-                e_rolls = set(c.get("student_roll_numbers", [])) if c else set()
-
-                matched = False
-                course_seated_rolls = seated_rolls_by_course.get(e_code, set())
-                if e_rolls and course_seated_rolls and (e_rolls & course_seated_rolls):
-                    matched = True
-                elif e_code in col_papers or bool(course_seated_rolls):
-                    if not e_inst or e_inst in col_teachers or len(col_teachers) == 0:
-                        matched = True
-
-                if matched and r_name not in allocated_by_entry[id(e)]:
-                    allocated_by_entry[id(e)].append(r_name)
-
+        allocated_by_entry = _compute_allocated_rooms(plan, s_entries)
         for e in s_entries:
             e["allocated_rooms"] = allocated_by_entry.get(id(e), [])
+
+
+def apply_seating_rooms_to_datesheet(slot_id: str | None = None) -> dict:
+    """Explicitly writes generated seating-plan room numbers into the active datesheet."""
+    if not datesheet_state.get("datesheet"):
+        raise HTTPException(status_code=400, detail="No active datesheet is available.")
+    slot_entries = defaultdict(list)
+    for e in datesheet_state["datesheet"]:
+        sid = e.get("slot_id")
+        if sid:
+            slot_entries[sid].append(e)
+    if slot_id:
+        if slot_id not in slot_entries:
+            raise HTTPException(status_code=404, detail=f"No datesheet entries found for slot '{slot_id}'.")
+        target_ids = [slot_id]
+    else:
+        target_ids = list(slot_entries.keys())
+
+    applied_slots = []
+    updated_entries = 0
+    for sid in target_ids:
+        s_entries = slot_entries[sid]
+        try:
+            plan = resolve_seating_plan(sid)
+        except HTTPException:
+            if slot_id:
+                raise
+            continue
+        allocated_by_entry = _compute_allocated_rooms(plan, s_entries)
+        for e in s_entries:
+            new_rooms = list(allocated_by_entry.get(id(e), []))
+            if list(e.get("allocated_rooms") or []) != new_rooms:
+                e["allocated_rooms"] = new_rooms
+                updated_entries += 1
+        applied_slots.append(sid)
+
+    if not applied_slots:
+        raise HTTPException(status_code=400, detail="No seating plans are available to write into the datesheet.")
+    datesheet_state["rooms_from_seating"] = True
+    database.publish_datesheet(datesheet_state, datetime.datetime.now().isoformat())
+    if slot_id:
+        message = "Room numbers written to the datesheet for the selected slot."
+    else:
+        message = f"Room numbers written to the datesheet for {len(applied_slots)} slot(s)."
+    return {
+        "status": "success",
+        "message": message,
+        "updated_entries": updated_entries,
+        "slot_ids": applied_slots,
+    }
 
 
 def _mark_repeater_seats(plan: dict) -> None:
@@ -150,6 +200,23 @@ def _attach_invigilators(plan: dict, slot_id: str) -> dict:
     if plan.get("rooms"):
         plan["rooms"] = _sort_rooms_courses_first(plan["rooms"])
     _mark_repeater_seats(plan)
+    low_fill_warnings = []
+    for room in plan.get("rooms", []) or []:
+        usable = room.get("usable_capacity") or room.get("total_usable_seats") or room.get("capacity") or 0
+        if is_low_fill_room(room.get("seated", 0), usable):
+            room_name = room.get("room_name") or room.get("name") or room.get("room_id")
+            message = (
+                f"{room_name} has only {room.get('seated', 0)} student(s) and could not be "
+                "consolidated into other rooms without breaking seating rules."
+            )
+            room["low_fill_alert"] = message
+            low_fill_warnings.append({
+                "room_id": room.get("room_id"),
+                "room_name": room_name,
+                "seated": room.get("seated", 0),
+                "message": message,
+            })
+    plan["low_fill_warnings"] = low_fill_warnings
     duties = database.get_invigilation_duties(slot_id=slot_id)
     by_room = defaultdict(list)
     for duty in duties:
@@ -220,6 +287,30 @@ def _paper_teacher(entry: dict, code: str) -> str:
     return store.get_instructor_for_paper(
         entry.get("program", ""), entry.get("batch", ""), sections[0] if sections else "", code,
     )
+
+
+def _is_imported_entry(entry: dict) -> bool:
+    return entry.get("display_code") is not None or entry.get("display_batches") is not None
+
+
+def _has_valid_fixed_rooms(entries: list) -> bool:
+    rooms_by_name = {str(r.get("name", "")).strip().lower() for r in store.get_rooms()}
+    for entry in entries:
+        names = [str(name).strip().lower() for name in (entry.get("allocated_rooms") or []) if str(name).strip()]
+        if not names or not any(name in rooms_by_name for name in names):
+            return False
+    return True
+
+
+def _imported_entry_teacher_rolls(entry: dict, code: str, teacher: str, rolls: list) -> list:
+    grouped = defaultdict(list)
+    for roll in rolls:
+        student = store.student_by_roll.get(roll)
+        assigned = store.get_instructor_for_student_course(student, code).strip() if student else ""
+        if not assigned or assigned.lower() in ("unassigned", "none", "tbd", "n/a"):
+            assigned = teacher
+        grouped[assigned].append(roll)
+    return list(grouped.items())
 
 
 def _max_flow_item_room(items, rooms):
@@ -676,7 +767,7 @@ def resolve_seating_plan(slot_id: str):
             detail="No courses scheduled in this slot yet. Generate the datesheet first.",
         )
 
-    if datesheet_state.get("rooms_locked"):
+    if datesheet_state.get("rooms_locked") and not datesheet_state.get("rooms_from_seating") and _has_valid_fixed_rooms(entries):
         plan = _resolve_fixed_room_plan(slot_id, slot, entries)
         seating_cache[slot_id] = plan
         return plan
@@ -689,12 +780,19 @@ def resolve_seating_plan(slot_id: str):
         course = copy.deepcopy(course)
         if e.get("program") and e.get("batch") and e.get("section"):
             teacher = _paper_teacher(e, e["course_code"])
-            group_rolls = [
-                roll for roll in course.get("student_roll_numbers", [])
-                if _roll_belongs_to_entry(roll, e["course_code"], e)
-                and store.get_attendance_percent(roll, e["course_code"]) >= 75
-                and teacher == e.get("instructor")
-            ]
+            if _is_imported_entry(e) and e.get("student_rolls"):
+                group_rolls = [
+                    str(roll).strip() for roll in e.get("student_rolls", [])
+                    if str(roll).strip()
+                    and store.get_attendance_percent(str(roll).strip(), e["course_code"]) >= 75
+                ]
+            else:
+                group_rolls = [
+                    roll for roll in course.get("student_roll_numbers", [])
+                    if _roll_belongs_to_entry(roll, e["course_code"], e)
+                    and store.get_attendance_percent(roll, e["course_code"]) >= 75
+                    and teacher == e.get("instructor")
+                ]
             group_rolls.sort(key=lambda r: (0 if enrolment_type(r, e["course_code"]) == "regular" else 1, r))
             course["student_roll_numbers"] = group_rolls
             course["regular_roll_numbers"] = [
@@ -724,19 +822,31 @@ def resolve_seating_plan(slot_id: str):
         entry_rolls = []
         for e in e_list:
             teacher = _paper_teacher(e, code)
-            group_rolls = [
-                roll for roll in course.get("student_roll_numbers", [])
-                if _roll_belongs_to_entry(roll, code, e)
-                and store.get_attendance_percent(roll, code) >= 75
-                and teacher == e.get("instructor")
-            ]
+            if _is_imported_entry(e) and e.get("student_rolls"):
+                group_rolls = [
+                    str(roll).strip() for roll in e.get("student_rolls", [])
+                    if str(roll).strip()
+                    and store.get_attendance_percent(str(roll).strip(), code) >= 75
+                ]
+            else:
+                group_rolls = [
+                    roll for roll in course.get("student_roll_numbers", [])
+                    if _roll_belongs_to_entry(roll, code, e)
+                    and store.get_attendance_percent(roll, code) >= 75
+                    and teacher == e.get("instructor")
+                ]
             group_rolls.sort(key=lambda r: (0 if enrolment_type(r, code) == "regular" else 1, r))
-            inst = e.get("instructor") or course.get("instructor", "")
-            teacher_rolls[inst].extend(group_rolls)
             sec = e.get("section") or ""
             prog = e.get("program") or ""
-            if group_rolls:
-                entry_rolls.append((prog, sec, inst, group_rolls))
+            inst = e.get("instructor") or course.get("instructor", "")
+            teacher_groups = (
+                _imported_entry_teacher_rolls(e, code, inst, group_rolls)
+                if _is_imported_entry(e) and group_rolls
+                else [(inst, group_rolls)] if group_rolls else []
+            )
+            for grouped_teacher, rolls in teacher_groups:
+                teacher_rolls[grouped_teacher].extend(rolls)
+                entry_rolls.append((prog, sec, grouped_teacher, rolls))
 
         for t_idx, (inst, _) in enumerate(teacher_rolls.items(), start=1):
             inst_entries = [e for e in entry_rolls if e[2] == inst]
@@ -777,7 +887,7 @@ def resolve_seating_plan(slot_id: str):
 
     # 1. Allocate written/theory papers into examination halls first
     if written_papers:
-        sp_written = build_seating_plan(written_papers, hall_rooms, store.student_by_roll)
+        sp_written = build_seating_plan(written_papers, hall_rooms + lab_rooms, store.student_by_roll)
         written_plan_rooms = sp_written.get("rooms", [])
         for r in written_plan_rooms:
             for row in r.get("grid", []):
@@ -1026,8 +1136,26 @@ def save_custom_seating_plan(payload: dict) -> dict:
     }
 
 
-def regenerate_seating_plan(slot_id: str) -> dict:
+def regenerate_seating_plan(slot_id: str, exam_type: str | None = None) -> dict:
     """Clears custom overrides for a slot and regenerates algorithmic plan."""
+    if exam_type in ("theory", "lab"):
+        slot_info = store.get_time_slot(slot_id) or {}
+        slot_type = str(slot_info.get("slot_type") or "").lower()
+        if slot_type == "lab":
+            actual_type = "lab"
+        elif slot_type in ("written", "theory"):
+            actual_type = "theory"
+        else:
+            entries = [e for e in datesheet_state.get("datesheet", []) if e.get("slot_id") == slot_id]
+            actual_type = "lab" if entries and all(e.get("is_lab") for e in entries) else "theory"
+        if actual_type != exam_type:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Slot {slot_id} is a {actual_type} exam, not {exam_type}. "
+                    f"Select {actual_type.capitalize()} to generate its seating plan."
+                ),
+            )
     database.delete_custom_seating_plan(slot_id)
     seating_cache.pop(slot_id, None)
     database.delete_invigilation_duties_for_slot(slot_id)

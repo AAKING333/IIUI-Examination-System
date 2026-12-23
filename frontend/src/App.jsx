@@ -104,6 +104,15 @@ export default function App() {
     loadInitialData();
   }, [loadInitialData]);
 
+  const refreshDatesheet = useCallback(async () => {
+    try {
+      const res = await fetch('/api/datesheet');
+      if (res.ok) setDatesheet(await res.json());
+    } catch {
+      // keep existing datesheet state if refresh fails
+    }
+  }, []);
+
   useEffect(() => {
     if (!isMobileNavOpen) return undefined;
     const handleKeyDown = (event) => {
@@ -472,6 +481,7 @@ export default function App() {
               datesheet={datesheet}
               onGenerate={handleGenerateDatesheet}
               onImportExcel={handleImportDatesheetExcel}
+              onDatesheetRefresh={refreshDatesheet}
               isGenerating={isGenerating || planState.running}
               coursesCount={courses.length}
               studentsCount={students.length}

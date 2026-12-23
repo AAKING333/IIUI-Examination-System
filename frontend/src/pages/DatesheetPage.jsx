@@ -2,11 +2,13 @@ import React, { useState, useMemo, useRef } from 'react';
 import { formatTimeRange12 } from '../utils/timeFormat.js';
 import { SearchIcon } from '../components/icons.jsx';
 import Modal from '../components/Modal.jsx';
+import { seatingService } from '../services/seatingService.js';
 
 export default function DatesheetPage({
   datesheet = { datesheet: [], unplaced: [] },
   onGenerate,
   onImportExcel = null,
+  onDatesheetRefresh = null,
   isGenerating,
   coursesCount = 0,
   studentsCount = 0,
@@ -23,7 +25,33 @@ export default function DatesheetPage({
   const [isImporting, setIsImporting] = useState(false);
   const [isScopeModalOpen, setIsScopeModalOpen] = useState(false);
   const [generateScope, setGenerateScope] = useState('both');
+  const [isApplyingRooms, setIsApplyingRooms] = useState(false);
+  const [applyRoomsMessage, setApplyRoomsMessage] = useState('');
+  const [applyRoomsError, setApplyRoomsError] = useState('');
   const fileInputRef = useRef(null);
+
+  const datesheetHasNoRooms = useMemo(() => {
+    return entries.length > 0 && entries.every(
+      (e) => !(Array.isArray(e.allocated_rooms) && e.allocated_rooms.filter(Boolean).length > 0)
+    );
+  }, [entries]);
+
+  const handleApplyRoomsToDatesheet = async () => {
+    setIsApplyingRooms(true);
+    setApplyRoomsError('');
+    setApplyRoomsMessage('');
+    try {
+      const result = await seatingService.applyRoomsToDatesheet();
+      if (typeof onDatesheetRefresh === 'function') {
+        await onDatesheetRefresh();
+      }
+      setApplyRoomsMessage(result.message || 'Room numbers written to the datesheet.');
+    } catch (err) {
+      setApplyRoomsError(err.message || 'Could not write room numbers to the datesheet.');
+    } finally {
+      setIsApplyingRooms(false);
+    }
+  };
 
   const openGenerateModal = () => {
     setGenerateScope('both');
@@ -442,6 +470,18 @@ export default function DatesheetPage({
             </>
           )}
 
+          {datesheetHasNoRooms && (
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={handleApplyRoomsToDatesheet}
+              disabled={isApplyingRooms || isGenerating || isImporting}
+              title="Write generated seating plan room numbers into this datesheet"
+            >
+              {isApplyingRooms ? 'Writing Rooms...' : 'Put Rooms in Datesheet'}
+            </button>
+          )}
+
           <a
             href="/api/datesheet/export.xlsx"
             className={`btn btn--secondary ${!entries.length ? 'disabled' : ''}`}
@@ -478,6 +518,18 @@ export default function DatesheetPage({
       </div>
 
       {/* Version Status Banner (hidden during print) */}
+      {applyRoomsMessage && (
+        <div className="alert-banner alert-banner--success no-print" style={{ marginBottom: '1rem' }}>
+          <strong>{applyRoomsMessage}</strong>
+        </div>
+      )}
+
+      {applyRoomsError && (
+        <div className="alert-banner alert-banner--warning no-print" style={{ marginBottom: '1rem' }}>
+          <strong>Notice:</strong> {applyRoomsError}
+        </div>
+      )}
+
       {datesheet.version && (
         <div
           className={`alert-banner ${datesheet.status === 'SUPERSEDED' ? 'alert-banner--danger' : 'alert-banner--success'} no-print`}

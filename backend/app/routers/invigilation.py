@@ -80,6 +80,7 @@ def generate_invigilation_duties(payload: DutyGenerationIn):
         preserve_manual=payload.preserve_manual,
         duty_cap=payload.duty_cap,
         release_invalid_manual=payload.release_invalid_manual,
+        exam_type=payload.exam_type,
     )
 
 
@@ -91,6 +92,7 @@ def recalculate_invigilation_duties(payload: DutyGenerationIn):
         preserve_manual=payload.preserve_manual,
         duty_cap=payload.duty_cap,
         release_invalid_manual=payload.release_invalid_manual,
+        exam_type=payload.exam_type,
     )
 
 
