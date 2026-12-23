@@ -71,6 +71,7 @@ export const examOpsService = {
   getWorkloadEcrXlsxUrl: () => '/api/invigilation/export/workload-ecr.xlsx',
   getFacultySchedulesPdfUrl: () => '/api/invigilation/export/faculty-schedules.pdf',
   getFacultySchedulesXlsxUrl: () => '/api/invigilation/export/faculty-schedules.xlsx',
+  getCombinedReportsXlsxUrl: () => '/api/invigilation/export/all-reports.xlsx',
 
   // UMC Reports
   getUMCReports: (params = {}) => {

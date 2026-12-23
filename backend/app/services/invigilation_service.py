@@ -39,6 +39,7 @@ import sqlite3
 import threading
 import uuid
 from collections import defaultdict
+from difflib import SequenceMatcher
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import HTTPException
@@ -243,6 +244,26 @@ def _faculty_cap(name: str, default: Optional[int] = None) -> int:
     return _faculty_base_cap(name)
 
 
+def _rank_total_cap(name: str) -> Optional[int]:
+    """Return a soft total-duty ceiling per academic rank.
+
+    Seniors carry a visibly lighter overall load than juniors:
+    Professor <= 2, Associate <= 6, Assistant <= 8, Lecturer <= 11.
+    The cap is only used when balancing auto-generated duties; overflow
+    handling still allows the roster to be staffed when the exam volume
+    genuinely exceeds these bands.
+    """
+    if _faculty_role(name) not in ("regular", "senior"):
+        return None
+    cat = _teacher_category(name)
+    return {
+        "professor": 2,
+        "associate": 6,
+        "assistant": 8,
+        "lecturer": 11,
+    }.get(cat)
+
+
 def _duty_load(
     name: str, duties: Iterable[dict], ignore_id: Optional[str] = None,
 ) -> Tuple[int, int]:
@@ -341,19 +362,102 @@ def _entries_for_slot(state: dict, slot_id: str) -> List[dict]:
     return [entry for entry in state.get("datesheet", []) if entry.get("slot_id") == slot_id]
 
 
+def _split_instructor_names(raw: Any) -> List[str]:
+    names = []
+    for part in re.split(r"[,|;/]", str(raw or "")):
+        name = part.strip()
+        if name and name.lower() not in ("unassigned", "tbd", "n/a", "none", "-", "—"):
+            names.append(name)
+    return names
+
+
+def _resolve_entry_teachers(entry: dict, registry: Optional[Dict[str, str]] = None) -> List[str]:
+    """Return canonical teacher names for a datesheet entry's instructor field.
+
+    Datesheet imports sometimes contain shortened names or spelling variants
+    (e.g. ``Mr. Muhammad Taufail`` vs ``Mr. Muhammad Tufail``); match those
+    against the course's assigned teachers and the faculty registry.
+    """
+    if registry is None:
+        registry, _ = _faculty_registry()
+    raw_parts = _split_instructor_names(entry.get("instructor"))
+    course_candidates: Optional[List[str]] = None
+    resolved: List[str] = []
+    seen = set()
+
+    def _add(name: str) -> None:
+        normalized = normalize_name(name)
+        if normalized and normalized not in seen:
+            seen.add(normalized)
+            resolved.append(name)
+
+    for raw in raw_parts:
+        normalized = normalize_name(raw)
+        if not normalized:
+            continue
+        canonical = registry.get(normalized)
+        if canonical:
+            _add(canonical)
+            continue
+        if course_candidates is None:
+            code = str(entry.get("course_code") or "").strip().upper()
+            course_candidates = []
+            for assignment in store.get_instructor_assignments():
+                if str(assignment.get("course_code") or "").strip().upper() != code:
+                    continue
+                assigned = str(assignment.get("instructor") or "").strip()
+                if not assigned:
+                    continue
+                assigned_norm = normalize_name(assigned)
+                canonical_assigned = registry.get(assigned_norm, assigned)
+                if canonical_assigned not in course_candidates:
+                    course_candidates.append(canonical_assigned)
+            if not course_candidates:
+                course_candidates = list(registry.values())
+        best_name = None
+        best_score = 0.0
+        second_score = 0.0
+        for candidate in course_candidates:
+            score = SequenceMatcher(None, normalized, normalize_name(candidate)).ratio()
+            if score > best_score:
+                second_score = best_score
+                best_score = score
+                best_name = candidate
+            elif score > second_score:
+                second_score = score
+        if best_name and best_score >= 0.72 and best_score > second_score + 0.05:
+            _add(best_name)
+        else:
+            _add(raw)
+
+    for name in entry.get("instructors") or []:
+        if normalize_name(name) in registry:
+            _add(registry[normalize_name(name)])
+        else:
+            _add(name)
+    return resolved
+
+
 def _is_own_subject(instructor: str, entries: Iterable[dict]) -> bool:
     normalized = normalize_name(instructor)
     if not normalized:
         return False
+    registry: Optional[Dict[str, str]] = None
     for entry in entries:
         raw_inst = entry.get("instructor", "")
         if raw_inst:
-            for part in re.split(r"[,|]", str(raw_inst)):
+            for part in _split_instructor_names(raw_inst):
                 if normalize_name(part) == normalized:
                     return True
         for inst in entry.get("instructors") or []:
             if normalize_name(inst) == normalized:
                 return True
+        if raw_inst:
+            if registry is None:
+                registry, _ = _faculty_registry()
+            for teacher in _resolve_entry_teachers(entry, registry):
+                if normalize_name(teacher) == normalized:
+                    return True
     return False
 
 
@@ -637,6 +741,42 @@ def _lab_invigilators_for_room(room: dict) -> List[str]:
     return allowed
 
 
+def _course_codes_from_text(value: Any) -> set:
+    codes = set()
+    for part in str(value or "").split("/"):
+        code = re.sub(r"\s*\(Sec\s+[^)]+\)$", "", part.strip(), flags=re.IGNORECASE)
+        if code:
+            codes.add(code.upper())
+    return codes
+
+
+def _entry_room_candidates(entry: dict, rooms: Iterable[dict]) -> List[dict]:
+    allocated = {
+        str(name).strip().lower()
+        for name in (entry.get("allocated_rooms") or [])
+        if str(name).strip()
+    }
+    entry_codes = _course_codes_from_text(entry.get("course_code"))
+    matches = []
+    for room in rooms:
+        room_name = str(room.get("room_name") or "").strip().lower()
+        if room_name and room_name in allocated:
+            matches.append(room)
+            continue
+        plan_room = room.get("plan_room") or {}
+        room_codes = set()
+        for paper in plan_room.get("column_papers") or []:
+            room_codes |= _course_codes_from_text(paper)
+        for column in (plan_room.get("seating_sheet") or {}).get("columns") or []:
+            room_codes |= _course_codes_from_text(column.get("paper"))
+            room_codes |= _course_codes_from_text(column.get("course_code"))
+            for paper in column.get("cell_papers") or []:
+                room_codes |= _course_codes_from_text(paper)
+        if entry_codes and (entry_codes & room_codes):
+            matches.append(room)
+    return matches
+
+
 def _own_subject_rooms(context: dict, instructor: str) -> List[dict]:
     """Return the active rooms that seat a paper taught by ``instructor``.
 
@@ -647,9 +787,20 @@ def _own_subject_rooms(context: dict, instructor: str) -> List[dict]:
     if not normalized:
         return []
     rooms = []
+    registry, _ = _faculty_registry()
+    own_entries = [
+        entry for entry in context.get("entries", [])
+        if any(
+            normalize_name(teacher) == normalized
+            for teacher in _resolve_entry_teachers(entry, registry)
+        )
+    ]
     for room in context.get("rooms", []):
         teachers = room.get("room_teachers") or []
         if any(normalize_name(teacher) == normalized for teacher in teachers):
+            rooms.append(room)
+            continue
+        if any(room in _entry_room_candidates(entry, [room]) for entry in own_entries):
             rooms.append(room)
     return rooms
 
@@ -673,8 +824,7 @@ def _own_subject_room_loads(room: dict) -> Dict[str, Tuple[str, int]]:
                 if not roll or not str(roll).strip() or str(roll).strip().lower() == "buffer":
                     continue
                 t_raw = cell_teachers[idx] if idx < len(cell_teachers) and cell_teachers[idx] else column.get("instructor") or ""
-                for part in str(t_raw).split("/"):
-                    teacher = part.strip()
+                for teacher in _split_instructor_names(t_raw):
                     normalized = normalize_name(teacher)
                     if not normalized:
                         continue
@@ -687,8 +837,7 @@ def _own_subject_room_loads(room: dict) -> Dict[str, Tuple[str, int]]:
             )
             if seated <= 0:
                 continue
-            for part in str(column.get("instructor") or "").split("/"):
-                teacher = part.strip()
+            for teacher in _split_instructor_names(column.get("instructor")):
                 normalized = normalize_name(teacher)
                 if not normalized:
                     continue
@@ -705,23 +854,93 @@ def _own_subject_room_loads(room: dict) -> Dict[str, Tuple[str, int]]:
 def _own_subject_hall_plan(context: dict) -> Dict[str, Tuple[str, str, int]]:
     """Map normalized teacher -> (room_id, canonical name, student count).
 
-    Each own-paper teacher is aimed at the hall holding the largest share
-    of their students; ties prefer the bigger room so the largest cohorts
-    are watched by their own course teachers (rooms 26/18 first).
+    Every teacher listed on a scheduled paper gets one own-subject room,
+    including co-teachers who do not appear in the per-student seating
+    teacher column.  Teachers are first aimed at the room holding the largest
+    share of their students; remaining co-teachers are spread across the
+    paper's other rooms that still have invigilator capacity.
     """
-    plan: Dict[str, Tuple[str, str, int, int]] = {}
-    for room in context.get("rooms", []):
-        if room.get("is_lab"):
-            continue
-        room_seated = (room.get("plan_room") or {}).get("seated", 0) or 0
+    rooms = [room for room in context.get("rooms", []) if not room.get("is_lab")]
+    if not rooms:
+        return {}
+    room_by_id = {room["room_id"]: room for room in rooms}
+    loads_by_teacher: Dict[str, Dict[str, Tuple[str, int]]] = defaultdict(dict)
+    for room in rooms:
         for normalized, (teacher, count) in _own_subject_room_loads(room).items():
-            current = plan.get(normalized)
-            if current is None or (count, room_seated) > (current[2], current[3]):
-                plan[normalized] = (room["room_id"], teacher, count, room_seated)
-    return {
-        normalized: (room_id, teacher, count)
-        for normalized, (room_id, teacher, count, _seated) in plan.items()
-    }
+            existing = loads_by_teacher[normalized].get(room["room_id"])
+            if existing:
+                loads_by_teacher[normalized][room["room_id"]] = (
+                    existing[0], existing[1] + count,
+                )
+            else:
+                loads_by_teacher[normalized][room["room_id"]] = (teacher, count)
+
+    registry, _ = _faculty_registry()
+    paper_teachers: Dict[str, Tuple[str, List[dict]]] = {}
+    for entry in context.get("entries", []):
+        for teacher in _resolve_entry_teachers(entry, registry):
+            normalized = normalize_name(teacher)
+            if not normalized:
+                continue
+            existing = paper_teachers.get(normalized)
+            if existing:
+                existing[1].append(entry)
+            else:
+                paper_teachers[normalized] = (teacher, [entry])
+
+    assigned_room_count: Dict[str, int] = defaultdict(int)
+    plan: Dict[str, Tuple[str, str, int]] = {}
+
+    def _max_load(normalized: str) -> int:
+        return max((count for _teacher, count in loads_by_teacher.get(normalized, {}).values()), default=0)
+
+    ordered = sorted(set(loads_by_teacher) | set(paper_teachers), key=lambda n: (-_max_load(n), n))
+    for normalized in ordered:
+        paper_info = paper_teachers.get(normalized)
+        load_rooms = loads_by_teacher.get(normalized, {})
+        if paper_info:
+            canonical = paper_info[0]
+        elif load_rooms:
+            canonical = next(iter(load_rooms.values()))[0]
+        else:
+            continue
+
+        candidate_ids: List[str] = []
+        if paper_info:
+            for entry in paper_info[1]:
+                for room in _entry_room_candidates(entry, rooms):
+                    if room["room_id"] not in candidate_ids:
+                        candidate_ids.append(room["room_id"])
+        for room_id in load_rooms:
+            if room_id not in candidate_ids:
+                candidate_ids.append(room_id)
+        if not candidate_ids:
+            continue
+
+        available = [
+            room_id for room_id in candidate_ids
+            if assigned_room_count[room_id] < max(1, room_by_id[room_id]["required"])
+        ]
+        pool = available or candidate_ids
+
+        def _room_score(room_id: str) -> tuple:
+            room = room_by_id[room_id]
+            load_count = load_rooms.get(room_id, (canonical, 0))[1]
+            required = max(1, room["required"])
+            seated = (room.get("plan_room") or {}).get("seated", 0) or 0
+            return (
+                0 if load_count > 0 else 1,
+                -load_count,
+                assigned_room_count[room_id] / required,
+                -seated,
+                room.get("room_name", ""),
+            )
+
+        target_room_id = min(pool, key=_room_score)
+        assigned_room_count[target_room_id] += 1
+        student_count = load_rooms.get(target_room_id, (canonical, 0))[1]
+        plan[normalized] = (target_room_id, canonical, student_count)
+    return plan
 
 
 def _ecr_relief_room(context: dict, slot_duties: Iterable[dict]) -> Optional[dict]:
@@ -988,10 +1207,9 @@ def _tier_rank(name: str, current_count: int, effective_cap: int) -> int:
     5. Assistant Professors filled up to 4 duties.
     6. Associate Professors filled up to 2 duties.
     Overflow (all quotas reached):
-    100+: Lecturers first (+1 each, then +2, etc.)
-    200+: Assistant Professors (+1 each, etc.)
-    300+: Associate Professors (+1 each, etc.)
-    400+: Professors (+1 each, etc.)
+    Round-wise across all eligible teaching faculty, junior-first within each round:
+    Lecturers, then Assistant Professors, then Associate Professors, then Professors
+    each receive one extra duty before anyone receives a second overflow duty.
     """
     role = _faculty_role(name)
     if role in ("visiting", "chairman", "no_duty", "ecr", "ecm"):
@@ -1012,17 +1230,9 @@ def _tier_rank(name: str, current_count: int, effective_cap: int) -> int:
         if cat == "assistant" and current_count < 4:
             return 5
         return 6
-    else:
-        diff = max(0, current_count - effective_cap)
-        if cat == "lecturer":
-            return 100 + diff
-        if cat == "assistant":
-            return 200 + diff
-        if cat == "associate":
-            return 300 + diff
-        if cat == "professor":
-            return 400 + diff
-        return 500 + diff
+    over_rank = {"lecturer": 0, "assistant": 1, "associate": 2, "professor": 3}
+    diff = max(0, current_count - effective_cap)
+    return 100 + diff * 10 + over_rank.get(cat, 4)
 
 
 def _precompute_expected_own_duties(target_slots: List[dict], contexts: Dict[str, dict]) -> Dict[str, int]:
@@ -1100,10 +1310,19 @@ def _candidate_sort_key(
     # Prioritizes teachers whose overall total duties is lower to balance total workload evenly.
     own_count = (expected_own_duties or {}).get(normalized, 0)
     total_duties = own_count + current_count
+    total_cap = _rank_total_cap(name)
+    if total_cap is None or expected_own_duties is None:
+        total_excess = 0
+    else:
+        # A candidate already at the cap would exceed it with one more duty.
+        total_excess = max(0, total_duties - total_cap + 1)
+    total_over_cap = 1 if total_excess > 0 else 0
 
     return (
         role_rank,
         daily_over_cap,
+        total_over_cap,
+        total_excess,
         tier,
         senior_priority,
         total_duties,
@@ -1159,6 +1378,12 @@ def _eligible_candidates(
             continue
         if not allow_overflow and _cap_reached(name, duty_list, cap=_faculty_cap(name, cap)):
             continue
+        if not allow_overflow and expected_own_duties is not None:
+            total_cap = _rank_total_cap(name)
+            if total_cap is not None:
+                projected_total = expected_own_duties.get(normalized, 0) + counts.get(normalized, 0)
+                if projected_total >= total_cap:
+                    continue
         candidates.append(name)
     candidates.sort(
         key=lambda name: _candidate_sort_key(
@@ -3298,8 +3523,8 @@ def _build_room_meta_map(roster_slots: List[dict]) -> Dict[Tuple[str, str], dict
     return meta
 
 
-def _prepare_daily_summary_days() -> list:
-    roster = get_roster_summary()
+def _prepare_daily_summary_days(roster: Optional[dict] = None) -> list:
+    roster = roster or get_roster_summary()
     roster_slots = roster.get("slots") or []
     duties = roster.get("duties") or []
     ecr_by_date = {row["date"]: row for row in (roster.get("ecr_schedule") or [])}
@@ -3384,6 +3609,29 @@ def compile_workload_ecr_xlsx_buffer():
         roster.get("faculty") or [],
         roster.get("ecr_schedule") or [],
         stats=roster.get("stats") or {},
+    )
+
+
+def compile_combined_reports_xlsx_buffer():
+    from exports import combined_reports_xlsx
+
+    roster = get_roster_summary()
+    state = datesheet_state
+    entries = state.get("datesheet") or []
+    seating_by_slot = {}
+    for slot_id in sorted({entry.get("slot_id") for entry in entries if entry.get("slot_id")}):
+        try:
+            seating_by_slot[slot_id] = resolve_seating_plan(slot_id)
+        except Exception:
+            seating_by_slot[slot_id] = {}
+    return combined_reports_xlsx(
+        _prepare_daily_summary_days(roster),
+        roster.get("faculty") or [],
+        roster.get("ecr_schedule") or [],
+        stats=roster.get("stats") or {},
+        datesheet_entries=entries,
+        seating_by_slot=seating_by_slot,
+        version=state.get("version", "1.0"),
     )
 
 

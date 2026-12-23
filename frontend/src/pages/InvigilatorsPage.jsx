@@ -1129,6 +1129,20 @@ export default function InvigilatorsPage({
             )}
           </div>
 
+          <a
+            href={examOpsService.getCombinedReportsXlsxUrl()}
+            download
+            className="btn btn--outline"
+            title="Download Daily Exam Duties, Faculty Workload, and ECR Rotation in one Excel workbook"
+            aria-disabled={!isDatesheetPublished}
+            onClick={(e) => {
+              if (!isDatesheetPublished) e.preventDefault();
+            }}
+            style={!isDatesheetPublished ? { opacity: 0.5, pointerEvents: 'none' } : undefined}
+          >
+            Combined Reports (.xlsx)
+          </a>
+
           <button
             type="button"
             className="btn btn--outline"

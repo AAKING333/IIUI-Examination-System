@@ -1801,6 +1801,17 @@ def daily_exam_summary_xlsx(daily_days, is_finalterm=None):
     """Excel workbook containing the complete day-by-day summary:
     Date & ECR, Time Slot, Room/Lab (Seated/Cap), Papers Seated, and Invigilators on Duty.
     """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Daily Exam Summary"
+    _write_daily_exam_summary_sheet(ws, daily_days, is_finalterm=is_finalterm)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def _write_daily_exam_summary_sheet(ws, daily_days, is_finalterm=None):
     is_final = len(daily_days or []) >= 10 if is_finalterm is None else bool(is_finalterm)
     term_title = (
         "FINAL TERM EXAMINATION DAILY DUTY & ROOM SUMMARY (MALE) - FALL 2026"
@@ -1808,9 +1819,6 @@ def daily_exam_summary_xlsx(daily_days, is_finalterm=None):
         else "MIDTERM EXAMINATION DAILY DUTY & ROOM SUMMARY (MALE) - FALL 2026"
     )
 
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Daily Exam Summary"
     ncols = 4
 
     for idx, (text, font, height) in enumerate([
@@ -1902,15 +1910,265 @@ def daily_exam_summary_xlsx(daily_days, is_finalterm=None):
                     sc.border = CELL_BORDER
                 curr_row += 1
 
+
+def workload_and_ecr_xlsx(faculty_rows, ecr_schedule, stats=None, is_finalterm=None):
+    """Excel workbook with 2 tabs: ECR Shift Rotation Schedule & Faculty Workload Summary."""
+    is_final = len(ecr_schedule or []) >= 10 if is_finalterm is None else bool(is_finalterm)
+    wb = Workbook()
+    ws_wl = wb.active
+    ws_wl.title = "Faculty Workload"
+    _write_faculty_workload_sheet(ws_wl, faculty_rows, is_finalterm=is_final)
+    ws_ecr = wb.create_sheet(title="ECR Rotation")
+    _write_ecr_rotation_sheet(ws_ecr, ecr_schedule, is_finalterm=is_final)
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
     return buf
 
 
-def workload_and_ecr_xlsx(faculty_rows, ecr_schedule, stats=None, is_finalterm=None):
-    """Excel workbook with 2 tabs: ECR Shift Rotation Schedule & Faculty Workload Summary."""
+def combined_reports_xlsx(
+    daily_days, faculty_rows, ecr_schedule, stats=None, is_finalterm=None,
+    datesheet_entries=None, seating_by_slot=None, version="1.0",
+):
+    """Single workbook with three tabs: Daily Exam Duties, Faculty Workload, ECR Rotation."""
     is_final = len(ecr_schedule or []) >= 10 if is_finalterm is None else bool(is_finalterm)
+    wb = Workbook()
+    ws_daily = wb.active
+    ws_daily.title = "Daily Exam Duties"
+    if datesheet_entries is not None:
+        _write_invigilation_daily_sheet(
+            ws_daily, daily_days, datesheet_entries,
+            seating_by_slot or {}, is_finalterm=is_final, version=version,
+        )
+    else:
+        _write_daily_exam_summary_sheet(ws_daily, daily_days, is_finalterm=is_final)
+    ws_wl = wb.create_sheet(title="Faculty Workload")
+    _write_faculty_workload_sheet(ws_wl, faculty_rows, is_finalterm=is_final)
+    ws_ecr = wb.create_sheet(title="ECR Rotation")
+    _write_ecr_rotation_sheet(ws_ecr, ecr_schedule, is_finalterm=is_final)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def _write_invigilation_daily_sheet(
+    ws, daily_days, entries, seating_by_slot, is_finalterm=None, version="1.0",
+):
+    """Datesheet-style daily duty sheet with ECR and room-wise invigilators."""
+    ws.views.sheetView[0].showGridLines = True
+    is_final = bool(is_finalterm)
+    term_heading = (
+        "FINAL TERM EXAMS DATESHEET (MALE) - FALL 2026"
+        if is_final else
+        "MIDTERM EXAMS DATESHEET (MALE) - FALL 2026"
+    )
+    headers = [
+        "Date  (Day)", "Course", "Instructor", "Batch(es)", "Room No.",
+        "Students Count", "Total Students per Session", "ECR",
+        "Invigilators on Duty (Room wise)",
+    ]
+    ncols = len(headers)
+    widths = [24, 42, 38, 24, 22, 16, 26, 24, 90]
+
+    daily_title_font = Font(name="Times New Roman", size=12, bold=True, color="000000")
+    daily_version_font = Font(name="Times New Roman", size=12, bold=True, color="333333")
+    daily_header_font = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
+    daily_data_font = Font(name="Times New Roman", size=12, bold=False, color="111827")
+    daily_data_bold = Font(name="Times New Roman", size=12, bold=True, color="111827")
+    daily_banner_font = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
+    morning_session_font = Font(
+        name="Times New Roman", size=12, bold=True, italic=True, color="92400E",
+    )
+    evening_session_font = Font(
+        name="Times New Roman", size=12, bold=True, italic=True, color="5B21B6",
+    )
+
+    titles = [
+        ("INTERNATIONAL ISLAMIC UNIVERSITY", daily_title_font, 24),
+        ("DEPARTMENT OF COMPUTER SCIENCE & INFORMATION TECHNOLOGY", daily_title_font, 21.75),
+        (term_heading, daily_title_font, 21.75),
+        (f"Version {version}", daily_version_font, 18),
+    ]
+    for row_idx, (text, font, height) in enumerate(titles, start=1):
+        ws.row_dimensions[row_idx].height = height
+        ws.merge_cells(start_row=row_idx, start_column=1, end_row=row_idx, end_column=ncols)
+        cell = ws.cell(row=row_idx, column=1, value=text)
+        cell.font = font
+        cell.alignment = CENTER_ALIGN
+
+    ws.row_dimensions[5].height = 36
+    for j, header in enumerate(headers, start=1):
+        cell = ws.cell(row=5, column=j, value=header)
+        cell.font = daily_header_font
+        cell.fill = HEADER_FILL
+        cell.alignment = CENTER_ALIGN
+        cell.border = CELL_BORDER
+    for j, width in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(j)].width = width
+    ws.row_dimensions[6].height = 9.75
+
+    entries_by_slot = defaultdict(list)
+    for entry in entries or []:
+        entries_by_slot[entry.get("slot_id", "")].append(entry)
+
+    curr_row = 7
+    for day in daily_days or []:
+        day_entries = [
+            entry for slot in (day.get("slots") or [])
+            for entry in entries_by_slot.get(slot.get("slot_id", ""), [])
+        ]
+        total_day_students = sum(entry.get("students", 0) for entry in day_entries)
+
+        ws.row_dimensions[curr_row].height = 30
+        ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=5)
+        ws.merge_cells(start_row=curr_row, start_column=6, end_row=curr_row, end_column=ncols)
+        banner_cell = ws.cell(row=curr_row, column=1, value=_fmt_date(day.get("date", "")))
+        banner_cell.font = daily_banner_font
+        banner_cell.fill = DATE_BANNER_FILL
+        banner_cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        total_cell = ws.cell(
+            row=curr_row, column=6,
+            value=f"Total Day Candidates: {total_day_students} students",
+        )
+        total_cell.font = daily_banner_font
+        total_cell.fill = DATE_BANNER_FILL
+        total_cell.alignment = Alignment(horizontal="right", vertical="center")
+        day_border = Border(
+            left=Side(style="thin", color="CCCCCC"),
+            right=Side(style="thin", color="CCCCCC"),
+            top=Side(style="medium", color="000000"),
+            bottom=Side(style="medium", color="000000"),
+        )
+        for col_i in range(1, ncols + 1):
+            cell = ws.cell(row=curr_row, column=col_i)
+            cell.fill = DATE_BANNER_FILL
+            cell.border = day_border
+        curr_row += 1
+
+        for slot in day.get("slots") or []:
+            slot_id = slot.get("slot_id", "")
+            slot_entries = entries_by_slot.get(slot_id, [])
+            if not slot_entries:
+                continue
+            start_time = slot.get("start_time", "")
+            end_time = slot.get("end_time", "")
+            time_str = _format_time_range_12(start_time, end_time)
+            slot_label = next((e.get("label") for e in slot_entries if e.get("label")), "")
+            session_name = slot_label or ("Morning" if slot.get("is_morning") else "Evening")
+            session_fill = MORNING_SESSION_FILL if slot.get("is_morning") else EVENING_SESSION_FILL
+            session_font = morning_session_font if slot.get("is_morning") else evening_session_font
+
+            ws.row_dimensions[curr_row].height = 21.75
+            ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=ncols)
+            session_cell = ws.cell(
+                row=curr_row, column=1, value=f"{session_name} -> {time_str}",
+            )
+            session_cell.font = session_font
+            session_cell.fill = session_fill
+            session_cell.alignment = CENTER_ALIGN
+            for col_i in range(1, ncols + 1):
+                cell = ws.cell(row=curr_row, column=col_i)
+                cell.fill = session_fill
+                cell.border = CELL_BORDER
+            curr_row += 1
+
+            course_map = {}
+            for entry in slot_entries:
+                course_map.setdefault(entry.get("course_code", ""), []).append(entry)
+            slot_courses = []
+            for ccode, centries in course_map.items():
+                title = (centries[0].get("course_title") or "").strip()
+                code_label = _format_course_code(ccode)
+                instructors = []
+                for entry in centries:
+                    for part in _clean_instructor(entry.get("instructor", "")).split(","):
+                        part = part.strip()
+                        if part and part != "—" and part not in instructors:
+                            instructors.append(part)
+                rooms = _get_course_rooms(centries, slot_id, seating_by_slot)
+                slot_courses.append({
+                    "course": f"{code_label} {title}".strip(),
+                    "instructor": ", ".join(instructors) if instructors else "—",
+                    "batches": _format_course_cohorts(centries),
+                    "rooms": ", ".join(rooms) if rooms else "—",
+                    "students": sum(entry.get("students", 0) for entry in centries),
+                })
+
+            total_session_students = sum(entry.get("students", 0) for entry in slot_entries)
+            room_lines = []
+            for room in sorted(slot.get("rooms") or [], key=lambda r: (r.get("room_name") or "").lower()):
+                invigilators = sorted(
+                    (item for item in (room.get("invigilators") or []) if item),
+                    key=lambda item: item.lower(),
+                )
+                room_lines.append(
+                    f"{room.get('room_name', '')}: {', '.join(invigilators) if invigilators else 'Unassigned'}"
+                )
+            zero_entries = []
+            for entry in slot_entries:
+                if (entry.get("students") or 0) <= 0:
+                    code = entry.get("course_code") or ""
+                    if code and code not in zero_entries:
+                        zero_entries.append(code)
+            for code in zero_entries:
+                room_lines.append(f"{code}: 0 students, koi duty nahi")
+            invigilator_text = "\n".join(room_lines)
+            ecr_name = slot.get("ecr_incharge") or "—"
+
+            k = len(slot_courses)
+            slot_start_row = curr_row
+            all_same_rooms = len({course["rooms"] for course in slot_courses}) == 1
+            for idx, course in enumerate(slot_courses):
+                r = curr_row + idx
+                line_estimate = max(
+                    1,
+                    len(invigilator_text.splitlines()) if idx == 0 else 1,
+                    (len(course["course"]) + 35) // 36,
+                    (len(course["instructor"]) + 32) // 33,
+                )
+                ws.row_dimensions[r].height = max(24, line_estimate * 15)
+                values = [
+                    time_str if idx == 0 else None,
+                    course["course"],
+                    course["instructor"],
+                    course["batches"],
+                    (course["rooms"] if idx == 0 else None) if all_same_rooms else course["rooms"],
+                    course["students"],
+                    total_session_students if idx == 0 else None,
+                    ecr_name if idx == 0 else None,
+                    invigilator_text if idx == 0 else None,
+                ]
+                for col_i, value in enumerate(values, start=1):
+                    cell = ws.cell(row=r, column=col_i, value=value)
+                    if col_i in (1, 2, 7, 8):
+                        cell.font = daily_data_bold
+                    else:
+                        cell.font = daily_data_font
+                    if col_i in (2, 3, 9):
+                        cell.alignment = LEFT_ALIGN
+                    else:
+                        cell.alignment = CENTER_ALIGN
+                    cell.border = CELL_BORDER
+
+            if k > 1:
+                for col_i in (1, 7, 8, 9):
+                    ws.merge_cells(
+                        start_row=slot_start_row, start_column=col_i,
+                        end_row=slot_start_row + k - 1, end_column=col_i,
+                    )
+                    _apply_border_range(ws, slot_start_row, col_i, slot_start_row + k - 1, col_i)
+                if all_same_rooms:
+                    ws.merge_cells(
+                        start_row=slot_start_row, start_column=5,
+                        end_row=slot_start_row + k - 1, end_column=5,
+                    )
+                    _apply_border_range(ws, slot_start_row, 5, slot_start_row + k - 1, 5)
+            curr_row += k
+
+
+def _write_faculty_workload_sheet(ws_wl, faculty_rows, is_finalterm=None):
+    is_final = bool(is_finalterm)
     term_lbl = "FINAL TERM" if is_final else "MIDTERM"
     role_labels = {
         "regular": "Regular",
@@ -1923,11 +2181,6 @@ def workload_and_ecr_xlsx(faculty_rows, ecr_schedule, stats=None, is_finalterm=N
         "no_duty": "No Duty",
     }
 
-    wb = Workbook()
-
-    # Sheet 1: Faculty Workload
-    ws_wl = wb.active
-    ws_wl.title = "Faculty Workload"
     ncols_wl = 8
     for idx, (text, font, h) in enumerate([
         ("INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", TITLE_FONT, 24),
@@ -2001,8 +2254,10 @@ def workload_and_ecr_xlsx(faculty_rows, ecr_schedule, stats=None, is_finalterm=N
         cell.alignment = CENTER_ALIGN
     _apply_border_range(ws_wl, curr, 1, curr, ncols_wl, CELL_BORDER)
 
-    # Sheet 2: ECR Shift Rotation
-    ws_ecr = wb.create_sheet(title="ECR Rotation")
+
+def _write_ecr_rotation_sheet(ws_ecr, ecr_schedule, is_finalterm=None):
+    is_final = bool(is_finalterm)
+    term_lbl = "FINAL TERM" if is_final else "MIDTERM"
     ncols_ecr = 4
     for idx, (text, font, h) in enumerate([
         ("INTERNATIONAL ISLAMIC UNIVERSITY, ISLAMABAD", TITLE_FONT, 24),
@@ -2039,11 +2294,6 @@ def workload_and_ecr_xlsx(faculty_rows, ecr_schedule, stats=None, is_finalterm=N
             c.alignment = LEFT_ALIGN if ci in (1, 2, 3) else CENTER_ALIGN
             c.border = CELL_BORDER
         erow += 1
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-    return buf
 
 
 def faculty_schedules_xlsx(faculty_rows, duties, ecr_schedule, room_papers_map=None, is_finalterm=None):

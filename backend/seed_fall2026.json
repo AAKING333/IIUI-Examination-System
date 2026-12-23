@@ -13599,5 +13599,421 @@
       "SE 346",
       "Mr. Abid Jamil"
     ]
+  ],
+  "teachers": [
+    {
+      "id": "TCH-001",
+      "name": "Dr. Arif Saleem Cheema",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-002",
+      "name": "Dr. Asim Munir",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-003",
+      "name": "Dr. Farrukh Nazir",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-004",
+      "name": "Dr. Jibran Mir",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-005",
+      "name": "Dr. Muhammad Adeel",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-006",
+      "name": "Dr. Muhammad Iqbal",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-007",
+      "name": "Dr. Muhammad Majid",
+      "designation": "Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-008",
+      "name": "Dr. Muhammad Nadeem",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-009",
+      "name": "Dr. Muhammad Nazir",
+      "designation": "Chairman",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-010",
+      "name": "Dr. Muhammad Rehan",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-011",
+      "name": "Dr. Nasir Shehzad",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-012",
+      "name": "Dr. Qamar Abbas",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-013",
+      "name": "Dr. Sajid Ali Khan",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-014",
+      "name": "Dr. Sayed Qaiser Ali Shah",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-015",
+      "name": "Dr. Shahbaz Malik",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-016",
+      "name": "Dr. Syed Muhammad Saqlain",
+      "designation": "Associate Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-017",
+      "name": "Dr. Syed Musharaf Ali",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-018",
+      "name": "Dr. Tariq Sadad",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-020",
+      "name": "Dr. Zafar Mehmood",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-021",
+      "name": "Eng. Tariq Saleem",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-022",
+      "name": "Mr. Abid Jamil",
+      "designation": "Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-023",
+      "name": "Mr. Adnan Khan",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-024",
+      "name": "Mr. Aftab Ahmad",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-026",
+      "name": "Mr. Ahsan Tanvir",
+      "designation": "Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-027",
+      "name": "Mr. Atif Ur Rehman",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-028",
+      "name": "Mr. Awais Sarwar",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-029",
+      "name": "Mr. Ayaz Ali",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-030",
+      "name": "Mr. Hafiz Muhammad Naeem",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-032",
+      "name": "Mr. Iftikhar Ali Khan",
+      "designation": "Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-033",
+      "name": "Mr. Kausar Mehmood",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-034",
+      "name": "Mr. M. Kashif Shafique",
+      "designation": "Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-035",
+      "name": "Mr. Majid Bashir",
+      "designation": "Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-036",
+      "name": "Mr. Muhammad Imran Saeed",
+      "designation": "Assistant Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-037",
+      "name": "Mr. Muhammad Musharaf",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-039",
+      "name": "Mr. Muhammad Usman",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-040",
+      "name": "Mr. Naveed Ahmad",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-041",
+      "name": "Mr. Sameer Akram",
+      "designation": "Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-042",
+      "name": "Mr. Sohaib Qureshi",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-043",
+      "name": "Mr. Tahir Hussain",
+      "designation": "Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-044",
+      "name": "Mr. Umer Aftab",
+      "designation": "Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-045",
+      "name": "Mr. Zamran Ali",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-046",
+      "name": "Mr. Muhammad Tufail",
+      "designation": "Visiting Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-047",
+      "name": "Dr. Qaisar Javaid",
+      "designation": "Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-048",
+      "name": "Mr. Abdul Mannan",
+      "designation": "Lecturer",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-049",
+      "name": "Dr. Almas Abbasi",
+      "designation": "Incharge DCS / Associate Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    },
+    {
+      "id": "TCH-050",
+      "name": "Dr. Sadaf Abdul Rauf",
+      "designation": "Associate Professor",
+      "department": "Computer Science",
+      "email": "",
+      "phone": "",
+      "is_active": 1
+    }
   ]
 }

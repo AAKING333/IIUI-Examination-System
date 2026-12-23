@@ -17,6 +17,7 @@ from app.schemas.invigilation import (
 from app.services.invigilation_service import (
     add_faculty_unavailability,
     clear_ecr_shift_override,
+    compile_combined_reports_xlsx_buffer,
     compile_daily_summary_pdf_buffer,
     compile_daily_summary_xlsx_buffer,
     compile_faculty_schedules_pdf_buffer,
@@ -235,6 +236,17 @@ def export_workload_and_ecr_xlsx():
         buf,
         media_type=_XLSX_MIME,
         headers={"Content-Disposition": 'attachment; filename="IIUI_Faculty_Workload_and_ECR.xlsx"'},
+    )
+
+
+@router.get("/export/all-reports.xlsx")
+def export_combined_invigilation_reports_xlsx():
+    """Downloads one Excel workbook with Daily Exam Duties, Faculty Workload, and ECR Rotation sheets."""
+    buf = compile_combined_reports_xlsx_buffer()
+    return StreamingResponse(
+        buf,
+        media_type=_XLSX_MIME,
+        headers={"Content-Disposition": 'attachment; filename="IIUI_Invigilation_All_Reports.xlsx"'},
     )
 
 

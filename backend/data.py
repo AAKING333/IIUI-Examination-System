@@ -666,27 +666,57 @@ class DataStore:
         return added
 
     def _ensure_seed_teachers(self) -> bool:
-        """Create faculty directory rows for assigned instructors not yet listed.
+        """Seed the faculty directory from the Fall 2026 teacher roster and assigned instructors.
 
         The teachers table has no other seed path, so without this the Faculty
         page stays empty on a fresh database even though instructors are
-        assigned.  Designations chosen here match the rank markers used by the
-        invigilation rules so duty caps do not change.
+        assigned.  Designations come from seed_fall2026.json so rank-based duty
+        caps and Visiting Lecturer roles stay stable across resets.
         """
         existing = database.list_teachers()
         listed = {t["name"].strip().lower() for t in existing}
+        used_ids = {str(t.get("id") or "") for t in existing}
         next_num = 0
         for t in existing:
             match = re.match(r"TCH-(\d+)$", str(t.get("id", "")))
             if match:
                 next_num = max(next_num, int(match.group(1)))
 
+        added = False
+        try:
+            seed = json.loads(_REAL_SEED_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            seed = {}
+        for teacher in seed.get("teachers") or []:
+            name = str(teacher.get("name", "")).strip()
+            if not name or name.lower() in listed:
+                continue
+            teacher_id = str(teacher.get("id") or "").strip()
+            if not teacher_id or teacher_id in used_ids:
+                next_num += 1
+                teacher_id = f"TCH-{next_num:03d}"
+            else:
+                match = re.match(r"TCH-(\d+)$", teacher_id)
+                if match:
+                    next_num = max(next_num, int(match.group(1)))
+            database.upsert_teacher({
+                "id": teacher_id,
+                "name": name,
+                "designation": str(teacher.get("designation") or "Lecturer").strip(),
+                "department": str(teacher.get("department") or "Computer Science").strip(),
+                "email": str(teacher.get("email") or "").strip(),
+                "phone": str(teacher.get("phone") or "").strip(),
+                "is_active": 1 if teacher.get("is_active", True) else 0,
+            })
+            listed.add(name.lower())
+            used_ids.add(teacher_id)
+            added = True
+
         names = sorted({
             str(a.get("instructor", "")).strip()
             for a in self.instructor_assignments
             if str(a.get("instructor", "")).strip()
         })
-        added = False
         for name in names:
             if name.lower() in listed:
                 continue
@@ -698,8 +728,9 @@ class DataStore:
             else:
                 designation = "Lecturer"
             next_num += 1
+            teacher_id = f"TCH-{next_num:03d}"
             database.upsert_teacher({
-                "id": f"TCH-{next_num:03d}",
+                "id": teacher_id,
                 "name": name,
                 "designation": designation,
                 "department": "Computer Science",
@@ -708,6 +739,7 @@ class DataStore:
                 "is_active": 1,
             })
             listed.add(name.lower())
+            used_ids.add(teacher_id)
             added = True
         return added
 

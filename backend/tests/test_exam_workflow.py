@@ -450,8 +450,11 @@ class ExamWorkflowTests(unittest.TestCase):
         # his own exam duty and the most-senior teachers carry dire-need
         # duties, so nobody defaults to the no_duty role.
         self.assertEqual(no_duty_names, set())
-        # Visiting is an admin-managed role and is not seeded by default.
-        self.assertEqual(visiting_names, set())
+        # Faculty not on the DCS attendance list default to Visiting Lecturer.
+        self.assertTrue(
+            any("arif" in normalize_name(name) for name in visiting_names),
+            "Expected non-DCS faculty to default to Visiting Lecturer.",
+        )
         # The former ECL members now sit in the regular duty pool; Jibran Mir
         # moved to the ECR rotation pool.
         self.assertEqual(roles.get("mrmuhammadimransaeed"), "regular")

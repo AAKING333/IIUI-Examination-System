@@ -80,6 +80,8 @@ def is_large_hall(room: Dict[str, Any]) -> bool:
     """Large halls (50+ physical grid seats, e.g. Room 19-A and Room 26) keep the last seat of every column as a permanent buffer."""
     if room.get("room_type") == "lab" or "lab" in str(room.get("name", "")).lower():
         return False
+    if room.get("buffer_disabled"):
+        return False
     return sum(room_column_heights(room)) >= 50
 
 
@@ -108,6 +110,17 @@ def effective_column_heights(room: Dict[str, Any]) -> List[int]:
     if is_large_hall(room):
         return [max(0, height - 1) for height in heights]
     return heights
+
+
+def _room_without_large_hall_buffer(room: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy of a large hall that opens its reserved buffer row for seating."""
+    if not is_large_hall(room):
+        return room
+    clone = dict(room)
+    clone["buffer_disabled"] = True
+    clone["capacity"] = sum(room_column_heights(room))
+    clone["reserve_capacity"] = 0
+    return clone
 
 
 def _stream_capacities(room: Dict[str, Any]) -> Tuple[int, int]:
@@ -1798,9 +1811,9 @@ def _try_three_teacher_alternating_plan(
 ) -> Optional[Dict[str, Any]]:
     """Conditional fallback for one paper taught by 3 teachers.
 
-    Only used when the normal two-stream layout needs extra rooms. Alternates
-    two of the three teachers per room (switching the pair between rooms) so
-    adjacent columns still differ while reducing total rooms and duties.
+    Alternates two of the three groups per room (switching the pair between
+    rooms) so adjacent columns still differ while using both column parity
+    streams in halls.
     """
     key_groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     for g in slot_groups:
@@ -1808,7 +1821,7 @@ def _try_three_teacher_alternating_plan(
             continue
         key = _same_teacher_group_key(g.get("code"), g.get("instructor"))
         key_groups.setdefault(key, []).append(g)
-    if len(key_groups) != 3 or len({k[0] for k in key_groups}) != 1:
+    if len(key_groups) != 3:
         return None
 
     queues: Dict[Tuple[str, str], List[tuple]] = {}
@@ -2118,10 +2131,12 @@ def _build_hall_seating_plan_core(
                 )
 
         rooms_out = [_build_hall_record(rec, course_instructor_map, active_sbr) for rec in records]
+        seated_so_far = sum(r["seated"] for r in rooms_out)
+        overflow = seated_so_far < total
 
-        # Conditional fallback: one paper with 3 teacher groups can need an extra
-        # room under strict two-stream alternation. Retry with room-level teacher
-        # pair rotation only when it reduces room count without increasing spread.
+        # Conditional fallback: a slot with 3 groups can need extra rooms or spill
+        # under strict two-stream alternation. Retry with room-level pair rotation
+        # so different pairs of groups share each hall's alternating columns.
         normal_usage: Dict[Tuple[str, str], int] = {}
         for out in rooms_out:
             keys_in_room = set()
@@ -2135,15 +2150,16 @@ def _build_hall_seating_plan_core(
             _same_teacher_group_key(g.get("code"), g.get("instructor"))
             for g in slot_groups if g.get("rolls")
         }
-        if len(three_keys) == 3 and len({k[0] for k in three_keys}) == 1 and len(rooms_out) > 1:
+        same_course_three = len(three_keys) == 3 and len({k[0] for k in three_keys}) == 1
+        if len(three_keys) == 3 and len(rooms_out) > 1 and (same_course_three or overflow):
             alternate = _try_three_teacher_alternating_plan(
                 all_rooms,
                 slot_groups,
                 active_sbr,
                 course_instructor_map,
-                max_rooms=len(rooms_out) - 1,
-                max_teacher_usage=max(normal_usage.values(), default=0),
-                max_total_usage=sum(normal_usage.values()),
+                max_rooms=len(all_rooms) if overflow else len(rooms_out) - 1,
+                max_teacher_usage=None if overflow else max(normal_usage.values(), default=0),
+                max_total_usage=None if overflow else sum(normal_usage.values()),
             )
             if alternate is not None:
                 return alternate
@@ -2314,7 +2330,24 @@ def _build_hall_seating_plan(
     active_sbr: Dict[str, Dict[str, Any]],
 ) -> Dict[str, Any]:
     plan = _build_hall_seating_plan_core(slot_courses, rooms, active_sbr)
-    return _consolidate_low_fill_halls(plan, slot_courses, rooms, active_sbr)
+    plan = _consolidate_low_fill_halls(plan, slot_courses, rooms, active_sbr)
+    target_total = sum(
+        len(c.get("student_roll_numbers", []))
+        for c in slot_courses if c.get("student_roll_numbers")
+    )
+    if target_total and int(plan.get("total_students") or 0) < target_total:
+        reduced_rooms = [_room_without_large_hall_buffer(r) for r in rooms]
+        if any(r.get("buffer_disabled") for r in reduced_rooms):
+            retry = _build_hall_seating_plan_core(slot_courses, reduced_rooms, active_sbr)
+            if int(retry.get("total_students") or 0) >= target_total:
+                retry_plan = _consolidate_low_fill_halls(retry, slot_courses, reduced_rooms, active_sbr)
+                if int(retry_plan.get("total_students") or 0) >= target_total:
+                    retry_plan["buffer_reduced"] = True
+                    retry_plan["buffer_reduced_rooms"] = [
+                        r.get("name") for r in reduced_rooms if r.get("buffer_disabled")
+                    ]
+                    return retry_plan
+    return plan
 
 
 def build_seating_plan(
@@ -2353,46 +2386,15 @@ def build_seating_plan(
             lab_courses, labs, active_sbr, prebuilt_groups=lab_groups
         ) if lab_courses else {"rooms": []}
 
-        # 4. Any theory students that do not fit in halls overflow into remaining labs
-        overflow_rooms = []
-        if written_courses and labs:
-            seated_written = set()
-            for rm in list(sp_written.get("rooms", [])) + list(sp_labs.get("rooms", [])):
-                for row in rm.get("grid", []):
-                    for seat in row:
-                        if seat and seat.get("roll_no") and not seat.get("is_buffer"):
-                            seated_written.add(str(seat["roll_no"]).strip())
-            overflow_groups = []
-            adapted_written = [
-                {**p, "rolls": p.get("rolls", p.get("student_roll_numbers", []))}
-                for p in written_courses
-            ]
-            for paper in _ensure_paper_groups(adapted_written, active_sbr):
-                for group in paper.get("groups", []):
-                    leftover = [r for r in group.get("rolls", []) if str(r).strip() not in seated_written]
-                    if leftover:
-                        overflow_groups.append({
-                            "course_code": paper["code"],
-                            "course_title": paper.get("title", ""),
-                            "instructor": group.get("teacher", paper.get("instructor", "")),
-                            "rolls": leftover,
-                        })
-            if overflow_groups:
-                used_lab_ids = {r.get("room_id") for r in sp_written.get("rooms", []) + sp_labs.get("rooms", []) if r.get("seated", 0) > 0}
-                free_labs = [r for r in labs if r.get("id") not in used_lab_ids]
-                if free_labs:
-                    sp_overflow = _build_lab_seating_plan(
-                        written_courses, free_labs, active_sbr, prebuilt_groups=overflow_groups
-                    )
-                    overflow_rooms = sp_overflow.get("rooms", [])
-
-        merged_rooms = sp_written.get("rooms", []) + sp_labs.get("rooms", []) + overflow_rooms
+        # Theory papers are never placed in computer labs; hall-only fallbacks above
+        # must seat them completely or leave them unseated with a warning.
+        merged_rooms = sp_written.get("rooms", []) + sp_labs.get("rooms", [])
         overall_seated = sum(r["seated"] for r in merged_rooms)
         total_usable_cap = sum(r["usable_capacity"] for r in merged_rooms)
         overall_util = (overall_seated / total_usable_cap * 100) if total_usable_cap else 0
         all_pass = all(r["adjacent_rule_pass"] for r in merged_rooms)
         empty_pass = sp_written.get("empty_chairs_rule_pass", True) and sp_labs.get("empty_chairs_rule_pass", True)
-        return {
+        result = {
             "rooms": merged_rooms,
             "total_students": overall_seated,
             "total_capacity": total_usable_cap,
@@ -2402,5 +2404,9 @@ def build_seating_plan(
             "extra_empty_chairs": EXTRA_EMPTY_CHAIRS,
             "empty_chairs_rule_pass": empty_pass,
         }
+        if sp_written.get("buffer_reduced"):
+            result["buffer_reduced"] = True
+            result["buffer_reduced_rooms"] = sp_written.get("buffer_reduced_rooms", [])
+        return result
 
     return _build_hall_seating_plan(slot_courses, active_rooms, active_sbr)
