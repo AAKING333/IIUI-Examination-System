@@ -31,6 +31,22 @@ EXTRA_EMPTY_CHAIRS = 0
 _PLACEHOLDER_TEACHERS = {"unassigned", "none", "tbd", "n/a", ""}
 
 
+def is_large_hall(room: Dict[str, Any]) -> bool:
+    """Large halls (50+ capacity, e.g. Room 18 and Room 26) keep their last row as a permanent buffer."""
+    if room.get("room_type") == "lab" or "lab" in str(room.get("name", "")).lower():
+        return False
+    return int(room.get("capacity", 0) or 0) >= 50
+
+
+def effective_student_rows(room: Dict[str, Any]) -> int:
+    rows = int(room.get("rows", 0) or 0)
+    return max(1, rows - 1) if is_large_hall(room) else rows
+
+
+def effective_student_capacity(room: Dict[str, Any]) -> int:
+    return effective_student_rows(room) * int(room.get("columns", 0) or 0)
+
+
 def column_papers(room: Dict[str, Any], papers: List[Dict[str, Any]]) -> List[Optional[str]]:
     """Assigns paper code to each column of a room.
 
@@ -70,10 +86,11 @@ def paper_column_capacity(room: Dict[str, Any], papers: List[Dict[str, Any]]) ->
         return {p["code"]: (room["rows"] * room["columns"] if p["code"] == p0 else 0) for p in papers}
 
     target_papers = papers[:2] if len(papers) >= 2 else papers
+    student_rows = effective_student_rows(room)
     cap = {p["code"]: 0 for p in target_papers}
     for code in column_papers(room, target_papers):
         if code and code in cap:
-            cap[code] += room["rows"]
+            cap[code] += student_rows
     return cap
 
 
@@ -432,38 +449,11 @@ def _compute_active_reserve_capacity(
     col_papers: List[Optional[str]],
     active_sbr: Dict[str, Dict[str, Any]],
 ) -> int:
-    """Buffer seats rule:
-    1. Buffer seats ONLY exist in large rooms (capacity >= 50, e.g. Room 18 and Room 26).
-       Smaller rooms (< 50) and labs strictly have 0 buffer seats.
-    2. Buffer seats are ONLY active when the room hosts a repeater course (or repeaters are seated).
-    3. The buffer seats are ALWAYS the last row of the room (number of seats = room's column count).
-    """
-    base_cap = int(room.get("capacity", 0) or 0)
-    if base_cap < 50 or room.get("room_type") == "lab":
+    """Reserve-seat rule: large halls (Room 18 and Room 26) always keep the last row
+    empty as buffer seats, regardless of whether repeaters are seated."""
+    if not is_large_hall(room):
         return 0
-
-    cols = int(room.get("columns", 0) or 0)
-    # Check if any repeater student is seated in this room
-    for row in grid:
-        for seat in row:
-            if seat and seat.get("roll_no") and str(seat.get("roll_no")).strip().lower() != "buffer":
-                r_no = seat["roll_no"]
-                c_code = seat.get("course_code", "")
-                if enrolment_type(r_no, c_code) == "back":
-                    return cols if cols > 0 else 10
-
-    # Check if any course scheduled in this room is a repeater course
-    for p in col_papers:
-        if p and p != "—" and "Vacant" not in p:
-            clean_p = re.sub(r"-(CS|IT|T\d+)$", "", p)
-            c = store.get_course(clean_p)
-            if c:
-                if c.get("back_roll_numbers"):
-                    return cols if cols > 0 else 10
-                if any(enrolment_type(r, clean_p) == "back" for r in c.get("student_roll_numbers", [])):
-                    return cols if cols > 0 else 10
-
-    return 0
+    return int(room.get("columns", 0) or 0)
 
 
 def _search_best_combo(
@@ -1239,8 +1229,7 @@ def _pack_queues_into_room_pool(
 
         rows, cols = room["rows"], room["columns"]
         is_lab = (room.get("room_type") == "lab" or "lab" in (room.get("name") or "").lower())
-        is_lg = (room.get("capacity", 0) >= 50 and not is_lab)
-        use_buffer_row = is_lg and slot_has_repeaters
+        use_buffer_row = is_large_hall(room)
         student_rows = (rows - 1) if use_buffer_row else rows
 
         grid = [[None] * cols for _ in range(rows)]
@@ -1406,9 +1395,7 @@ def _select_optimal_halls(
         return []
 
     def _student_rows(rm: Dict[str, Any]) -> int:
-        rows = rm.get("rows", 0)
-        is_lg = (rm.get("capacity", 0) >= 50 and rm.get("room_type") != "lab")
-        return max(1, rows - 1) if (is_lg and slot_has_repeaters) else rows
+        return effective_student_rows(rm)
 
     def _usable(rm: Dict[str, Any]) -> int:
         cols = rm.get("columns", 0)
@@ -1536,10 +1523,7 @@ def _build_hall_seating_plan(
     )
 
     def _room_student_rows(rm: Dict[str, Any]) -> int:
-        is_lg = (rm.get("capacity", 0) >= 50 and rm.get("room_type") != "lab")
-        if is_lg and slot_has_repeaters:
-            return max(1, rm["rows"] - 1)
-        return rm["rows"]
+        return effective_student_rows(rm)
 
     # Select optimal halls: minimize room count and pick smaller room for remainder
     chosen = _select_optimal_halls(
@@ -1650,8 +1634,7 @@ def _build_hall_seating_plan(
         rooms_out = []
         for room in chosen:
             rows, cols = room["rows"], room["columns"]
-            is_lg = (room.get("capacity", 0) >= 50 and room.get("room_type") != "lab")
-            use_buffer_row = is_lg and slot_has_repeaters
+            use_buffer_row = is_large_hall(room)
             student_rows = (rows - 1) if use_buffer_row else rows
 
             grid = [[None] * cols for _ in range(rows)]

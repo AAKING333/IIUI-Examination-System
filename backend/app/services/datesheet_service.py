@@ -17,9 +17,15 @@ from app.services.seating_service import sync_datesheet_rooms, resolve_seating_p
 logger = logging.getLogger("exam_portal.datesheet_service")
 
 
-def generate_datesheet_schedule(lab_mode: str = None) -> dict:
+def generate_datesheet_schedule(lab_mode: str = None, scope: str = "both") -> dict:
     """Solves timetable CSP, enriches rooms from seating solver, and publishes new datesheet."""
     global datesheet_state
+    scope = (scope or "both").strip().lower()
+    if scope not in ("lab", "theory", "both"):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid scope: must be one of 'lab', 'theory', or 'both'.",
+        )
     if not lab_mode:
         from app.routers.time_slots import get_lab_mode
         lab_mode = get_lab_mode()
@@ -41,6 +47,17 @@ def generate_datesheet_schedule(lab_mode: str = None) -> dict:
             detail="Cannot generate datesheet: all courses have zero enrolled students.",
         )
     result = generate_datesheet(slots, store.get_courses(), store.get_rooms(), lab_mode=lab_mode)
+
+    if scope != "both":
+        keep_lab = scope == "lab"
+        result["datesheet"] = [
+            entry for entry in result.get("datesheet", [])
+            if bool(entry.get("is_lab")) == keep_lab
+        ]
+        result["unplaced"] = [
+            item for item in result.get("unplaced", [])
+            if bool(item.get("is_lab")) == keep_lab
+        ]
 
     if result.get("unplaced") and len(result["unplaced"]) > 0:
         unplaced_count = len(result["unplaced"])
@@ -109,6 +126,7 @@ def generate_datesheet_schedule(lab_mode: str = None) -> dict:
     distinct_dates = {s["date"] for s in slots}
     is_final = len(distinct_dates) >= 10
     result["is_finalterm"] = is_final
+    result["scope"] = scope
     result["exam_type"] = "final" if is_final else "midterm"
     result["exam_title"] = (
         "FINAL TERM EXAMS DATESHEET (MALE) - FALL 2026"
@@ -121,6 +139,7 @@ def generate_datesheet_schedule(lab_mode: str = None) -> dict:
     datesheet_state.clear()
     datesheet_state.update(new_state)
     datesheet_state["is_finalterm"] = is_final
+    datesheet_state["scope"] = scope
     datesheet_state["exam_type"] = "final" if is_final else "midterm"
     datesheet_state["exam_title"] = result["exam_title"]
     seating_cache.clear()

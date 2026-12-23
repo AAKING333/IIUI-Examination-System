@@ -225,6 +225,18 @@ class SQLiteDatabase:
             # Buffer seats are configured per room (Room 26 +5, Room 18 +5) and
             # must not be overwritten when the database is opened.
 
+            # Room 18 and Room 26 keep their last row as a permanent buffer (no
+            # students). Migrate older rows that still counted the last row in
+            # the capacity and only reserved 5 seats.
+            connection.execute(
+                "UPDATE rooms SET capacity = 63, reserve_capacity = 7 "
+                "WHERE id = 'R26' AND rows = 10 AND columns_count = 7 AND capacity = 70"
+            )
+            connection.execute(
+                "UPDATE rooms SET capacity = 54, reserve_capacity = 6 "
+                "WHERE id = 'R18' AND rows = 10 AND columns_count = 6 AND capacity = 60"
+            )
+
     def load_master_data(self) -> Optional[Dict[str, List[Dict[str, Any]]]]:
         with self.connect() as connection:
             if connection.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] == 0:

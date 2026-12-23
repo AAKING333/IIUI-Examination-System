@@ -125,6 +125,7 @@ export default function Dashboard({
   const [roster, setRoster] = useState(null);
   const [runError, setRunError] = useState('');
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+  const [generateScope, setGenerateScope] = useState('both');
 
   const isRunning = Boolean(planState?.running);
   const activeStage = planState?.stage || '';
@@ -382,7 +383,7 @@ export default function Dashboard({
     setRunError('');
     updatePlanState({ running: true, stage: 'datesheet' });
     try {
-      const res = await fetch('/api/datesheet/generate', { method: 'POST' });
+      const res = await fetch(`/api/datesheet/generate?scope=${encodeURIComponent(generateScope)}`, { method: 'POST' });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         const detail = body?.detail;
@@ -432,11 +433,8 @@ export default function Dashboard({
 
   const requestRun = () => {
     if (!allReady || isRunning) return;
-    if (papers > 0 || duties > 0) {
-      setIsConfirmOpen(true);
-      return;
-    }
-    runPlan();
+    setGenerateScope('both');
+    setIsConfirmOpen(true);
   };
 
   const kpis = [
@@ -759,7 +757,7 @@ export default function Dashboard({
 
       <Modal
         isOpen={isConfirmOpen}
-        title="Regenerate examination plan"
+        title={hasPlan ? 'Regenerate examination plan' : 'Generate examination plan'}
         onClose={() => setIsConfirmOpen(false)}
         busy={isRunning}
         footer={
@@ -773,12 +771,50 @@ export default function Dashboard({
           </>
         }
       >
-        <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--itms-text)' }}>
-          The current datesheet will be replaced and invigilation duties reassigned.
+        <p style={{ margin: '0 0 0.75rem', fontSize: '0.9rem', color: 'var(--itms-text)' }}>
+          Select which datesheet to generate:
         </p>
-        <p style={{ marginTop: '0.5rem', fontSize: '0.82rem', color: 'var(--itms-danger)' }}>
-          Unsaved seating adjustments on the current plan will be cleared.
-        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+          {[
+            { value: 'both', label: 'Both (Lab + Theory)' },
+            { value: 'lab', label: 'Lab datesheet only' },
+            { value: 'theory', label: 'Theory datesheet only' },
+          ].map((option) => (
+            <label
+              key={option.value}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                padding: '0.5rem 0.65rem',
+                border: `1px solid ${generateScope === option.value ? 'var(--iiui-navy, #123c69)' : 'var(--itms-border, #d5dbe3)'}`,
+                borderRadius: '6px',
+                cursor: 'pointer',
+                fontSize: '0.88rem',
+              }}
+            >
+              <input
+                type="radio"
+                name="plan-generate-scope"
+                value={option.value}
+                checked={generateScope === option.value}
+                onChange={() => setGenerateScope(option.value)}
+                disabled={isRunning}
+              />
+              {option.label}
+            </label>
+          ))}
+        </div>
+        {(papers > 0 || duties > 0) && (
+          <>
+            <p style={{ margin: '0.75rem 0 0', fontSize: '0.9rem', color: 'var(--itms-text)' }}>
+              The current datesheet will be replaced and invigilation duties reassigned.
+            </p>
+            <p style={{ marginTop: '0.5rem', fontSize: '0.82rem', color: 'var(--itms-danger)' }}>
+              Unsaved seating adjustments on the current plan will be cleared.
+            </p>
+          </>
+        )}
       </Modal>
     </div>
   );

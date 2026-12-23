@@ -817,39 +817,42 @@ class ExamWorkflowTests(unittest.TestCase):
                     f"Cohort {cohort} has theory exams on consecutive days {d1} and {d2} with 0 study gap days!"
                 )
 
-    def test_buffer_seats_only_for_large_rooms_and_repeater_courses(self):
-        """Rule 10: Buffer seats only in 50+ cap rooms (R18 & R26) and only active for repeater courses (>=5 repeaters)."""
-        # Master data check:
+    def test_buffer_last_row_for_large_rooms(self):
+        """Rule 10: The last row of 50+ cap halls (R18 & R26) is always a buffer row."""
         for r in data.store.get_rooms():
             cap = r.get("capacity", 0)
             res_cap = r.get("reserve_capacity", 0)
             if cap >= 50 and r.get("room_type") != "lab":
-                self.assertGreater(res_cap, 0, f"Large room {r['name']} must have buffer reserve capacity.")
+                self.assertEqual(res_cap, r.get("columns", 0), f"Large room {r['name']} reserve must equal its columns.")
+                self.assertEqual(cap, (r.get("rows", 0) - 1) * r.get("columns", 0))
             else:
                 self.assertEqual(res_cap, 0, f"Room {r['name']} (cap {cap}) must have 0 reserve capacity.")
 
-        # Seating plan check without repeaters:
         courses_without_repeaters = [c for c in data.store.get_courses() if c["code"] in ("CS101", "CS201")]
-        plan_no_rep = seating.build_seating_plan(courses_without_repeaters)
-        for r in plan_no_rep.get("rooms", []):
-            self.assertEqual(
-                r.get("reserve_capacity", 0), 0,
-                f"Room {r['room_name']} should have 0 reserve capacity when courses have no repeaters."
-            )
+        if courses_without_repeaters:
+            plan_no_rep = seating.build_seating_plan(courses_without_repeaters)
+            for r in plan_no_rep.get("rooms", []):
+                cap = r.get("capacity", 0)
+                if cap >= 50:
+                    self.assertEqual(r.get("reserve_capacity", 0), r.get("columns", 0))
+                    self.assertTrue(r.get("has_buffer_row"))
+                    self.assertTrue(all(cell.get("roll_no") == "Buffer" and cell.get("is_buffer") for cell in r["grid"][-1]))
+                else:
+                    self.assertEqual(r.get("reserve_capacity", 0), 0)
+                    self.assertFalse(r.get("has_buffer_row", False))
 
-        # Seating plan check with repeater course GEC112 (has 6 repeaters):
-        course_gec112 = [c for c in data.store.get_courses() if c["code"] == "GEC112"]
-        plan_rep = seating.build_seating_plan(course_gec112)
-        for r in plan_rep.get("rooms", []):
-            cap = r.get("capacity", 0)
-            res = r.get("reserve_capacity", 0)
-            if cap >= 50:
-                self.assertEqual(res, r.get("columns", 0), f"Large room {r['room_name']} must activate reserve seats for repeater course equal to columns.")
-                self.assertTrue(r.get("has_buffer_row"), f"Large room {r['room_name']} must have has_buffer_row=True.")
-                self.assertTrue(all(cell.get("roll_no") == "Buffer" and cell.get("is_buffer") for cell in r["grid"][-1]))
-            else:
-                self.assertEqual(res, 0, f"Small room {r['room_name']} must have 0 reserve seats.")
-                self.assertFalse(r.get("has_buffer_row", False))
+        course_gec112 = [c for c in data.store.get_courses() if c["code"] in ("GEC 112", "GEC112")]
+        if course_gec112:
+            plan_rep = seating.build_seating_plan(course_gec112)
+            for r in plan_rep.get("rooms", []):
+                cap = r.get("capacity", 0)
+                if cap >= 50:
+                    self.assertEqual(r.get("reserve_capacity", 0), r.get("columns", 0))
+                    self.assertTrue(r.get("has_buffer_row"))
+                    self.assertTrue(all(cell.get("roll_no") == "Buffer" and cell.get("is_buffer") for cell in r["grid"][-1]))
+                else:
+                    self.assertEqual(r.get("reserve_capacity", 0), 0)
+                    self.assertFalse(r.get("has_buffer_row", False))
 
     def test_ecr_rotation_pattern(self):
         """Shift-based ECR rotation: balanced across ECR members, skips shifts

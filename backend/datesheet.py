@@ -156,6 +156,15 @@ def generate_datesheet(
         except Exception:
             return True
 
+    _date_cache: Dict[str, Any] = {}
+
+    def parse_date_cached(value: str):
+        dt = _date_cache.get(value)
+        if dt is None:
+            dt = datetime.strptime(value, "%Y-%m-%d").date()
+            _date_cache[value] = dt
+        return dt
+
     def is_evening(s: Dict[str, Any]) -> bool:
         return not is_morning(s)
 
@@ -428,7 +437,7 @@ def generate_datesheet(
         if len(current_ecrs | course_ecrs) >= 3:
             return False
 
-        s_date = datetime.strptime(slot["date"], "%Y-%m-%d").date()
+        s_date = parse_date_cached(slot["date"])
         s_is_eve = is_evening(slot)
         s_is_mor = is_morning(slot)
 
@@ -530,7 +539,7 @@ def generate_datesheet(
     def get_batch_gap_penalty(code: str, slot: Dict[str, Any]) -> int:
         s_date_str = slot.get("date", "")
         try:
-            s_date = datetime.strptime(s_date_str, "%Y-%m-%d").date()
+            s_date = parse_date_cached(s_date_str)
         except Exception:
             return 0
 
@@ -542,7 +551,7 @@ def generate_datesheet(
                 if d_str == s_date_str:
                     continue
                 try:
-                    d = datetime.strptime(d_str, "%Y-%m-%d").date()
+                    d = parse_date_cached(d_str)
                 except Exception:
                     continue
                 diff = abs((s_date - d).days)
@@ -570,10 +579,7 @@ def generate_datesheet(
         for dates in _cohort_written_dates(entries).values():
             ds = sorted(dates)
             for a, b in zip(ds, ds[1:]):
-                gap = (
-                    datetime.strptime(b, "%Y-%m-%d").date()
-                    - datetime.strptime(a, "%Y-%m-%d").date()
-                ).days
+                gap = (parse_date_cached(b) - parse_date_cached(a)).days
                 if gap > MAX_COHORT_GAP_DAYS:
                     wide += 1
                 elif gap < 2:
@@ -615,7 +621,19 @@ def generate_datesheet(
                 conflict_degree[a] += 1
                 conflict_degree[b] += 1
 
-    def slot_priority(code: str, s: Dict[str, Any], rng: Optional[random.Random] = None):
+    if lab_mode in ("separate_days", "separate_week", "separate_dates"):
+        theory_slot_total = sum(
+            1 for s in sorted_slots
+            if s.get("slot_type") != "lab" and s["date"] not in lab_dates
+        )
+    else:
+        theory_slot_total = len(sorted_slots)
+    target_slot_load = (
+        sum(course_weight.values()) / theory_slot_total if theory_slot_total else 0
+    )
+
+    def slot_priority(code: str, s: Dict[str, Any], rng: Optional[random.Random] = None,
+                      balance_mode: bool = False):
         gap_pen = get_batch_gap_penalty(code, s) if is_terminal_or_final else 0
         # Strongly avoid putting 2 regular papers on the same day for any student (even in Midterm)
         same_day_reg_pen = 0
@@ -659,6 +677,12 @@ def generate_datesheet(
                 (datetime.strptime(s["date"], "%Y-%m-%d").date()
                  - datetime.strptime(preferred, "%Y-%m-%d").date()).days
             )
+        if balance_mode:
+            s_num = rng.randint(0, 1000) if rng else int(re.sub(r"\D", "", s["id"]) or 0)
+            return (
+                pref_rank, gap_pen, pref_dist,
+                round(abs(tot - target_slot_load), 3), c_count, s_num, noise * 0.5,
+            )
         if c_count == 1 and tot <= 255:
             return (pref_rank, gap_pen, pref_dist, 0, -tot, noise)
         elif c_count == 0:
@@ -671,10 +695,14 @@ def generate_datesheet(
         for code, slot in reversed(placed):
             unplace_written_course(code, slot)
 
-    def _greedy_pass(order: List[str], rng: Optional[random.Random] = None):
+    def _greedy_pass(order: List[str], rng: Optional[random.Random] = None,
+                     balance_mode: bool = False):
         placed = []
         for code in order:
-            for slot in sorted(sorted_slots, key=lambda s: slot_priority(code, s, rng)):
+            for slot in sorted(
+                sorted_slots,
+                key=lambda s: slot_priority(code, s, rng, balance_mode=balance_mode),
+            ):
                 if can_place_written_course(code, slot):
                     place_written_course(code, slot)
                     placed.append((code, slot))
@@ -696,7 +724,7 @@ def generate_datesheet(
         key=lambda c: (-course_weight[c], -conflict_degree[c], c),
     )
 
-    def _order_for(attempt: int) -> List[str]:
+    def _order_for(attempt: int, balance_mode: bool = False) -> List[str]:
         if attempt == 0:
             return base_order
         order_rng = random.Random(20261119 + attempt)
@@ -707,9 +735,12 @@ def generate_datesheet(
             is_large = 1 if w > 140 else 0
             perturb = order_rng.uniform(-0.3, 0.3) if not is_large else 0.0
             return (-is_large, -credits if is_terminal_or_final else 0, -w * (1 + perturb), -conflict_degree[c], c)
-        return misc_first + sorted(
+        regular_order = sorted(
             [c for c in all_written_codes if c not in misc_first], key=_sort_key
         )
+        if balance_mode and is_terminal_or_final:
+            return regular_order + misc_first
+        return misc_first + regular_order
 
     # 2. Schedule Lab units (each dedicated to 1 teacher in an available lab)
     lab_rooms_pool = room_groups[True]
@@ -918,19 +949,21 @@ def generate_datesheet(
     # CSP-guided plans are tracked separately: they follow a reference assignment
     # with no consecutive papers, so a forced deviation there is cheaper to
     # repair than an unconstrained plan with more pairs.
-    best_overall_key = (999, 999, 999)  # (unplaced, wide gaps, consecutive gaps)
+    best_overall_key = (999, 999, 999, 10 ** 12)  # (unplaced, wide gaps, consecutive gaps, imbalance)
     best_overall_datesheet = None
     best_overall_remaining_labs = list(lab_units)
-    best_soft_key = (999, 999, 999)
+    best_soft_key = (999, 999, 999, 10 ** 12)
     best_soft_datesheet = None
     best_soft_remaining_labs = list(lab_units)
     remaining_labs = list(lab_units)
-    outer_deadline = time.monotonic() + 10.0
+    outer_deadline = time.monotonic() + 13.0
 
-    for w_attempt in range(16):
+    total_attempts = 36 if is_terminal_or_final else 16
+    for w_attempt in range(total_attempts):
         # Greedy attempts use the soft rules; the no-consecutive-days terminal
         # rule is enforced via the CSP date preference, and any deviations
         # (teacher/room blocks) are repaired afterwards by local search.
+        balance_mode = is_terminal_or_final and w_attempt >= 10
         if _csp_enabled and w_attempt < 16:
             csp_preferred_dates = _solve_csp_reference(
                 random.Random(4242 + w_attempt) if w_attempt else None
@@ -938,8 +971,9 @@ def generate_datesheet(
         elif _csp_enabled:
             csp_preferred_dates = {}
         ok, placed = _greedy_pass(
-            _order_for(w_attempt),
+            _order_for(w_attempt, balance_mode=balance_mode),
             random.Random(7777 + w_attempt) if w_attempt else None,
+            balance_mode=balance_mode,
         )
         if not ok:
             _unplace_all(placed)
@@ -983,7 +1017,26 @@ def generate_datesheet(
         if not is_terminal_or_final:
             # Midterms intentionally compress papers into consecutive days.
             close_gaps = 0
-        plan_key = (unp_count, wide_gaps, close_gaps)
+            balance_score = 0
+        else:
+            slot_loads_attempt = defaultdict(int)
+            for d in datesheet:
+                if not d.get("is_lab"):
+                    slot_loads_attempt[d["slot_id"]] += d.get("students", 0)
+            if lab_mode in ("separate_days", "separate_week", "separate_dates"):
+                theory_ids_attempt = [
+                    s["id"] for s in sorted_slots
+                    if s.get("slot_type") != "lab" and s["date"] not in lab_dates
+                ]
+            else:
+                theory_ids_attempt = [s["id"] for s in sorted_slots]
+            vals = [slot_loads_attempt.get(sid, 0) for sid in theory_ids_attempt]
+            if vals:
+                mean_load = sum(vals) / len(vals)
+                balance_score = int(round(sum((v - mean_load) ** 2 for v in vals)))
+            else:
+                balance_score = 0
+        plan_key = (unp_count, wide_gaps, close_gaps, balance_score)
         if csp_preferred_dates:
             if plan_key < best_overall_key:
                 best_overall_key = plan_key
@@ -995,8 +1048,9 @@ def generate_datesheet(
             best_soft_remaining_labs = list(remaining_labs)
 
         # A complete plan still needs every cohort's paper gaps within the limit,
-        # and (when possible) no back-to-back papers.
-        if plan_key == (0, 0, 0):
+        # and (when possible) no back-to-back papers. Terminals keep searching
+        # all attempts so the most balanced plan among them can be chosen.
+        if plan_key[:3] == (0, 0, 0) and not is_terminal_or_final:
             break
 
         # Reset state for next attempt
@@ -1407,6 +1461,127 @@ def generate_datesheet(
                         break
                 if filled:
                     break
+
+        # Load balancing: even out written student counts across theory slots
+        # by relocating or swapping whole course groups. Only moves that keep
+        # all hard rules, never worsen cohort gap stats and never add a
+        # one-session day are accepted. Midterm front-loading stays untouched.
+        if is_terminal_or_final:
+            theory_slots = [s for s in sorted_slots if _is_theory_slot(s)]
+            slot_load = {
+                s["id"]: sum(course_weight[c] for c in _written_codes_in(s["id"]))
+                for s in theory_slots
+            }
+
+            def _single_days() -> int:
+                return sum(
+                    1 for day_slots in slots_by_day.values()
+                    if sum(1 for s in day_slots if _written_codes_in(s["id"])) == 1
+                )
+
+            base_wide, base_close = _cohort_gap_stats()
+            base_single = _single_days()
+
+            def _try_move_balanced(code: str, src: Dict[str, Any], tgt: Dict[str, Any]) -> bool:
+                nonlocal base_wide, base_close, base_single
+                w = course_weight[code]
+                unplace_written_course(code, src)
+                if not can_place_written_course(code, tgt):
+                    place_written_course(code, src)
+                    return False
+                place_written_course(code, tgt)
+                wide, close = _cohort_gap_stats()
+                single = _single_days()
+                if wide <= base_wide and close <= base_close and single <= base_single:
+                    slot_load[src["id"]] -= w
+                    slot_load[tgt["id"]] += w
+                    base_wide, base_close, base_single = wide, close, single
+                    return True
+                unplace_written_course(code, tgt)
+                place_written_course(code, src)
+                return False
+
+            def _try_swap_balanced(a: str, sa: Dict[str, Any],
+                                   b: str, sb: Dict[str, Any]) -> bool:
+                nonlocal base_wide, base_close, base_single
+                wa, wb = course_weight[a], course_weight[b]
+                unplace_written_course(a, sa)
+                unplace_written_course(b, sb)
+                if can_place_written_course(a, sb) and can_place_written_course(b, sa):
+                    place_written_course(a, sb)
+                    place_written_course(b, sa)
+                    wide, close = _cohort_gap_stats()
+                    single = _single_days()
+                    if wide <= base_wide and close <= base_close and single <= base_single:
+                        slot_load[sa["id"]] += wb - wa
+                        slot_load[sb["id"]] += wa - wb
+                        base_wide, base_close, base_single = wide, close, single
+                        return True
+                    unplace_written_course(a, sb)
+                    unplace_written_course(b, sa)
+                place_written_course(a, sa)
+                place_written_course(b, sb)
+                return False
+
+            deadline = time.monotonic() + 1.5
+            changed_any = False
+            while time.monotonic() < deadline:
+                slot_of_code = {c: _slot_of_code(c) for c in written_groups}
+                ordered_codes = sorted(
+                    [c for c in written_groups if slot_of_code.get(c) is not None],
+                    key=lambda c: (
+                        -slot_load[slot_of_code[c]["id"]],
+                        -course_weight[c],
+                        c,
+                    ),
+                )
+                moved = False
+                for code in ordered_codes:
+                    src = slot_of_code[code]
+                    w = course_weight[code]
+                    targets = sorted(
+                        [
+                            s for s in theory_slots
+                            if s["id"] != src["id"]
+                            and slot_load[s["id"]] + w < slot_load[src["id"]]
+                        ],
+                        key=lambda s: (
+                            0 if s["date"] == src["date"] else 1,
+                            slot_load[s["id"]],
+                            s["id"],
+                        ),
+                    )
+                    for tgt in targets:
+                        if _try_move_balanced(code, src, tgt):
+                            moved = changed_any = True
+                            break
+                    if moved:
+                        break
+                if not moved:
+                    for i, a in enumerate(ordered_codes):
+                        sa = _slot_of_code(a)
+                        if sa is None:
+                            continue
+                        for b in ordered_codes[i + 1:]:
+                            sb = _slot_of_code(b)
+                            if sb is None or sb["id"] == sa["id"]:
+                                continue
+                            wa, wb = course_weight[a], course_weight[b]
+                            if wa == wb:
+                                continue
+                            la, lb = slot_load[sa["id"]], slot_load[sb["id"]]
+                            if ((la - wa + wb) ** 2 + (lb - wb + wa) ** 2
+                                    >= la ** 2 + lb ** 2):
+                                continue
+                            if _try_swap_balanced(a, sa, b, sb):
+                                moved = changed_any = True
+                                break
+                        if moved:
+                            break
+                if not moved:
+                    break
+            if changed_any:
+                _rebuild_state()
 
     for code in written_groups:
         if not any(u["code"] == code for u_list in slot_courses_map.values() for u in u_list):

@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { formatTimeRange12 } from '../utils/timeFormat.js';
 import { SearchIcon } from '../components/icons.jsx';
+import Modal from '../components/Modal.jsx';
 
 export default function DatesheetPage({
   datesheet = { datesheet: [], unplaced: [] },
@@ -20,7 +21,19 @@ export default function DatesheetPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [datesheetView, setDatesheetView] = useState('theory'); // 'theory' | 'lab'
   const [isImporting, setIsImporting] = useState(false);
+  const [isScopeModalOpen, setIsScopeModalOpen] = useState(false);
+  const [generateScope, setGenerateScope] = useState('both');
   const fileInputRef = useRef(null);
+
+  const openGenerateModal = () => {
+    setGenerateScope('both');
+    setIsScopeModalOpen(true);
+  };
+
+  const confirmGenerate = () => {
+    setIsScopeModalOpen(false);
+    onGenerate(generateScope);
+  };
 
   const handleImportFileChange = async (e) => {
     const file = e.target.files?.[0];
@@ -402,7 +415,7 @@ export default function DatesheetPage({
           <button
             type="button"
             className="btn btn--primary"
-            onClick={() => onGenerate()}
+            onClick={openGenerateModal}
             disabled={isGenerating || isImporting}
           >
             {isGenerating ? 'Generating Schedule...' : 'Generate Datesheet'}
@@ -840,7 +853,7 @@ export default function DatesheetPage({
                     <button
                       type="button"
                       className="btn btn--primary"
-                      onClick={() => onGenerate()}
+                      onClick={openGenerateModal}
                       disabled={isGenerating}
                     >
                       {isGenerating ? 'Generating Schedule...' : 'Generate Datesheet Now'}
@@ -852,6 +865,71 @@ export default function DatesheetPage({
           </table>
         </div>
       </div>
+
+      <Modal
+        isOpen={isScopeModalOpen}
+        title="Generate datesheet"
+        onClose={() => !isGenerating && setIsScopeModalOpen(false)}
+        busy={isGenerating}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn--outline"
+              onClick={() => setIsScopeModalOpen(false)}
+              disabled={isGenerating}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={confirmGenerate}
+              disabled={isGenerating}
+            >
+              {isGenerating ? 'Generating...' : 'Generate'}
+            </button>
+          </>
+        }
+      >
+        <p style={{ margin: '0 0 0.75rem', fontSize: '0.9rem', color: 'var(--itms-text)' }}>
+          Select which datesheet to generate:
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+          {[
+            { value: 'both', label: 'Both (Lab + Theory)' },
+            { value: 'lab', label: 'Lab datesheet only' },
+            { value: 'theory', label: 'Theory datesheet only' },
+          ].map((option) => (
+            <label
+              key={option.value}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                padding: '0.5rem 0.65rem',
+                border: `1px solid ${generateScope === option.value ? 'var(--iiui-navy, #123c69)' : 'var(--itms-border, #d5dbe3)'}`,
+                borderRadius: '6px',
+                cursor: 'pointer',
+                fontSize: '0.88rem',
+              }}
+            >
+              <input
+                type="radio"
+                name="datesheet-generate-scope"
+                value={option.value}
+                checked={generateScope === option.value}
+                onChange={() => setGenerateScope(option.value)}
+                disabled={isGenerating}
+              />
+              {option.label}
+            </label>
+          ))}
+        </div>
+        <p style={{ margin: '0.75rem 0 0', fontSize: '0.8rem', color: 'var(--itms-text-muted)' }}>
+          The current datesheet is replaced by the selected section only.
+        </p>
+      </Modal>
     </div>
   );
 }

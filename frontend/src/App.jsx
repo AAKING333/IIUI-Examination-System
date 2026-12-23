@@ -120,7 +120,7 @@ export default function App() {
   }, [currentView]);
 
   // Generate Datesheet
-  const handleGenerateDatesheet = async () => {
+  const handleGenerateDatesheet = async (scope = 'both') => {
     if (!slots || slots.length === 0) {
       showBanner('Validation Error: Cannot generate datesheet: No time slots defined. Please configure time slots first.', 'danger');
       return;
@@ -140,7 +140,7 @@ export default function App() {
 
     setIsGenerating(true);
     try {
-      const res = await fetch('/api/datesheet/generate', { method: 'POST' });
+      const res = await fetch(`/api/datesheet/generate?scope=${encodeURIComponent(scope)}`, { method: 'POST' });
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         const errDetail = errJson.detail;
@@ -203,10 +203,11 @@ export default function App() {
       const data = await res.json();
       setDatesheet(data);
       setGenerationError(null);
+      const scopeLabel = scope === 'lab' ? 'Lab datesheet' : scope === 'theory' ? 'Theory datesheet' : 'Datesheet';
       showBanner(
         data.unplaced?.length
-          ? `Datesheet generated with ${data.unplaced.length} unplaced course(s). Check diagnostic warnings.`
-          : `Datesheet successfully generated: all ${data.datesheet?.length || 0} examination papers placed!`,
+          ? `${scopeLabel} generated with ${data.unplaced.length} unplaced course(s). Check diagnostic warnings.`
+          : `${scopeLabel} successfully generated: all ${data.datesheet?.length || 0} examination papers placed!`,
         data.unplaced?.length ? 'warning' : 'success'
       );
       loadInitialData();

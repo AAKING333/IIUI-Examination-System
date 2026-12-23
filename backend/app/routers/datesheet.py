@@ -35,9 +35,13 @@ def generate_datesheet_endpoint(
         None,
         description="Lab scheduling mode: separate_days or concurrent. Defaults to the choice saved when slots were generated.",
     ),
+    scope: Optional[str] = Query(
+        "both",
+        description="Which datesheet to generate: lab, theory, or both.",
+    ),
 ):
     """Generates the clash-free exam schedule and synchronizes active room allocations."""
-    return generate_datesheet_schedule(lab_mode=lab_mode or get_lab_mode())
+    return generate_datesheet_schedule(lab_mode=lab_mode or get_lab_mode(), scope=scope or "both")
 
 
 @router.get("")

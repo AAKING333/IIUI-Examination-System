@@ -636,8 +636,8 @@ class DataStore:
 
     def _seed_rooms(self):
         return [
-            {"id": "R26", "name": "Room 26", "rows": 10, "columns": 7, "capacity": 70, "department": "CS", "reserve_capacity": 5, "invigilators_required": 3, "room_type": "hall"},
-            {"id": "R18", "name": "Room 18", "rows": 10, "columns": 6, "capacity": 60, "department": "IT", "reserve_capacity": 5, "invigilators_required": 2, "room_type": "hall"},
+            {"id": "R26", "name": "Room 26", "rows": 10, "columns": 7, "capacity": 63, "department": "CS", "reserve_capacity": 7, "invigilators_required": 3, "room_type": "hall"},
+            {"id": "R18", "name": "Room 18", "rows": 10, "columns": 6, "capacity": 54, "department": "IT", "reserve_capacity": 6, "invigilators_required": 2, "room_type": "hall"},
             {"id": "R21", "name": "Room 21", "rows": 7, "columns": 5, "capacity": 35, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
             {"id": "R25", "name": "Room 25", "rows": 7, "columns": 5, "capacity": 35, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
             {"id": "R27", "name": "Room 27", "rows": 7, "columns": 5, "capacity": 35, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},

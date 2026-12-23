@@ -58,7 +58,7 @@
   },
   "terminal": {
     "name": "Terminal Examination",
-    "days": 10,
+    "days": 12,
     "sessions": [
       {
         "start_time": "08:45",
@@ -93,7 +93,7 @@
   "lab_days_count": 1,
   "lab": {
     "name": "Practical Lab Examination",
-    "days": 4,
+    "days": 3,
     "sessions": [
       {
         "start_time": "08:45",
