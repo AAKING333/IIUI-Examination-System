@@ -2,15 +2,48 @@ import React, { useState } from 'react';
 import Modal from '../components/Modal.jsx';
 import NumberInput from '../components/NumberInput.jsx';
 
+const parseColumnHeights = (raw, columns) => {
+  let parts = [];
+  if (Array.isArray(raw)) {
+    parts = raw.map(Number);
+  } else if (String(raw || '').trim()) {
+    parts = String(raw)
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map(Number);
+  }
+  if (columns > 0 && parts.length === Number(columns) && parts.every((n) => Number.isInteger(n) && n >= 1 && n <= 15)) {
+    return parts;
+  }
+  return null;
+};
+
+const calcRoomMetrics = ({ rows, columns, room_type, column_heights }) => {
+  const r = parseInt(rows, 10) || 0;
+  const c = parseInt(columns, 10) || 0;
+  const heights = parseColumnHeights(column_heights, c);
+  const physical = heights ? heights.reduce((a, b) => a + b, 0) : r * c;
+  const isLab = room_type === 'lab';
+  const reserve = !isLab && physical >= 50 ? c : 0;
+  const capacity = Math.max(0, physical - reserve);
+  return {
+    capacity,
+    reserve_capacity: reserve,
+    total_usable_seats: capacity + reserve,
+    physical,
+    heights,
+  };
+};
+
 const defaultForm = (room_type = 'hall') => ({
   name: '',
   department: 'CS',
   rows: 5,
   columns: 8,
-  capacity: 40,
-  reserve_capacity: 0,
   invigilators_required: 1,
   room_type,
+  column_heights: '',
 });
 
 export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
@@ -53,10 +86,9 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
         department: 'CS',
         rows: 5,
         columns: 8,
-        capacity: 40,
-        reserve_capacity: 0,
         invigilators_required: 1,
         room_type: 'lab',
+        column_heights: '',
       });
     } else {
       setFormData(defaultForm('hall'));
@@ -66,16 +98,14 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
 
   const handleOpenEdit = (room) => {
     setEditingRoom(room);
-    const capacity = Number(room.capacity || (room.rows || 0) * (room.columns || 0) || 0);
     setFormData({
       name: room.name || '',
       department: room.department || 'CS',
       rows: Number(room.rows || 0),
       columns: Number(room.columns || 0),
-      capacity,
-      reserve_capacity: Number(room.reserve_capacity || 0),
       invigilators_required: Number(room.invigilators_required || 1),
       room_type: room.room_type || (String(room.name || '').toLowerCase().includes('lab') ? 'lab' : 'hall'),
+      column_heights: Array.isArray(room.column_heights) ? room.column_heights.join(', ') : '',
     });
     setIsModalOpen(true);
   };
@@ -83,14 +113,23 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
   const handleDimensionsChange = (rows, cols) => {
     const r = parseInt(rows, 10) || 0;
     const c = parseInt(cols, 10) || 0;
-    const calc = r * c;
     setFormData((prev) => ({
       ...prev,
       rows: r,
       columns: c,
-      capacity: calc,
-      reserve_capacity: prev.room_type === 'lab' || calc < 50 ? 0 : (prev.reserve_capacity || 10),
+      column_heights: '',
     }));
+  };
+
+  const handleColumnHeightsChange = (raw) => {
+    setFormData((prev) => {
+      const next = { ...prev, column_heights: raw };
+      const parts = parseColumnHeights(raw, prev.columns);
+      if (parts) {
+        next.rows = Math.max(...parts);
+      }
+      return next;
+    });
   };
 
   const handleSubmit = async (e) => {
@@ -101,7 +140,6 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
     }
     const rows = Number(formData.rows);
     const cols = Number(formData.columns);
-    const cap = Number(formData.capacity) || (rows * cols);
 
     if (rows <= 0 || cols <= 0) {
       showBanner('Validation Error: Rows and columns must be greater than 0.', 'danger');
@@ -115,25 +153,46 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
       showBanner(`Validation Error: Number of columns cannot exceed 11 (provided: ${cols}). Maximum allowed columns is 11.`, 'danger');
       return;
     }
-    if (cap > 165) {
-      showBanner(`Validation Error: Room capacity cannot exceed 165 seats (calculated: ${cap}). Maximum capacity is 15 rows × 11 columns (165 seats).`, 'danger');
+
+    let columnHeights = null;
+    if (String(formData.column_heights || '').trim()) {
+      const parts = String(formData.column_heights).split(',').map((part) => part.trim()).filter(Boolean);
+      columnHeights = parts.map(Number);
+      if (columnHeights.length !== cols) {
+        showBanner(`Validation Error: Column heights must provide exactly ${cols} values (provided: ${columnHeights.length}).`, 'danger');
+        return;
+      }
+      if (!columnHeights.every((n) => Number.isInteger(n) && n >= 1 && n <= rows && n <= 15)) {
+        showBanner(`Validation Error: Each column height must be between 1 and ${Math.min(rows, 15)} seats.`, 'danger');
+        return;
+      }
+    }
+
+    const metrics = calcRoomMetrics({ rows, columns: cols, room_type: formData.room_type, column_heights: columnHeights || '' });
+    if (metrics.physical > 165) {
+      showBanner(`Validation Error: Room capacity cannot exceed 165 seats (calculated: ${metrics.physical}). Maximum capacity is 15 rows × 11 columns (165 seats).`, 'danger');
       return;
     }
-    if (cap < 1) {
+    if (metrics.physical < 1) {
       showBanner('Validation Error: Room capacity must be at least 1 seat.', 'danger');
       return;
     }
 
     const payload = {
-      ...formData,
       name: formData.name.trim(),
       department: (formData.department || '').trim() || 'CS',
       rows: rows,
       columns: cols,
-      capacity: cap,
-      reserve_capacity: Number(formData.reserve_capacity || 0),
       invigilators_required: Number(formData.invigilators_required || 1),
+      room_type: formData.room_type,
     };
+    if (columnHeights) {
+      payload.column_heights = columnHeights;
+    } else if (editingRoom) {
+      payload.column_heights = [];
+    } else {
+      delete payload.column_heights;
+    }
 
     setIsSubmitting(true);
     try {
@@ -185,6 +244,8 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
       setIsSubmitting(false);
     }
   };
+
+  const metrics = calcRoomMetrics(formData);
 
   return (
     <div className="itms-dash__main">
@@ -317,6 +378,13 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
               const reserve = Number(r.reserve_capacity || 0);
               const totalUsable = Number(r.total_usable_seats ?? regular + reserve);
               const isLab = r.room_type === 'lab' || String(r.name || '').toLowerCase().includes('lab');
+              const heights = Array.isArray(r.column_heights) && r.column_heights.length ? r.column_heights : [];
+              const heightGroups = {};
+              heights.forEach((h) => { heightGroups[h] = (heightGroups[h] || 0) + 1; });
+              const heightSummary = Object.entries(heightGroups)
+                .sort((a, b) => Number(b[0]) - Number(a[0]))
+                .map(([h, count]) => `${count} × ${h} seats`)
+                .join(' + ');
               return (
                 <tr key={r.id}>
                   <td>
@@ -333,7 +401,14 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
                       <span className="badge badge--secondary" style={{ fontWeight: 600 }}>Examination Hall</span>
                     )}
                   </td>
-                  <td>{r.rows} Rows &times; {r.columns} Columns</td>
+                  <td>
+                    {r.rows} Rows &times; {r.columns} Columns
+                    {heightSummary && (
+                      <div style={{ fontSize: '0.72rem', color: 'var(--itms-text-muted)' }}>
+                        Irregular: {heightSummary}
+                      </div>
+                    )}
+                  </td>
                   <td><strong>{regular}</strong> seats</td>
                   <td>{reserve > 0 ? `+${reserve} reserve` : '0 reserve'}</td>
                   <td><strong>{totalUsable}</strong> seats</td>
@@ -447,8 +522,7 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
                       name: prev.name.startsWith('Lab') ? '' : prev.name,
                       rows: prev.rows || 7,
                       columns: prev.columns || 5,
-                      capacity: (prev.rows || 7) * (prev.columns || 5),
-                      reserve_capacity: (prev.rows || 7) * (prev.columns || 5) >= 50 ? 10 : 0,
+                      column_heights: '',
                     }));
                   }}
                 />
@@ -473,9 +547,8 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
                       name: prev.name && !prev.name.startsWith('Room') ? prev.name : `Lab ${nextNum}`,
                       rows: 5,
                       columns: 8,
-                      capacity: 40,
-                      reserve_capacity: 0,
                       invigilators_required: 1,
+                      column_heights: '',
                     }));
                   }}
                 />
@@ -525,41 +598,62 @@ export default function RoomsManagement({ rooms = [], onRefresh, showBanner }) {
             </div>
           </div>
 
+          <div className="form-group">
+            <label className="form-label">Column Heights (optional, physical seats per column)</label>
+            <input
+              type="text"
+              className="form-control"
+              placeholder="e.g. 8, 8, 8, 8, 7, 7, 7, 7"
+              value={formData.column_heights || ''}
+              onChange={(e) => handleColumnHeightsChange(e.target.value)}
+            />
+            <span className="form-hint">
+              Leave blank for a uniform grid. Buffer seat is still reserved per column in 50+ seat halls.
+            </span>
+          </div>
+
           <div className="form-row">
             <div className="form-group">
-              <label className="form-label">Regular Capacity (Max 165)</label>
-              <NumberInput
-                min={1}
-                max={165}
-                value={formData.capacity}
-                onChange={(capacity) => setFormData((prev) => ({ ...prev, capacity }))}
-                required
-              />
-              <span className="form-hint">Default: Rows &times; Columns ({Number(formData.rows || 0) * Number(formData.columns || 0)} seats, max 165).</span>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Reserve Buffer</label>
-              <NumberInput
-                min={0}
-                max={100}
-                value={formData.reserve_capacity}
-                onChange={(reserve) => setFormData((prev) => ({ ...prev, reserve_capacity: reserve }))}
-                disabled={formData.room_type === 'lab'}
+              <label className="form-label">Regular Capacity (auto-calculated)</label>
+              <input
+                type="text"
+                className="form-control"
+                value={`${metrics.capacity} seats`}
+                readOnly
+                tabIndex={-1}
+                style={{ background: '#f1f5f9', fontWeight: 700 }}
               />
               <span className="form-hint">
-                Reserved for large halls (50+ capacity) hosting repeater courses.
+                Auto: {metrics.heights ? 'sum of column heights' : `Rows × Columns (${Number(formData.rows || 0)} × ${Number(formData.columns || 0)} = ${metrics.physical})`}, minus auto buffer.
+              </span>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Reserve Buffer (auto-calculated)</label>
+              <input
+                type="text"
+                className="form-control"
+                value={`${metrics.reserve_capacity} seats`}
+                readOnly
+                tabIndex={-1}
+                style={{ background: '#f1f5f9', fontWeight: 700 }}
+              />
+              <span className="form-hint">
+                Auto: 1 buffer seat per column for halls with 50+ grid seats; 0 for labs/smaller halls.
               </span>
             </div>
           </div>
 
           <div className="form-group">
-            <label className="form-label">Total Usable Seats</label>
+            <label className="form-label">Total Usable Seats (auto-calculated)</label>
             <input
               type="text"
               className="form-control"
-              value={`${Number(formData.capacity || 0) + Number(formData.reserve_capacity || 0)} seats`}
+              value={`${metrics.total_usable_seats} seats`}
               readOnly
+              tabIndex={-1}
+              style={{ background: '#f1f5f9', fontWeight: 700 }}
             />
+            <span className="form-hint">Regular Capacity + Reserve Buffer = physical grid seats ({metrics.physical}).</span>
           </div>
         </form>
       </Modal>

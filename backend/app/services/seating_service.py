@@ -9,7 +9,12 @@ from fastapi import HTTPException
 
 from data import store, enrolment_type
 from database import database
-from seating import build_seating_plan, build_seating_sheet, check_adjacent_columns
+from seating import (
+    build_seating_plan,
+    build_seating_sheet,
+    check_adjacent_columns,
+    room_column_heights,
+)
 from app.state import datesheet_state, seating_cache
 
 logger = logging.getLogger("exam_portal.seating_service")
@@ -224,6 +229,9 @@ def _max_flow_item_room(items, rooms):
     snk = "__sink__"
     cap = defaultdict(lambda: defaultdict(int))
 
+    def _room_grid_capacity(rm):
+        return sum(room_column_heights(rm)) or int(rm.get("rows") or 0) * int(rm.get("columns") or 0)
+
     def add_edge(u, v, c):
         cap[u][v] += c
 
@@ -237,9 +245,7 @@ def _max_flow_item_room(items, rooms):
         for rm in it["rooms"]:
             add_edge(i, rm["id"], n)
     for rm in rooms:
-        cap_rows = int(rm.get("rows", 0) or 0)
-        cap_cols = int(rm.get("columns", 0) or 0)
-        add_edge(rm["id"], snk, cap_rows * cap_cols)
+        add_edge(rm["id"], snk, _room_grid_capacity(rm))
 
     flow = 0
     while True:
@@ -345,7 +351,7 @@ def _resolve_fixed_room_plan(slot_id: str, slot: dict, entries: list) -> dict:
     # Spread each paper's rolls across all its listed rooms (proportional to capacity)
     # and ensure every listed room is actually used.
     room_caps = {
-        rm["id"]: int(rm.get("rows") or 0) * int(rm.get("columns") or 0)
+        rm["id"]: sum(room_column_heights(rm)) or int(rm.get("rows") or 0) * int(rm.get("columns") or 0)
         for rm in slot_room_pool
     }
     room_totals = defaultdict(int)
@@ -455,7 +461,7 @@ def _resolve_fixed_room_plan(slot_id: str, slot: dict, entries: list) -> dict:
         if leftover:
             # Spill any unplaced rolls into any slot room with spare physical capacity
             for rm in slot_room_pool:
-                cap_phys = (rm.get("rows") or 0) * (rm.get("columns") or 0)
+                cap_phys = sum(room_column_heights(rm)) or (rm.get("rows") or 0) * (rm.get("columns") or 0)
                 used_here = sum(len(r) for _, r in room_assignments[rm["id"]])
                 if used_here < cap_phys:
                     take = leftover[:cap_phys - used_here]
@@ -474,7 +480,9 @@ def _resolve_fixed_room_plan(slot_id: str, slot: dict, entries: list) -> dict:
             continue
         rows = int(rm.get("rows") or 0)
         cols = int(rm.get("columns") or 0)
-        grid = [[None] * cols for _ in range(rows)]
+        col_heights = room_column_heights(rm)
+        grid_rows = max(rows, max(col_heights) if col_heights else rows)
+        grid = [[None] * cols for _ in range(grid_rows)]
         col_paper = [None] * cols
         col_teacher = [None] * cols
         is_lab_room = rm.get("room_type") == "lab" or "lab" in str(rm.get("name", "")).lower()
@@ -505,7 +513,8 @@ def _resolve_fixed_room_plan(slot_id: str, slot: dict, entries: list) -> dict:
                     _place(it, roll, r2, c)
                     seated += 1
                     r2 += 1
-                    if r2 >= rows:
+                    col_limit = col_heights[c] if c < len(col_heights) else rows
+                    if r2 >= col_limit:
                         r2 = 0
                         c += 1
         else:
@@ -523,7 +532,8 @@ def _resolve_fixed_room_plan(slot_id: str, slot: dict, entries: list) -> dict:
                 idx = start
                 cur = start
                 r = 0
-                while r < rows:
+                col_limit = col_heights[c] if c < len(col_heights) else rows
+                while r < col_limit:
                     if pending[cur][2] >= len(pending[cur][1]):
                         nxt = None
                         for step in range(1, len(pending) + 1):
@@ -537,7 +547,7 @@ def _resolve_fixed_room_plan(slot_id: str, slot: dict, entries: list) -> dict:
                     it = pending[cur][0]
                     rolls = pending[cur][1]
                     pos = pending[cur][2]
-                    chunk = rolls[pos:pos + (rows - r)]
+                    chunk = rolls[pos:pos + (col_limit - r)]
                     if col_paper[c] is None:
                         col_paper[c] = it["code"]
                         col_teacher[c] = it["roll_teacher"].get(chunk[0], it["instructor"]) if chunk else it["instructor"]
@@ -546,20 +556,21 @@ def _resolve_fixed_room_plan(slot_id: str, slot: dict, entries: list) -> dict:
                         r += 1
                         seated += 1
                     pending[cur][2] += len(chunk)
-                    if r >= rows:
+                    if r >= col_limit:
                         idx = cur
 
         if seated <= 0:
             continue
-        phys = rows * cols
+        phys = sum(col_heights) or (rows * cols)
         util = (seated / phys * 100) if phys else 0.0
         distinct_codes = {p for p in col_paper if p}
         room_out = {
             "room_id": rm["id"],
             "room_name": rm["name"],
             "name": rm["name"],
-            "rows": rows,
+            "rows": grid_rows,
             "columns": cols,
+            "column_heights": col_heights,
             "capacity": rm.get("capacity", phys),
             "reserve_capacity": 0,
             "usable_capacity": phys,
@@ -570,7 +581,7 @@ def _resolve_fixed_room_plan(slot_id: str, slot: dict, entries: list) -> dict:
             "grid": grid,
             "column_papers": col_paper,
             "column_teachers": col_teacher,
-            "adjacent_rule_pass": True if is_lab_room else check_adjacent_columns(grid, rows, cols),
+            "adjacent_rule_pass": True if is_lab_room else check_adjacent_columns(grid, grid_rows, cols),
             "single_paper": len(distinct_codes) <= 1,
             "has_buffer_row": False,
             "buffer_row_index": None,
@@ -925,7 +936,11 @@ def save_custom_seating_plan(payload: dict) -> dict:
                 )
             count = 0
             for col_idx, col in enumerate(sheet["columns"], start=1):
-                col_rolls = [str(roll).strip() for roll in col.get("roll_nos", []) if roll and str(roll).strip()]
+                col_rolls = [
+                    str(roll).strip()
+                    for roll in col.get("roll_nos", [])
+                    if roll and str(roll).strip() and str(roll).strip().lower() != "buffer"
+                ]
                 if len(col_rolls) > 15:
                     raise HTTPException(
                         status_code=400,

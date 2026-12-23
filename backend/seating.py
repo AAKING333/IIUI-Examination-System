@@ -32,19 +32,51 @@ _PLACEHOLDER_TEACHERS = {"unassigned", "none", "tbd", "n/a", ""}
 
 
 def is_large_hall(room: Dict[str, Any]) -> bool:
-    """Large halls (50+ capacity, e.g. Room 18 and Room 26) keep their last row as a permanent buffer."""
+    """Large halls (50+ physical grid seats, e.g. Room 19-A and Room 26) keep the last seat of every column as a permanent buffer."""
     if room.get("room_type") == "lab" or "lab" in str(room.get("name", "")).lower():
         return False
-    return int(room.get("capacity", 0) or 0) >= 50
+    return sum(room_column_heights(room)) >= 50
+
+
+def room_column_heights(room: Dict[str, Any]) -> List[int]:
+    """Physical seat height of each column; uniform rooms use ``rows`` for every column."""
+    cols = int(room.get("columns", 0) or 0)
+    if cols <= 0:
+        return []
+    rows = int(room.get("rows", 0) or 0)
+    raw = room.get("column_heights")
+    if isinstance(raw, (list, tuple)) and len(raw) == cols:
+        heights = []
+        for value in raw:
+            try:
+                height = int(value)
+            except (TypeError, ValueError):
+                height = rows
+            heights.append(max(1, height))
+        return heights
+    return [rows] * cols
+
+
+def effective_column_heights(room: Dict[str, Any]) -> List[int]:
+    """Usable student seats per column after reserving the buffer seat in large halls."""
+    heights = room_column_heights(room)
+    if is_large_hall(room):
+        return [max(0, height - 1) for height in heights]
+    return heights
+
+
+def _stream_capacities(room: Dict[str, Any]) -> Tuple[int, int]:
+    heights = effective_column_heights(room)
+    return sum(heights[0::2]), sum(heights[1::2])
 
 
 def effective_student_rows(room: Dict[str, Any]) -> int:
-    rows = int(room.get("rows", 0) or 0)
-    return max(1, rows - 1) if is_large_hall(room) else rows
+    heights = effective_column_heights(room)
+    return max(heights) if heights else int(room.get("rows", 0) or 0)
 
 
 def effective_student_capacity(room: Dict[str, Any]) -> int:
-    return effective_student_rows(room) * int(room.get("columns", 0) or 0)
+    return sum(effective_column_heights(room))
 
 
 def column_papers(room: Dict[str, Any], papers: List[Dict[str, Any]]) -> List[Optional[str]]:
@@ -83,14 +115,14 @@ def paper_column_capacity(room: Dict[str, Any], papers: List[Dict[str, Any]]) ->
         return {}
     if room.get("room_type") == "lab":
         p0 = papers[0]["code"]
-        return {p["code"]: (room["rows"] * room["columns"] if p["code"] == p0 else 0) for p in papers}
+        return {p["code"]: (sum(room_column_heights(room)) if p["code"] == p0 else 0) for p in papers}
 
     target_papers = papers[:2] if len(papers) >= 2 else papers
-    student_rows = effective_student_rows(room)
+    heights = effective_column_heights(room)
     cap = {p["code"]: 0 for p in target_papers}
-    for code in column_papers(room, target_papers):
-        if code and code in cap:
-            cap[code] += student_rows
+    for c_idx, code in enumerate(column_papers(room, target_papers)):
+        if code and code in cap and c_idx < len(heights):
+            cap[code] += heights[c_idx]
     return cap
 
 
@@ -274,10 +306,7 @@ def _achievable_caps_for_rooms(rooms: List[Dict[str, Any]], rows_fn) -> List[Tup
     """
     states = {(0, 0)}
     for r in rooms:
-        sr = rows_fn(r)
-        cols = int(r.get("columns", 0) or 0)
-        maj = sr * ((cols + 1) // 2)
-        mnr = sr * (cols // 2)
+        maj, mnr = _stream_capacities(r)
         next_states = set()
         for a, b in states:
             next_states.add((a + maj, b + mnr))
@@ -426,9 +455,10 @@ def _pack_pair_into_rooms(
         cols_meta: List[Tuple[int, int, int]] = []
         for r_idx, room in enumerate(combo):
             cp = column_papers(room, target)
+            heights = effective_column_heights(room)
             for c_idx, c_code in enumerate(cp):
-                if c_code == code:
-                    cols_meta.append((r_idx, c_idx, room["rows"]))
+                if c_code == code and c_idx < len(heights):
+                    cols_meta.append((r_idx, c_idx, heights[c_idx]))
 
         allocs = _allocate_paper_columns(
             p["groups"],
@@ -449,8 +479,8 @@ def _compute_active_reserve_capacity(
     col_papers: List[Optional[str]],
     active_sbr: Dict[str, Dict[str, Any]],
 ) -> int:
-    """Reserve-seat rule: large halls (Room 18 and Room 26) always keep the last row
-    empty as buffer seats, regardless of whether repeaters are seated."""
+    """Reserve-seat rule: large halls (Room 19-A and Room 26) always keep the last
+    seat of every column empty as buffer seats, regardless of whether repeaters are seated."""
     if not is_large_hall(room):
         return 0
     return int(room.get("columns", 0) or 0)
@@ -465,7 +495,7 @@ def _search_best_combo(
     allow_mix_teachers: bool = False,
 ) -> Optional[List[Dict[str, Any]]]:
     """Finds the smallest-waste subset of active_rooms that satisfies packing constraints.
-    Prioritizes large rooms (50+ cap: Room 26 & 18) for courses with repeaters (>= 5 repeaters)."""
+    Prioritizes large rooms (50+ cap: Room 26 & 19-A) for courses with repeaters (>= 5 repeaters)."""
     if not active_rooms:
         return None
 
@@ -697,16 +727,18 @@ def build_seating_sheet(
     cols_out = []
     rotation = room_out.get("column_papers") or []
     col_teachers_meta = room_out.get("column_teachers") or []
+    phys_heights = room_column_heights(room_out)
 
     for c in range(room_out["columns"]):
         paper = rotation[c] if c < len(rotation) else None
+        col_height = phys_heights[c] if c < len(phys_heights) else int(room_out["rows"])
         raw_rolls = []
         raw_cell_papers = []
         raw_cell_teachers = []
         distinct_papers = []
         distinct_teachers = []
 
-        for r in range(room_out["rows"]):
+        for r in range(col_height):
             cell = room_out["grid"][r][c]
             if cell:
                 if cell.get("is_buffer") or str(cell.get("roll_no")).strip().lower() == "buffer":
@@ -725,7 +757,7 @@ def build_seating_sheet(
                     raw_rolls.append(cell["roll_no"])
                     raw_cell_papers.append(c_code)
                     raw_cell_teachers.append(c_inst)
-            elif room_out.get("has_buffer_row") and r == room_out["rows"] - 1:
+            elif room_out.get("has_buffer_row") and r == col_height - 1:
                 raw_rolls.append("Buffer")
                 raw_cell_papers.append("Buffer")
                 raw_cell_teachers.append("")
@@ -815,16 +847,20 @@ def _verify_empty_chairs_rule(
     # Collect per-(course_code, teacher) sequence of column heights and occupied counts in seat order
     seq: Dict[Tuple[str, str], List[Tuple[int, int]]] = {}
     for room in rooms_out:
-        rows = room["rows"]
+        heights = effective_column_heights(room)
         col_papers = room.get("column_papers") or []
         col_teachers = room.get("column_teachers") or []
         for c in range(room["columns"]):
             code = col_papers[c] if c < len(col_papers) else None
             if not code:
                 continue
+            height = heights[c] if c < len(heights) else room["rows"]
             teacher = col_teachers[c] if c < len(col_teachers) and col_teachers[c] is not None else ""
-            occupied = sum(1 for r in range(rows) if room["grid"][r][c] is not None)
-            seq.setdefault((code, teacher), []).append((rows, occupied))
+            occupied = sum(
+                1 for r in range(height)
+                if room["grid"][r][c] is not None and not room["grid"][r][c].get("is_buffer")
+            )
+            seq.setdefault((code, teacher), []).append((height, occupied))
 
     for key, student_count in expected_groups.items():
         if student_count <= 0:
@@ -906,11 +942,14 @@ def _seat_labs_in_open_hall_vacancies(
     open_halls = [rm for rm in hall_rooms if (rm.get("seated") or 0) > 0]
     for rm in open_halls:
         cols = int(rm.get("columns") or 0)
-        rows = int(rm.get("rows") or 0)
-        if cols <= 0 or rows <= 0:
+        if cols <= 0:
+            continue
+        phys_heights = room_column_heights(rm)
+        student_heights = effective_column_heights(rm)
+        student_rows = max(student_heights) if student_heights else 0
+        if student_rows <= 0:
             continue
         use_buf = bool(rm.get("has_buffer_row"))
-        student_rows = max(1, rows - (1 if use_buf else 0))
         grid = rm.get("grid") or []
         col_paper = list(rm.get("column_papers") or [])
         col_teacher = list(rm.get("column_teachers") or [])
@@ -919,9 +958,12 @@ def _seat_labs_in_open_hall_vacancies(
         for c in range(cols):
             if c >= len(col_paper) or col_paper[c]:
                 continue
+            col_student_rows = student_heights[c] if c < len(student_heights) else student_rows
+            if col_student_rows <= 0:
+                continue
             if any(
                 grid[r][c] and not grid[r][c].get("is_buffer")
-                for r in range(min(student_rows, len(grid)))
+                for r in range(min(col_student_rows, len(grid)))
             ):
                 continue
 
@@ -945,7 +987,7 @@ def _seat_labs_in_open_hall_vacancies(
                 )
             )
             chosen = eligible[0]
-            take = min(student_rows, len(chosen["rolls"]))
+            take = min(col_student_rows, len(chosen["rolls"]))
             taken_rolls = chosen["rolls"][:take]
             chosen["rolls"] = chosen["rolls"][take:]
 
@@ -961,23 +1003,27 @@ def _seat_labs_in_open_hall_vacancies(
                     "instructor": chosen["instructor"],
                     "seat": f"Row {r + 1}, Col {c + 1}",
                 }
-            if use_buf and rows - 1 < len(grid):
-                grid[rows - 1][c] = {
-                    "roll_no": "Buffer",
-                    "name": "Buffer Seat",
-                    "course_code": chosen["course_code"],
-                    "instructor": chosen["instructor"],
-                    "seat": f"Row {rows}, Col {c + 1} (Buffer)",
-                    "is_buffer": True,
-                }
+            if use_buf:
+                last_r = (phys_heights[c] if c < len(phys_heights) else int(rm.get("rows") or 0)) - 1
+                if 0 <= last_r < len(grid):
+                    grid[last_r][c] = {
+                        "roll_no": "Buffer",
+                        "name": "Buffer Seat",
+                        "course_code": chosen["course_code"],
+                        "instructor": chosen["instructor"],
+                        "seat": f"Row {last_r + 1}, Col {c + 1} (Buffer)",
+                        "is_buffer": True,
+                    }
             changed = True
 
         if changed:
+            rows = len(grid)
+            grid_rows = len(grid)
             seated_cnt = sum(
-                1 for r in range(rows) for c in range(cols)
+                1 for r in range(grid_rows) for c in range(cols)
                 if grid[r][c] and not grid[r][c].get("is_buffer")
             )
-            usable_cap = int(rm.get("usable_capacity") or (student_rows * cols))
+            usable_cap = int(rm.get("usable_capacity") or sum(student_heights))
             util = (seated_cnt / usable_cap * 100) if usable_cap else 0.0
             distinct_codes = { _extract_base_course(p) for p in col_paper if p }
             rm["column_papers"] = col_paper
@@ -985,7 +1031,7 @@ def _seat_labs_in_open_hall_vacancies(
             rm["seated"] = seated_cnt
             rm["utilisation_pct"] = round(util, 1)
             rm["utilisation_flag"] = "LOW" if util < 70 else ("OK" if util >= 85 else "FAIR")
-            rm["adjacent_rule_pass"] = check_adjacent_columns(grid, rows, cols)
+            rm["adjacent_rule_pass"] = check_adjacent_columns(grid, len(grid), cols)
             rm["single_paper"] = len(distinct_codes) <= 1
             rm["seating_sheet"] = build_seating_sheet(rm, merged_inst_map, student_by_roll=active_sbr)
 
@@ -1148,6 +1194,7 @@ def _build_lab_seating_plan(
             "name": room["name"],
             "rows": rows,
             "columns": cols,
+            "column_heights": room_column_heights(room),
             "capacity": room["capacity"],
             "reserve_capacity": 0,
             "usable_capacity": r_usable,
@@ -1180,18 +1227,15 @@ def _build_lab_seating_plan(
     }
 
 
-def _choose_room_parity(rem_s0: int, rem_s1: int, rows: int, cols: int) -> bool:
+def _choose_room_parity(rem_s0: int, rem_s1: int, room: Dict[str, Any]) -> bool:
     """Return True if Stream 1 should take the even (major) columns in this room."""
     if rem_s0 <= 0 and rem_s1 > 0:
         return True
     if rem_s1 <= 0:
         return False
-    major_cols = (cols + 1) // 2
-    minor_cols = cols // 2
-    if major_cols == minor_cols:
+    maj_cap, min_cap = _stream_capacities(room)
+    if maj_cap == min_cap:
         return False
-    maj_cap = rows * major_cols
-    min_cap = rows * minor_cols
     fit_normal = (rem_s0 <= maj_cap and rem_s1 <= min_cap)
     fit_flip = (rem_s1 <= maj_cap and rem_s0 <= min_cap)
     if fit_flip and not fit_normal:
@@ -1230,9 +1274,12 @@ def _pack_queues_into_room_pool(
         rows, cols = room["rows"], room["columns"]
         is_lab = (room.get("room_type") == "lab" or "lab" in (room.get("name") or "").lower())
         use_buffer_row = is_large_hall(room)
-        student_rows = (rows - 1) if use_buffer_row else rows
+        phys_heights = room_column_heights(room)
+        student_heights = effective_column_heights(room)
+        student_rows = max(student_heights) if student_heights else rows
+        grid_rows = max(rows, max(phys_heights) if phys_heights else rows)
 
-        grid = [[None] * cols for _ in range(rows)]
+        grid = [[None] * cols for _ in range(grid_rows)]
         col_paper = [None] * cols
         col_teacher = [None] * cols
         seated = 0
@@ -1244,6 +1291,7 @@ def _pack_queues_into_room_pool(
         if is_lab:
             q_type = 0 if s0_idx < len(s0_queue) else 1
             for c in range(cols):
+                col_student_rows = student_heights[c] if c < len(student_heights) else student_rows
                 curr_q = s0_queue if q_type == 0 else s1_queue
                 curr_idx = s0_idx if q_type == 0 else s1_idx
                 if curr_idx < len(curr_q):
@@ -1251,7 +1299,7 @@ def _pack_queues_into_room_pool(
                     room_teachers.add(tc)
                     col_paper[c] = cd
                     col_teacher[c] = tc
-                    for r in range(student_rows):
+                    for r in range(col_student_rows):
                         curr_idx = s0_idx if q_type == 0 else s1_idx
                         if curr_idx < len(curr_q):
                             c_code, teacher, roll = curr_q[curr_idx]
@@ -1280,7 +1328,7 @@ def _pack_queues_into_room_pool(
                 # Same base course with a different teacher may continue in the same
                 # column ONLY if neither adjacent column (c-1 or c+1) hosts that course.
                 if c_idx > 0:
-                    for rr in range(student_rows):
+                    for rr in range(grid_rows):
                         adj = grid[rr][c_idx - 1]
                         if adj and not adj.get("is_buffer"):
                             if _extract_base_course(adj.get("course_code", "")) == cand_base:
@@ -1292,10 +1340,13 @@ def _pack_queues_into_room_pool(
                 return True
 
             flip_parity = _choose_room_parity(
-                len(s0_queue) - s0_idx, len(s1_queue) - s1_idx, student_rows, cols
+                len(s0_queue) - s0_idx, len(s1_queue) - s1_idx, room
             )
 
             for c in range(cols):
+                col_student_rows = student_heights[c] if c < len(student_heights) else student_rows
+                if col_student_rows <= 0:
+                    continue
                 use_s0 = ((c % 2 == 0) and not flip_parity) or ((c % 2 == 1) and flip_parity)
                 curr_q = s0_queue if use_s0 else s1_queue
                 opp_q = s1_queue if use_s0 else s0_queue
@@ -1331,7 +1382,7 @@ def _pack_queues_into_room_pool(
 
                 col_paper[c] = cd
                 col_teachers_seen = []
-                for r in range(student_rows):
+                for r in range(col_student_rows):
                     curr_idx = s0_idx if use_s0 else s1_idx
                     if curr_idx >= len(curr_q):
                         break
@@ -1362,11 +1413,13 @@ def _pack_queues_into_room_pool(
 
         records.append({
             "room": room,
-            "rows": rows,
+            "rows": grid_rows,
             "cols": cols,
             "is_lab": is_lab,
             "use_buffer_row": use_buffer_row,
             "student_rows": student_rows,
+            "phys_heights": phys_heights,
+            "student_heights": student_heights,
             "grid": grid,
             "col_paper": col_paper,
             "col_teacher": col_teacher,
@@ -1398,18 +1451,16 @@ def _select_optimal_halls(
         return effective_student_rows(rm)
 
     def _usable(rm: Dict[str, Any]) -> int:
-        cols = rm.get("columns", 0)
-        sr = _student_rows(rm)
         if is_single_paper:
-            return sr * ((cols + 1) // 2)
-        return sr * cols
+            return _stream_capacities(rm)[0]
+        return effective_student_capacity(rm)
 
     def _combo_packs_completely(combo_sorted: List[Dict[str, Any]]) -> bool:
         if is_single_paper or not slot_groups or len(slot_groups) <= 1:
             return True
         ach_caps = _achievable_caps_for_rooms(combo_sorted, _student_rows)
-        ev = sum(_student_rows(r) * ((r["columns"] + 1) // 2) for r in combo_sorted)
-        od = sum(_student_rows(r) * (r["columns"] // 2) for r in combo_sorted)
+        ev = sum(_stream_capacities(r)[0] for r in combo_sorted)
+        od = sum(_stream_capacities(r)[1] for r in combo_sorted)
         s0, s1 = _partition_stream_strictly(slot_groups, ev, od, achievable_caps=ach_caps)
         q0 = _paper_ordered_queue(s0)
         q1 = _paper_ordered_queue(s1)
@@ -1537,8 +1588,8 @@ def _build_hall_seating_plan(
 
     if len(slot_groups) > 1:
         achievable = _achievable_caps_for_rooms(chosen, _room_student_rows)
-        even_cap = sum(_room_student_rows(r) * ((r["columns"] + 1) // 2) for r in chosen)
-        odd_cap = sum(_room_student_rows(r) * (r["columns"] // 2) for r in chosen)
+        even_cap = sum(_stream_capacities(r)[0] for r in chosen)
+        odd_cap = sum(_stream_capacities(r)[1] for r in chosen)
         s0, s1 = _partition_stream_strictly(
             slot_groups, even_cap, odd_cap, achievable_caps=achievable
         )
@@ -1566,29 +1617,36 @@ def _build_hall_seating_plan(
             col_paper = rec["col_paper"]
             col_teacher = rec["col_teacher"]
             seated = rec["seated"]
+            phys_heights = rec.get("phys_heights") or room_column_heights(room)
+            student_heights = rec.get("student_heights") or effective_column_heights(room)
+            grid_rows = len(grid)
 
             if use_buffer_row:
                 for c in range(cols):
-                    grid[rows - 1][c] = {
-                        "roll_no": "Buffer",
-                        "name": "Buffer Seat",
-                        "course_code": col_paper[c] or "",
-                        "instructor": col_teacher[c] or "",
-                        "seat": f"Row {rows}, Col {c + 1} (Buffer)",
-                        "is_buffer": True,
-                    }
+                    last_r = (phys_heights[c] if c < len(phys_heights) else rows) - 1
+                    if 0 <= last_r < grid_rows:
+                        grid[last_r][c] = {
+                            "roll_no": "Buffer",
+                            "name": "Buffer Seat",
+                            "course_code": col_paper[c] or "",
+                            "instructor": col_teacher[c] or "",
+                            "seat": f"Row {last_r + 1}, Col {c + 1} (Buffer)",
+                            "is_buffer": True,
+                        }
 
             reserve_cap = cols if use_buffer_row else 0
-            util = (seated / (student_rows * cols) * 100) if (student_rows and cols) else 0
+            usable_cap = sum(student_heights)
+            util = (seated / usable_cap * 100) if usable_cap else 0
             room_out = {
                 "room_id": room["id"],
                 "room_name": room["name"],
                 "name": room["name"],
                 "rows": rows,
                 "columns": cols,
+                "column_heights": list(phys_heights),
                 "capacity": room["capacity"],
                 "reserve_capacity": reserve_cap,
-                "usable_capacity": student_rows * cols,
+                "usable_capacity": usable_cap,
                 "total_usable_seats": room["capacity"],
                 "seated": seated,
                 "utilisation_pct": round(util, 1),
@@ -1596,7 +1654,7 @@ def _build_hall_seating_plan(
                 "grid": grid,
                 "column_papers": col_paper,
                 "column_teachers": col_teacher,
-                "adjacent_rule_pass": True if is_lab else check_adjacent_columns(grid, rows, cols),
+                "adjacent_rule_pass": True if is_lab else check_adjacent_columns(grid, grid_rows, cols),
                 "single_paper": is_lab,
                 "has_buffer_row": use_buffer_row,
                 "buffer_row_index": (rows - 1) if use_buffer_row else None,
@@ -1622,12 +1680,12 @@ def _build_hall_seating_plan(
         # Single paper in slot: seat even columns, odd columns vacant
         g = slot_groups[0] if slot_groups else None
         s0_queue = [(g["code"], g["instructor"], r) for r in g["rolls"]] if g else []
-        even_cap = sum(_room_student_rows(r) * ((r["columns"] + 1) // 2) for r in chosen)
+        even_cap = sum(_stream_capacities(r)[0] for r in chosen)
         while len(s0_queue) > even_cap and len(chosen) < len(all_rooms):
             for r in all_rooms:
                 if r not in chosen:
                     chosen.append(r)
-                    even_cap += _room_student_rows(r) * ((r["columns"] + 1) // 2)
+                    even_cap += _stream_capacities(r)[0]
                     break
 
         s0_idx = 0
@@ -1635,18 +1693,21 @@ def _build_hall_seating_plan(
         for room in chosen:
             rows, cols = room["rows"], room["columns"]
             use_buffer_row = is_large_hall(room)
-            student_rows = (rows - 1) if use_buffer_row else rows
+            phys_heights = room_column_heights(room)
+            student_heights = effective_column_heights(room)
+            grid_rows = max(rows, max(phys_heights) if phys_heights else rows)
 
-            grid = [[None] * cols for _ in range(rows)]
+            grid = [[None] * cols for _ in range(grid_rows)]
             col_paper = [None] * cols
             col_teacher = [None] * cols
             seated = 0
             for c in range(cols):
                 if c % 2 == 0 and s0_idx < len(s0_queue):
+                    col_student_rows = student_heights[c] if c < len(student_heights) else 0
                     cd, tc, _ = s0_queue[s0_idx]
                     col_paper[c] = cd
                     col_teacher[c] = tc
-                    for r in range(student_rows):
+                    for r in range(col_student_rows):
                         if s0_idx < len(s0_queue):
                             c_code, teacher, roll = s0_queue[s0_idx]
                             grid[r][c] = {
@@ -1663,26 +1724,30 @@ def _build_hall_seating_plan(
 
             if use_buffer_row:
                 for c in range(cols):
-                    grid[rows - 1][c] = {
-                        "roll_no": "Buffer",
-                        "name": "Buffer Seat",
-                        "course_code": col_paper[c] or "",
-                        "instructor": col_teacher[c] or "",
-                        "seat": f"Row {rows}, Col {c + 1} (Buffer)",
-                        "is_buffer": True,
-                    }
+                    last_r = (phys_heights[c] if c < len(phys_heights) else rows) - 1
+                    if 0 <= last_r < grid_rows:
+                        grid[last_r][c] = {
+                            "roll_no": "Buffer",
+                            "name": "Buffer Seat",
+                            "course_code": col_paper[c] or "",
+                            "instructor": col_teacher[c] or "",
+                            "seat": f"Row {last_r + 1}, Col {c + 1} (Buffer)",
+                            "is_buffer": True,
+                        }
 
             reserve_cap = cols if use_buffer_row else 0
-            util = (seated / (student_rows * ((cols + 1) // 2)) * 100) if (student_rows and cols) else 0
+            even_usable = sum(student_heights[0::2])
+            util = (seated / even_usable * 100) if even_usable else 0
             room_out = {
                 "room_id": room["id"],
                 "room_name": room["name"],
                 "name": room["name"],
                 "rows": rows,
                 "columns": cols,
+                "column_heights": list(phys_heights),
                 "capacity": room["capacity"],
                 "reserve_capacity": reserve_cap,
-                "usable_capacity": student_rows * cols,
+                "usable_capacity": sum(student_heights),
                 "total_usable_seats": room["capacity"],
                 "seated": seated,
                 "utilisation_pct": round(util, 1),
@@ -1690,7 +1755,7 @@ def _build_hall_seating_plan(
                 "grid": grid,
                 "column_papers": col_paper,
                 "column_teachers": col_teacher,
-                "adjacent_rule_pass": check_adjacent_columns(grid, rows, cols),
+                "adjacent_rule_pass": check_adjacent_columns(grid, grid_rows, cols),
                 "single_paper": True,
                 "has_buffer_row": use_buffer_row,
                 "buffer_row_index": (rows - 1) if use_buffer_row else None,

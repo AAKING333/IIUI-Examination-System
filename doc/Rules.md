@@ -102,7 +102,7 @@ Implemented across Pydantic schemas (`backend/main.py`), `DataStore` (`backend/d
 
 | Entity | Constraints, Normalization & Safeguards |
 | --- | --- |
-| **Rooms** | - `name`: `1..100` chars (trimmed).<br>- `rows`: `1..50`; `columns`: `1..50`.<br>- `capacity`: optional override `1..2500`; if omitted or `<= 0`, defaults to `rows * columns`.<br>- **Last-Room Safeguard:** Deleting a room is blocked (`HTTP 400` in `DELETE /api/rooms/{room_id}`, button disabled in `RoomsManagement.jsx`) when `len(rooms) <= 1`. |
+| **Rooms** | - `name`: `1..100` chars (trimmed).<br>- `rows`: `1..15`; `columns`: `1..11` (or physical heights per column for irregular layouts).<br>- **Auto-calculated (not editable):** regular `capacity` and `reserve_capacity` are derived server-side from the physical grid (`rows × columns`, or sum of `column_heights`); halls with 50+ physical seats reserve 1 buffer seat per column; `total_usable_seats = capacity + reserve_capacity`. Manual `capacity`/`reserve_capacity` values from clients are ignored.<br>- **Last-Room Safeguard:** Deleting a room is blocked (`HTTP 400` in `DELETE /api/rooms/{room_id}`, button disabled in `RoomsManagement.jsx`) when `len(rooms) <= 1`. |
 | **Courses** | - `code`: `2..20` chars, normalized uppercase, must be unique (`HTTP 400` on duplicate).<br>- `title`: `2..150` chars.<br>- `credit_hours`: integer `1..6` (default `3`).<br>- **Cascade Delete:** Deleting a course automatically removes all matching instructor assignments and removes the course from all students' `enrolments` and `courses`, then rebuilds indexes. |
 | **Instructor Assignments** | - `program` (`2..50` upper), `batch` (`2..20` upper), `section` (`1..10` upper), `course_code` (`2..20` upper), `instructor` (`2..120`).<br>- **Referential Integrity:** Creating or updating an assignment fails (`HTTP 400`) if `course_code` does not exist in the courses directory. |
 | **Students & Enrolments** | - `roll_no`: `3..30` chars, normalized uppercase on creation, must be unique (`HTTP 400` on duplicate); locked against modification in edit UI (`StudentsManagement.jsx`).<br>- `name` / `father_name`: `2..100` chars; `program`: `2..50`; `batch`: `2..20`; `section`: `1..10` upper; `faculty`: `2..120` (defaults to `"Computing and Information Technology"`).<br>- Each enrolment specifies `course` and `type` constrained to `regular` or `back` (normalized to `"regular"` if unrecognized).<br>- Frontend student form requires at least `1` enrolled course. |
@@ -173,13 +173,13 @@ Matches `doc/reference_datesheet.xlsx` structure:
   - Zero vacant alternate columns exist in full halls; trailing buffer chairs (>= 5 chairs) are kept at the end of the final room.
 - **Single Source of Truth & Immediate SQLite Persistence:**
   - All room dimensions, courses, instructor assignments, students, and time slots are persisted immediately to `backend/exam_portal.sqlite3` via `self.save()` on every mutation.
-  - Exact hall and lab dimensions configured in database: Room 25 (7x5=35), Room 26 (10x7=70), Room 27 (7x5=35), Room 18 (10x6=60), Room 21 (7x5=35), Room 28 (7x5=35), and Labs 2, 3, 4, 5 (5x5=25 each).
+  - Exact hall and lab dimensions configured in database: Room 25 (7x5=35), Room 26 (10x7=63 usable after buffer), Room 27 (7x5=35), Room 19-A (8 columns with heights 8,8,8,8,7,7,7,7 = 60 physical seats; 52 usable after per-column buffer), Room 19-B (7x5=35), Room 21 (7x5=35), Room 28 (7x5=35), and Labs 2–7 (5x8=40 each).
 
 ### 5.6 Session Capacity & Strict Room Type Isolation Rules
 - **Maximum 330 Students per Slot:** In any single examination session / time slot, the total student count across all scheduled courses (written + lab) must not exceed round about 330 students (`max <= 330`).
 - **Strict Room Type Isolation:**
   - **Lab Exams:** Must strictly and exclusively be allocated to Computer Labs (`Lab 2`, `Lab 3`, `Lab 4`, `Lab 5`). Lab courses must NEVER be assigned to an examination hall room.
-  - **Written Exams:** Must strictly and exclusively be allocated to Examination Halls (`Room 25`, `Room 26`, `Room 27`, `Room 18`, `Room 21`, `Room 28`). Written courses must NEVER be assigned to a computer lab room.
+  - **Written Exams:** Must strictly and exclusively be allocated to Examination Halls (`Room 25`, `Room 26`, `Room 27`, `Room 19-A`, `Room 19-B`, `Room 21`, `Room 28`). Written courses must NEVER be assigned to a computer lab room.
   - **Real-Time Seating Synchronization:** Datesheet room pills and export columns strictly verify `is_lab == is_lab_room` and match the exact seated course code in each room's grid.
 
 ---
@@ -188,7 +188,7 @@ Matches `doc/reference_datesheet.xlsx` structure:
 
 ### 6.1 Staffing Requirements
 - **Room 26:** Requires three invigilators.
-- **Room 18:** Requires two invigilators.
+- **Room 19-A:** Requires two invigilators.
 - **Other examination halls:** Require the standard configured number of invigilators.
 - **Computer labs:** Require exactly one invigilator: the course instructor conducting that lab examination.
 - A faculty member must not be assigned to two rooms or duties in the same time slot.

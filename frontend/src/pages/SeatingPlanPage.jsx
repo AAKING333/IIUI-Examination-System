@@ -1463,8 +1463,13 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                   <tr key={ri}>
                     {sheet.columns.map((col, colIdx) => {
                       const rollVal = (col.roll_nos[ri] || '').trim();
-                      const isBufferCell = (hasBufferRow && ri === maxRows - 1) || rollVal.toLowerCase() === 'buffer';
-                      const isVacant = !rollVal && !isBufferCell;
+                      const columnHeight = Number(
+                        (Array.isArray(room.column_heights) && room.column_heights[colIdx]) || maxRows
+                      );
+                      const beyondColumn = columnHeight > 0 && ri >= columnHeight;
+                      const isBufferCell = !beyondColumn && (rollVal.toLowerCase() === 'buffer' ||
+                        (hasBufferRow && ri === columnHeight - 1 && (col.roll_nos?.length || 0) >= columnHeight));
+                      const isVacant = !rollVal && !isBufferCell && !beyondColumn;
                       const isSelected =
                         selectedSeat &&
                         selectedSeat.roomIdx === roomIdx &&
@@ -1486,7 +1491,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                         : null;
 
                       let cellClass = '';
-                      if (isEditMode) {
+                      if (isEditMode && !beyondColumn) {
                         cellClass += ' seat-cell--editable';
                         if (isSelected) cellClass += ' seat-cell--selected';
                         else if (isTargetVacant) cellClass += ' seat-cell--vacant-target';
@@ -1507,6 +1512,7 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                           id={`cell-${room.room_id}-${colIdx}-${ri}`}
                           className={cellClass.trim()}
                           onClick={() => {
+                            if (beyondColumn) return;
                             if (isEditMode && !isBufferCell) {
                               handleCellClick(roomIdx, colIdx, ri);
                             } else if (rollVal && !isBufferCell) {
@@ -1522,22 +1528,24 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                           tabIndex={!isEditMode && rollVal && !isBufferCell ? 0 : undefined}
                           style={{
                             borderRight: '1px solid #cbd5e1',
-                            borderLeft: !isVacant && !isBufferCell && courseTheme ? `3px solid ${courseTheme.border}` : undefined,
+                            borderLeft: !beyondColumn && !isVacant && !isBufferCell && courseTheme ? `3px solid ${courseTheme.border}` : undefined,
                             fontWeight: rollVal ? 700 : 400,
                             fontSize: '0.74rem',
                             fontFamily: rollVal || isBufferCell ? 'monospace' : 'inherit',
-                            cursor: !isEditMode && rollVal && !isBufferCell ? 'pointer' : undefined,
+                            cursor: !beyondColumn && !isEditMode && rollVal && !isBufferCell ? 'pointer' : undefined,
                             background: isSelected
                               ? undefined
-                              : isThisHighlighted
-                                ? '#fef08a'
-                                : isBufferCell
-                                  ? '#e2e8f0'
-                                  : isRepeater
-                                    ? '#fde68a'
-                                    : isVacant
-                                      ? '#fafafa'
-                                      : (courseTheme ? courseTheme.bg : 'transparent'),
+                              : beyondColumn
+                                ? '#f1f5f9'
+                                : isThisHighlighted
+                                  ? '#fef08a'
+                                  : isBufferCell
+                                    ? '#e2e8f0'
+                                    : isRepeater
+                                      ? '#fde68a'
+                                      : isVacant
+                                        ? '#fafafa'
+                                        : (courseTheme ? courseTheme.bg : 'transparent'),
                             color: isBufferCell
                               ? '#334155'
                               : isRepeater
@@ -1558,7 +1566,9 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                             textAlign: isBufferCell ? 'center' : 'inherit',
                           }}
                           title={
-                            isBufferCell
+                            beyondColumn
+                              ? 'No physical seat in this column'
+                              : isBufferCell
                               ? 'Buffer seat (reserved in last row for repeaters and exam contingency)'
                               : rollVal
                                 ? [
@@ -1580,7 +1590,9 @@ export default function SeatingPlanPage({ slots = [], datesheet = { datesheet: [
                                   : undefined
                           }
                         >
-                          {isBufferCell ? (
+                          {beyondColumn ? (
+                            <span style={{ color: '#cbd5e1', fontSize: '0.68rem' }}>—</span>
+                          ) : isBufferCell ? (
                             <span
                               style={{
                                 display: 'inline-block',

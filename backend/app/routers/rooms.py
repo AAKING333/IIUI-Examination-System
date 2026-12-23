@@ -37,11 +37,10 @@ def create_room(room: RoomIn):
             room.name,
             room.rows,
             room.columns,
-            room.capacity,
-            room.room_type,
-            room.department,
-            room.reserve_capacity,
-            room.invigilators_required,
+            room_type=room.room_type,
+            department=room.department,
+            invigilators_required=room.invigilators_required,
+            column_heights=room.column_heights,
         )
         seating_cache.clear()
         return _with_totals(new_room)
@@ -57,11 +56,10 @@ def update_room(room_id: str, room: RoomIn):
             room.name,
             room.rows,
             room.columns,
-            room.capacity,
-            room.room_type,
-            room.department,
-            room.reserve_capacity,
-            room.invigilators_required,
+            room_type=room.room_type,
+            department=room.department,
+            invigilators_required=room.invigilators_required,
+            column_heights=room.column_heights,
         )
         if not updated:
             raise HTTPException(status_code=404, detail=f"Room '{room_id}' not found.")

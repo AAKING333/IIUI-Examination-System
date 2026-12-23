@@ -637,7 +637,8 @@ class DataStore:
     def _seed_rooms(self):
         return [
             {"id": "R26", "name": "Room 26", "rows": 10, "columns": 7, "capacity": 63, "department": "CS", "reserve_capacity": 7, "invigilators_required": 3, "room_type": "hall"},
-            {"id": "R18", "name": "Room 18", "rows": 10, "columns": 6, "capacity": 54, "department": "IT", "reserve_capacity": 6, "invigilators_required": 2, "room_type": "hall"},
+            {"id": "R18", "name": "Room 19-A", "rows": 8, "columns": 8, "column_heights": [8, 8, 8, 8, 7, 7, 7, 7], "capacity": 52, "department": "IT", "reserve_capacity": 8, "invigilators_required": 2, "room_type": "hall"},
+            {"id": "R29", "name": "Room 19-B", "rows": 7, "columns": 5, "capacity": 35, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
             {"id": "R21", "name": "Room 21", "rows": 7, "columns": 5, "capacity": 35, "department": "IT", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
             {"id": "R25", "name": "Room 25", "rows": 7, "columns": 5, "capacity": 35, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
             {"id": "R27", "name": "Room 27", "rows": 7, "columns": 5, "capacity": 35, "department": "CS", "reserve_capacity": 0, "invigilators_required": 1, "room_type": "hall"},
@@ -958,7 +959,33 @@ class DataStore:
     def get_room(self, room_id: str) -> Optional[Dict[str, Any]]:
         return next((r for r in self.rooms if r["id"] == room_id), None)
 
-    def add_room(self, name: str, rows: int, columns: int, capacity: Optional[int] = None, room_type: Optional[str] = None, department: Optional[str] = None, reserve_capacity: Optional[int] = None, invigilators_required: Optional[int] = None) -> Dict[str, Any]:
+    @staticmethod
+    def _normalize_column_heights(column_heights: Optional[List[int]], rows: int, columns: int) -> List[int]:
+        if not column_heights:
+            return []
+        heights = [int(h) for h in column_heights]
+        if len(heights) != columns:
+            raise ValueError(f"Column heights must provide exactly {columns} values (provided: {len(heights)}).")
+        if any(h < 1 or h > 15 for h in heights):
+            raise ValueError("Each column height must be between 1 and 15 seats.")
+        if max(heights) > rows:
+            raise ValueError(f"Column heights cannot exceed rows ({rows}).")
+        return heights
+
+    @staticmethod
+    def _derive_room_capacity(rows: int, columns: int, room_type: str, name: str, heights: List[int]) -> tuple[int, int]:
+        """Capacity and reserve are always derived from the seat grid; never accept manual overrides."""
+        physical = sum(heights) if heights else rows * columns
+        is_lab = (room_type == "lab") or ("lab" in name.strip().lower())
+        reserve = 0 if is_lab or physical < 50 else columns
+        capacity = physical - reserve
+        if physical > 165:
+            raise ValueError(f"Room capacity cannot exceed 165 seats (calculated: {physical}). Maximum is 15 rows × 11 columns.")
+        if capacity < 1:
+            raise ValueError("Room capacity must be at least 1 seat.")
+        return capacity, reserve
+
+    def add_room(self, name: str, rows: int, columns: int, capacity: Optional[int] = None, room_type: Optional[str] = None, department: Optional[str] = None, reserve_capacity: Optional[int] = None, invigilators_required: Optional[int] = None, column_heights: Optional[List[int]] = None) -> Dict[str, Any]:
         if any(room["name"].strip().lower() == name.strip().lower() for room in self.rooms):
             raise ValueError(f"Room '{name.strip()}' already exists.")
         r_int = int(rows)
@@ -971,13 +998,12 @@ class DataStore:
             raise ValueError(f"Columns cannot exceed 11 (provided: {c_int}). Maximum allowed columns is 11.")
         if c_int < 1:
             raise ValueError("Columns must be at least 1.")
-        calc_cap = int(capacity) if capacity is not None and capacity > 0 else (r_int * c_int)
-        if calc_cap > 165:
-            raise ValueError(f"Room capacity cannot exceed 165 seats (calculated: {calc_cap}). Maximum is 15 rows × 11 columns.")
-        if calc_cap < 1:
-            raise ValueError("Room capacity must be at least 1 seat.")
+        heights = self._normalize_column_heights(column_heights, r_int, c_int)
+        if heights:
+            r_int = max(r_int, max(heights))
         is_lab = (room_type == "lab") or ("lab" in name.strip().lower())
         rtype = "lab" if is_lab else "hall"
+        calc_cap, res_cap = self._derive_room_capacity(r_int, c_int, rtype, name, heights)
         prefix = "LAB-" if is_lab else "R"
         existing_nums = [
             int(r["id"].replace(prefix, "")) for r in self.rooms
@@ -986,7 +1012,6 @@ class DataStore:
         new_num = max(existing_nums) + 1 if existing_nums else 1
         new_id = f"{prefix}{new_num}"
 
-        res_cap = reserve_capacity if reserve_capacity is not None else (10 if (not is_lab and (calc_cap or 0) >= 50) else 0)
         dept = department.strip() if department else ("CS" if "cs" in name.lower() else "IT")
         inv_req = invigilators_required if invigilators_required is not None else (1 if calc_cap <= 40 else (2 if calc_cap <= 65 else 3))
 
@@ -1001,11 +1026,13 @@ class DataStore:
             "reserve_capacity": int(res_cap),
             "invigilators_required": int(inv_req),
         }
+        if heights:
+            room["column_heights"] = heights
         self.rooms.append(room)
         self.save()
         return room
 
-    def update_room(self, room_id: str, name: str, rows: int, columns: int, capacity: Optional[int] = None, room_type: Optional[str] = None, department: Optional[str] = None, reserve_capacity: Optional[int] = None, invigilators_required: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    def update_room(self, room_id: str, name: str, rows: int, columns: int, capacity: Optional[int] = None, room_type: Optional[str] = None, department: Optional[str] = None, reserve_capacity: Optional[int] = None, invigilators_required: Optional[int] = None, column_heights: Optional[List[int]] = None) -> Optional[Dict[str, Any]]:
         room = self.get_room(room_id)
         if not room:
             return None
@@ -1021,25 +1048,25 @@ class DataStore:
             raise ValueError(f"Columns cannot exceed 11 (provided: {c_int}). Maximum allowed columns is 11.")
         if c_int < 1:
             raise ValueError("Columns must be at least 1.")
-        calc_cap = int(capacity) if capacity is not None and capacity > 0 else (r_int * c_int)
-        if calc_cap > 165:
-            raise ValueError(f"Room capacity cannot exceed 165 seats (calculated: {calc_cap}). Maximum is 15 rows × 11 columns.")
-        if calc_cap < 1:
-            raise ValueError("Room capacity must be at least 1 seat.")
+        heights = self._normalize_column_heights(column_heights, r_int, c_int) if column_heights is not None else []
+        if column_heights is None and isinstance(room.get("column_heights"), list) and len(room.get("column_heights")) == c_int:
+            heights = [int(h) for h in room["column_heights"]]
+        if heights:
+            r_int = max(r_int, max(heights))
+        rtype = room_type or room.get("room_type") or ("lab" if "lab" in name.lower() else "hall")
+        calc_cap, res_cap = self._derive_room_capacity(r_int, c_int, rtype, name, heights)
         room["name"] = name.strip()
         room["rows"] = r_int
         room["columns"] = c_int
         room["capacity"] = calc_cap
-        if room_type:
-            room["room_type"] = room_type
-        elif "room_type" not in room:
-            room["room_type"] = "lab" if "lab" in name.lower() else "hall"
+        room["reserve_capacity"] = res_cap
+        if heights:
+            room["column_heights"] = heights
+        else:
+            room.pop("column_heights", None)
+        room["room_type"] = rtype
         if department:
             room["department"] = department.strip()
-        if reserve_capacity is not None:
-            room["reserve_capacity"] = int(reserve_capacity)
-        elif room.get("room_type") == "lab" or room["capacity"] < 50:
-            room["reserve_capacity"] = 0
         if invigilators_required is not None:
             room["invigilators_required"] = int(invigilators_required)
         self.save()

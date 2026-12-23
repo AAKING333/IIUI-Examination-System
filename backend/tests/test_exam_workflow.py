@@ -337,7 +337,7 @@ class ExamWorkflowTests(unittest.TestCase):
                     expected = 1
                 elif room["room_name"] == "Room 26":
                     expected = 3
-                elif room["room_name"] == "Room 18":
+                elif room["room_name"] == "Room 19-A":
                     expected = 2
                 else:
                     expected = 1
@@ -818,41 +818,42 @@ class ExamWorkflowTests(unittest.TestCase):
                 )
 
     def test_buffer_last_row_for_large_rooms(self):
-        """Rule 10: The last row of 50+ cap halls (R18 & R26) is always a buffer row."""
+        """Rule 10: Every 50+ cap hall (Room 19-A & Room 26) reserves the last seat of each column as buffer."""
         for r in data.store.get_rooms():
             cap = r.get("capacity", 0)
             res_cap = r.get("reserve_capacity", 0)
             if cap >= 50 and r.get("room_type") != "lab":
+                heights = r.get("column_heights") or [r.get("rows", 0)] * r.get("columns", 0)
                 self.assertEqual(res_cap, r.get("columns", 0), f"Large room {r['name']} reserve must equal its columns.")
-                self.assertEqual(cap, (r.get("rows", 0) - 1) * r.get("columns", 0))
+                self.assertEqual(cap, sum(max(0, h - 1) for h in heights))
             else:
                 self.assertEqual(res_cap, 0, f"Room {r['name']} (cap {cap}) must have 0 reserve capacity.")
 
-        courses_without_repeaters = [c for c in data.store.get_courses() if c["code"] in ("CS101", "CS201")]
-        if courses_without_repeaters:
-            plan_no_rep = seating.build_seating_plan(courses_without_repeaters)
-            for r in plan_no_rep.get("rooms", []):
+        room_19a = next(r for r in data.store.get_rooms() if r["name"] == "Room 19-A")
+        self.assertEqual(room_19a.get("column_heights"), [8, 8, 8, 8, 7, 7, 7, 7])
+        self.assertTrue(any(r["name"] == "Room 19-B" for r in data.store.get_rooms()))
+
+        def _assert_buffers(plan):
+            for r in plan.get("rooms", []):
                 cap = r.get("capacity", 0)
                 if cap >= 50:
                     self.assertEqual(r.get("reserve_capacity", 0), r.get("columns", 0))
                     self.assertTrue(r.get("has_buffer_row"))
-                    self.assertTrue(all(cell.get("roll_no") == "Buffer" and cell.get("is_buffer") for cell in r["grid"][-1]))
+                    heights = r.get("column_heights") or [r.get("rows", 0)] * r.get("columns", 0)
+                    for c_idx, height in enumerate(heights):
+                        cell = r["grid"][height - 1][c_idx]
+                        self.assertTrue(cell and cell.get("roll_no") == "Buffer" and cell.get("is_buffer"))
                 else:
                     self.assertEqual(r.get("reserve_capacity", 0), 0)
                     self.assertFalse(r.get("has_buffer_row", False))
 
+        courses_without_repeaters = [c for c in data.store.get_courses() if c["code"] in ("CS101", "CS201")]
+        if courses_without_repeaters:
+            _assert_buffers(seating.build_seating_plan(courses_without_repeaters))
+
         course_gec112 = [c for c in data.store.get_courses() if c["code"] in ("GEC 112", "GEC112")]
         if course_gec112:
-            plan_rep = seating.build_seating_plan(course_gec112)
-            for r in plan_rep.get("rooms", []):
-                cap = r.get("capacity", 0)
-                if cap >= 50:
-                    self.assertEqual(r.get("reserve_capacity", 0), r.get("columns", 0))
-                    self.assertTrue(r.get("has_buffer_row"))
-                    self.assertTrue(all(cell.get("roll_no") == "Buffer" and cell.get("is_buffer") for cell in r["grid"][-1]))
-                else:
-                    self.assertEqual(r.get("reserve_capacity", 0), 0)
-                    self.assertFalse(r.get("has_buffer_row", False))
+            _assert_buffers(seating.build_seating_plan(course_gec112))
 
     def test_ecr_rotation_pattern(self):
         """Shift-based ECR rotation: balanced across ECR members, skips shifts
@@ -1061,7 +1062,7 @@ class ExamWorkflowTests(unittest.TestCase):
         self.assertGreater(checked, 0, "Expected own-subject hall duties to check.")
 
     def test_largest_cohorts_seated_in_largest_halls(self):
-        """Room 26 / Room 18 (the biggest halls) hold the biggest cohorts."""
+        """Room 26 / Room 19-A (the biggest halls) hold the biggest cohorts."""
         main.generate_datesheet_endpoint()
         slots = sorted({e["slot_id"] for e in main.datesheet_state["datesheet"]})
         checked = 0
@@ -1077,9 +1078,9 @@ class ExamWorkflowTests(unittest.TestCase):
                 continue
             biggest = max(halls, key=lambda r: r["seated"])
             self.assertIn(
-                biggest["room_name"], {"Room 26", "Room 18"},
+                biggest["room_name"], {"Room 26", "Room 19-A"},
                 f"Slot {slot_id}: largest hall cohort seated in "
-                f"{biggest['room_name']} instead of Room 26/18.",
+                f"{biggest['room_name']} instead of Room 26/19-A.",
             )
             checked += 1
         self.assertGreater(checked, 0)

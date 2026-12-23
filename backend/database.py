@@ -46,7 +46,8 @@ class SQLiteDatabase:
                     department TEXT NOT NULL DEFAULT '',
                     reserve_capacity INTEGER NOT NULL DEFAULT 0,
                     invigilators_required INTEGER NOT NULL DEFAULT 1,
-                    room_type TEXT NOT NULL DEFAULT 'hall'
+                    room_type TEXT NOT NULL DEFAULT 'hall',
+                    column_heights TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS courses (
                     code TEXT PRIMARY KEY,
@@ -215,6 +216,14 @@ class SQLiteDatabase:
                 "UPDATE invigilation_duties SET updated_at = created_at WHERE updated_at = ''"
             )
 
+            room_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(rooms)")
+            }
+            if "column_heights" not in room_columns:
+                connection.execute(
+                    "ALTER TABLE rooms ADD COLUMN column_heights TEXT NOT NULL DEFAULT ''"
+                )
+
             # A lab course can legitimately be split across multiple lab rooms
             # with the same course instructor.  The service enforces one room
             # per instructor for halls and prevents lab/hall overlaps; a global
@@ -222,19 +231,22 @@ class SQLiteDatabase:
             # split-lab case.
             connection.execute("DROP INDEX IF EXISTS idx_invigilation_slot_instructor")
 
-            # Buffer seats are configured per room (Room 26 +5, Room 18 +5) and
+            # Buffer seats are configured per room (Room 26, Room 19-A) and
             # must not be overwritten when the database is opened.
 
-            # Room 18 and Room 26 keep their last row as a permanent buffer (no
-            # students). Migrate older rows that still counted the last row in
-            # the capacity and only reserved 5 seats.
+            # Room 26 keeps its last row as a permanent buffer (no students).
             connection.execute(
                 "UPDATE rooms SET capacity = 63, reserve_capacity = 7 "
                 "WHERE id = 'R26' AND rows = 10 AND columns_count = 7 AND capacity = 70"
             )
+            # Room 18 was re-measured as Room 19-A: 8 columns with heights
+            # 8,8,8,8,7,7,7,7 (60 physical seats). The last seat of every
+            # column stays buffer, leaving 52 student seats.
             connection.execute(
-                "UPDATE rooms SET capacity = 54, reserve_capacity = 6 "
-                "WHERE id = 'R18' AND rows = 10 AND columns_count = 6 AND capacity = 60"
+                "UPDATE rooms SET name = 'Room 19-A', rows = 8, columns_count = 8, "
+                "capacity = 52, reserve_capacity = 8, "
+                "column_heights = '[8, 8, 8, 8, 7, 7, 7, 7]' "
+                "WHERE id = 'R18' AND rows = 10 AND columns_count = 6"
             )
 
     def load_master_data(self) -> Optional[Dict[str, List[Dict[str, Any]]]]:
@@ -244,10 +256,18 @@ class SQLiteDatabase:
 
             rooms = [dict(row) for row in connection.execute(
                 "SELECT id, name, rows, columns_count, capacity, department, "
-                "reserve_capacity, invigilators_required, room_type FROM rooms"
+                "reserve_capacity, invigilators_required, room_type, column_heights FROM rooms"
             )]
             for room in rooms:
                 room["columns"] = room.pop("columns_count")
+                raw_heights = room.pop("column_heights", "")
+                if raw_heights:
+                    try:
+                        heights = json.loads(raw_heights)
+                    except (TypeError, ValueError):
+                        heights = None
+                    if isinstance(heights, list) and len(heights) == room["columns"]:
+                        room["column_heights"] = [int(h) for h in heights]
 
             courses = [dict(row) for row in connection.execute(
                 "SELECT code, title, credit_hours, is_lab FROM courses"
@@ -302,12 +322,13 @@ class SQLiteDatabase:
 
             connection.executemany(
                 "INSERT INTO rooms (id, name, rows, columns_count, capacity, department, "
-                "reserve_capacity, invigilators_required, room_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "reserve_capacity, invigilators_required, room_type, column_heights) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [(
                     room["id"], room["name"], room["rows"], room["columns"],
                     room["capacity"], room.get("department", ""),
                     room.get("reserve_capacity", 0), room.get("invigilators_required", 1),
                     room.get("room_type", "hall"),
+                    json.dumps(room["column_heights"]) if room.get("column_heights") else "",
                 ) for room in store.rooms],
             )
             connection.executemany(

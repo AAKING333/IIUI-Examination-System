@@ -2,7 +2,7 @@
 
 The service deliberately keeps all hard departmental rules in one place:
 
-* Room 26 always needs three invigilators, Room 18 needs two, and the
+* Room 26 always needs three invigilators, Room 19-A needs two, and the
   standard halls need one.  Computer labs need one course instructor.
 * Faculty roles drive who may be allotted which duty.  The defaults come
   from the department's rulings and every role can be overridden (or new
@@ -27,7 +27,7 @@ The service deliberately keeps all hard departmental rules in one place:
   room / hall where their taught course is seated (``own_subject`` duty).
   When a cohort is split across halls the teacher is placed in the room
   holding the largest share of their students, and seating prioritises the
-  largest rooms (26/18) for the biggest cohorts.
+  largest rooms (26/19-A) for the biggest cohorts.
 * A faculty member may not be assigned to two rooms in the same slot.
 * Senior professors (regular role) are prioritised for morning slots.
 * Manual overrides are preserved during recalculation unless explicitly
