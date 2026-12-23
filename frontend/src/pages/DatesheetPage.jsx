@@ -1,10 +1,11 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { formatTimeRange12 } from '../utils/timeFormat.js';
 import { SearchIcon } from '../components/icons.jsx';
 
 export default function DatesheetPage({
   datesheet = { datesheet: [], unplaced: [] },
   onGenerate,
+  onImportExcel = null,
   isGenerating,
   coursesCount = 0,
   studentsCount = 0,
@@ -18,6 +19,20 @@ export default function DatesheetPage({
   // Instant Search filter
   const [searchQuery, setSearchQuery] = useState('');
   const [datesheetView, setDatesheetView] = useState('theory'); // 'theory' | 'lab'
+  const [isImporting, setIsImporting] = useState(false);
+  const fileInputRef = useRef(null);
+
+  const handleImportFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportExcel) return;
+    setIsImporting(true);
+    try {
+      await onImportExcel(file);
+    } finally {
+      setIsImporting(false);
+    }
+  };
 
   // Room type helper for visual color differentiation (Imran's Note & PRD v3.0)
   const isLabRoom = (rName) => /lab/i.test(rName || '');
@@ -79,6 +94,43 @@ export default function DatesheetPage({
     'BSIT F26': ['A', 'B'],
   };
 
+  const formatBatchLabel = (prog, batch, sectionText = '') => {
+    const key = `${prog || ''} ${batch || ''}`.trim();
+    if (!key) return '';
+    const sections = String(sectionText || '')
+      .split(/[,+/]|&|\s+/)
+      .map((s) => s.replace(/^Sec(?:tion)?\s*/i, '').trim().toUpperCase())
+      .filter((s) => /^[A-Z0-9]+$/.test(s));
+    const uniqueSections = Array.from(new Set(sections)).sort();
+    const knownAll = TOTAL_COHORT_SECTIONS[key] || ['A', 'B'];
+    const isAll = uniqueSections.length > 0
+      && knownAll.length > 0
+      && knownAll.every((s) => uniqueSections.includes(s));
+    return uniqueSections.length > 0 && !isAll
+      ? `${key} (Sec ${uniqueSections.join(', ')})`
+      : key;
+  };
+
+  const parseBatchSections = (raw) => {
+    const text = String(raw || '');
+    const cohorts = [];
+    const pattern = /(BSCS|BSIT|BSSE|BSDS|MSCS|MSDS|PhD\s*CS)\s+([F|S]\d+)([^/;,]*)/gi;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      cohorts.push({
+        prog: match[1].replace(/\s+/g, ' ').toUpperCase(),
+        batch: match[2].toUpperCase(),
+        sections: match[3] || '',
+      });
+    }
+    if (cohorts.length === 0 && /misc|\brpt\b/i.test(text)) {
+      return 'Misc / RPT';
+    }
+    return cohorts.length > 0
+      ? cohorts.map((c) => formatBatchLabel(c.prog, c.batch, c.sections)).filter(Boolean).join(' / ')
+      : '';
+  };
+
   const formatCourseBatches = (centries) => {
     if (!centries || centries.length === 0) return '—';
 
@@ -103,6 +155,17 @@ export default function DatesheetPage({
     const cohortMap = new Map();
 
     centries.forEach((e) => {
+      const rawLabel = parseBatchSections(e.batches);
+      if (rawLabel) {
+        rawLabel.split(' / ').forEach((part) => {
+          const key = part.replace(/\s*\(Sec[^)]*\)/i, '').trim();
+          if (!key || !cohortMap.has(key)) cohortMap.set(key, new Set());
+          const secMatch = part.match(/\(Sec\s+([^)]+)\)/i);
+          if (secMatch) {
+            secMatch[1].split(/[,\s]+/).forEach((s) => s && cohortMap.get(key).add(s.trim().toUpperCase()));
+          }
+        });
+      }
       let prog = (e.program || '').trim();
       let batch = (e.batch || '').trim();
       if (!prog || !batch) {
@@ -112,41 +175,28 @@ export default function DatesheetPage({
           batch = m[2].toUpperCase();
         }
       }
-      const key = `${prog} ${batch}`.trim();
-      if (!key) return;
-      if (!cohortMap.has(key)) cohortMap.set(key, new Set());
-
-      const secs = cohortMap.get(key);
+      const key = formatBatchLabel(prog, batch);
+      if (!key || cohortMap.has(key)) return;
+      const secs = new Set();
       if (Array.isArray(e.sections) && e.sections.length > 0) {
         e.sections.forEach((s) => s && secs.add(String(s).trim().toUpperCase()));
       } else if (e.section) {
         String(e.section).split(/[,+/]/).forEach((s) => s && secs.add(String(s).trim().toUpperCase()));
-      } else if (e.batches) {
-        const secMatch = e.batches.match(/Section\s+([A-Za-z0-9+,\s]+)/i);
-        if (secMatch) {
-          secMatch[1].split(/[+,\s]+/).forEach((s) => s && secs.add(String(s).trim().toUpperCase()));
-        }
       }
+      cohortMap.set(key, secs);
     });
 
-    if (cohortMap.size === 0) {
-      return centries[0].batches || '—';
-    }
-
-    const labels = [];
-    cohortMap.forEach((sectionsSet, key) => {
-      const knownAll = TOTAL_COHORT_SECTIONS[key] || ['A', 'B'];
-      const presentSecs = Array.from(sectionsSet).sort();
-      const isAll = presentSecs.length >= knownAll.length && knownAll.every((s) => sectionsSet.has(s));
-
-      if (presentSecs.length > 0 && !isAll) {
-        labels.push(`${key} (Sec ${presentSecs.join(', ')})`);
-      } else {
-        labels.push(key);
-      }
-    });
-
-    return labels.join(' / ') || '—';
+    return Array.from(cohortMap.entries())
+      .map(([key, sectionsSet]) => {
+        const knownAll = TOTAL_COHORT_SECTIONS[key] || ['A', 'B'];
+        const presentSecs = Array.from(sectionsSet).sort();
+        const isAll = presentSecs.length > 0 && knownAll.every((s) => sectionsSet.has(s));
+        return presentSecs.length > 0 && !isAll
+          ? `${key} (Sec ${presentSecs.join(', ')})`
+          : key;
+      })
+      .filter(Boolean)
+      .join(' / ') || centries[0].batches || '—';
   };
 
   const cleanInstName = (instructorStr) => {
@@ -241,12 +291,9 @@ export default function DatesheetPage({
 
       const sessions = [];
       slotMap.forEach((slotData) => {
-        const sessionRolls = new Set();
-        slotData.entries.forEach((e) => {
-          (e.student_rolls || []).forEach((r) => r && sessionRolls.add(String(r).trim()));
-        });
-        const totalSessionStudents = sessionRolls.size
-          || slotData.entries.reduce((sum, e) => sum + (e.students || 0), 0);
+        const totalSessionStudents = slotData.entries.reduce(
+          (sum, e) => sum + (Number(e.students) || 0), 0
+        );
 
         // Group by unique course_code
         const courseMap = new Map();
@@ -258,8 +305,8 @@ export default function DatesheetPage({
 
         const courses = [];
         courseMap.forEach((centries, ccode) => {
-          const title = centries[0]?.course_title || '';
-          const fmtCode = fmtCourseCode(ccode);
+          const title = centries[0]?.display_title || centries[0]?.course_title || '';
+          const fmtCode = centries[0]?.display_code || fmtCourseCode(ccode);
           const courseName = `${fmtCode} ${title}`.trim();
 
           // Deduplicate instructors
@@ -277,7 +324,12 @@ export default function DatesheetPage({
           const instructorStr = Array.from(instSet).join(', ') || '—';
 
           // Section-aware cohort label (e.g. BSCS F26 (Sec B) or BSCS F23 / BSIT F23)
-          const batchStr = formatCourseBatches(centries);
+          const displayBatchValues = Array.from(
+            new Set(centries.map((e) => String(e.display_batches || '').trim()).filter((b) => b && b !== '—'))
+          );
+          const batchStr = displayBatchValues.length > 0
+            ? displayBatchValues.join(' / ')
+            : formatCourseBatches(centries);
 
           // Allocated rooms
           const roomSet = new Set();
@@ -289,12 +341,9 @@ export default function DatesheetPage({
           const rooms = Array.from(roomSet);
           const roomStr = rooms.join(', ') || '—';
 
-          const courseRolls = new Set();
-          centries.forEach((e) => {
-            (e.student_rolls || []).forEach((r) => r && courseRolls.add(String(r).trim()));
-          });
-          const courseStudents = courseRolls.size
-            || centries.reduce((sum, e) => sum + (e.students || 0), 0);
+          const courseStudents = centries.reduce(
+            (sum, e) => sum + (Number(e.students) || 0), 0
+          );
 
           courses.push({
             course_code: ccode,
@@ -305,6 +354,7 @@ export default function DatesheetPage({
             batches: batchStr,
             rooms,
             room_str: roomStr,
+            is_lab: centries.some((e) => Boolean(e.is_lab)),
             students: courseStudents,
           });
         });
@@ -324,12 +374,7 @@ export default function DatesheetPage({
         });
       });
 
-      const dayRolls = new Set();
-      dayEntries.forEach((e) => {
-        (e.student_rolls || []).forEach((r) => r && dayRolls.add(String(r).trim()));
-      });
-      const totalDayStudents = dayRolls.size
-        || sessions.reduce((sum, s) => sum + (s.session_total || 0), 0);
+      const totalDayStudents = sessions.reduce((sum, s) => sum + (s.session_total || 0), 0);
 
       result.push({
         date: dateStr,
@@ -358,10 +403,31 @@ export default function DatesheetPage({
             type="button"
             className="btn btn--primary"
             onClick={() => onGenerate()}
-            disabled={isGenerating}
+            disabled={isGenerating || isImporting}
           >
             {isGenerating ? 'Generating Schedule...' : 'Generate Datesheet'}
           </button>
+
+          {onImportExcel && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx"
+                style={{ display: 'none' }}
+                onChange={handleImportFileChange}
+              />
+              <button
+                type="button"
+                className="btn btn--outline"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isGenerating || isImporting}
+                title="Import a manually created or edited Excel (.xlsx) datesheet"
+              >
+                {isImporting ? 'Importing Excel...' : 'Import Excel'}
+              </button>
+            </>
+          )}
 
           <a
             href="/api/datesheet/export.xlsx"

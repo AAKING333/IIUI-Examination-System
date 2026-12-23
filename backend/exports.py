@@ -1465,6 +1465,7 @@ def workload_and_ecr_pdf(faculty_rows, ecr_schedule, stats=None, is_finalterm=No
     role_labels = {
         "regular": "Regular",
         "ecr": "ECR Relief",
+        "ecm": "ECM (Own Paper Only)",
         "ecl": "ECL (Own Only)",
         "chairman": "Chairman/HOD",
         "senior": "Most Senior",
@@ -1618,6 +1619,7 @@ def faculty_schedules_pdf(faculty_rows, duties, ecr_schedule, room_papers_map=No
     role_labels = {
         "regular": "Regular Faculty",
         "ecr": "ECR Relief Staff",
+        "ecm": "ECM (Own Paper Only)",
         "ecl": "ECL (Own Exams Only)",
         "chairman": "Chairman / HOD",
         "senior": "Most Senior Faculty",
@@ -1913,6 +1915,7 @@ def workload_and_ecr_xlsx(faculty_rows, ecr_schedule, stats=None, is_finalterm=N
     role_labels = {
         "regular": "Regular",
         "ecr": "ECR Relief",
+        "ecm": "ECM (Own Paper Only)",
         "ecl": "ECL (Own Only)",
         "chairman": "Chairman/HOD",
         "senior": "Most Senior",
@@ -2050,6 +2053,7 @@ def faculty_schedules_xlsx(faculty_rows, duties, ecr_schedule, room_papers_map=N
     role_labels = {
         "regular": "Regular Faculty",
         "ecr": "ECR Relief Staff",
+        "ecm": "ECM (Own Paper Only)",
         "ecl": "ECL (Own Exams Only)",
         "chairman": "Chairman / HOD",
         "senior": "Most Senior Faculty",

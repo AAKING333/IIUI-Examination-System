@@ -13,6 +13,7 @@ const FACULTY_ROLE_OPTIONS = [
   { value: 'ecl', label: 'ECL — own exams only' },
   { value: 'chairman', label: 'Chairman/HOD — own exam only' },
   { value: 'senior', label: 'Most Senior — max 2, dire need' },
+  { value: 'ecm', label: 'ECM — own paper only, manual ECR' },
   { value: 'visiting', label: 'Visiting — own exam only' },
   { value: 'no_duty', label: 'No Duty — visits only' },
 ];
@@ -202,7 +203,7 @@ export default function InvigilatorsPage({
   const ecrSchedule = useMemo(() => roster?.ecr_schedule || [], [roster]);
   const unavailabilityList = useMemo(() => roster?.unavailability || [], [roster]);
   const ecrMembers = useMemo(
-    () => teachersList.filter((t) => t.is_ecr),
+    () => teachersList.filter((t) => t.is_ecr || t.is_ecm),
     [teachersList]
   );
   const stats = roster?.stats || {};
@@ -279,6 +280,7 @@ export default function InvigilatorsPage({
       if (!matchSearch) return false;
       if (ecrCategoryFilter === 'all') return true;
       if (ecrCategoryFilter === 'ecr') return t.is_ecr;
+      if (ecrCategoryFilter === 'ecm') return t.is_ecm;
       if (ecrCategoryFilter === 'visiting') return t.is_visiting;
       if (ecrCategoryFilter === 'chairman') return t.is_chairman;
       return t.category === ecrCategoryFilter;
@@ -880,7 +882,7 @@ export default function InvigilatorsPage({
         (m.courses || []).some((c) => c.toLowerCase().includes(q));
       if (!matchesSearch) return false;
       const maxD = m.max_duties ?? extraDutyCap;
-      const isExempt = m.is_no_duty || m.is_ecl || m.is_chairman || m.is_visiting || m.is_ecr;
+      const isExempt = m.is_no_duty || m.is_ecl || m.is_ecm || m.is_chairman || m.is_visiting || m.is_ecr;
       if (workloadFilter === 'eligible') return !isExempt && (m.extra_duties || 0) < maxD;
       if (workloadFilter === 'capped') return !isExempt && (m.extra_duties || 0) >= maxD;
       if (workloadFilter === 'exempt') return isExempt;
@@ -905,7 +907,7 @@ export default function InvigilatorsPage({
     const pool = facultyWorkload.filter(
       (m) =>
         !usedInSlot.has(m.name) &&
-        (labTeacherSet.has(m.name) || (!m.is_ecl && !m.is_no_duty && !m.is_chairman && !m.is_visiting))
+        (labTeacherSet.has(m.name) || (!m.is_ecl && !m.is_ecm && !m.is_no_duty && !m.is_chairman && !m.is_visiting))
     );
     return pool.sort((a, b) => {
       const aLab = labTeacherSet.has(a.name) ? 0 : 1;
@@ -942,7 +944,7 @@ export default function InvigilatorsPage({
         const w = workloadMap.get(name) || {};
         const maxD = w.max_duties ?? t.effective_cap ?? extraDutyCap;
         const extraD = w.extra_duties ?? t.extra_duties ?? 0;
-        const isEcl = Boolean(w.is_ecl ?? t.is_ecl);
+        const isEcl = Boolean(w.is_ecl ?? t.is_ecl ?? w.is_ecm ?? t.is_ecm);
         const isNoDuty = Boolean(w.is_no_duty ?? t.is_no_duty);
         const isChairman = Boolean(w.is_chairman ?? t.is_chairman);
         const isVisiting = Boolean(w.is_visiting ?? t.is_visiting);
@@ -963,7 +965,7 @@ export default function InvigilatorsPage({
             : isVisiting
               ? 'Visiting'
               : isEcl
-                ? 'ECL'
+                ? 'ECM'
                 : isNoDuty
                   ? 'No-Duty'
                   : isEcr
@@ -1640,8 +1642,8 @@ export default function InvigilatorsPage({
                                   ? 'Visiting'
                                   : duty.is_senior_role
                                     ? 'Senior (Max 2)'
-                                    : duty.is_ecl
-                                      ? 'ECL'
+                                    : duty.is_ecl || duty.is_ecm
+                                      ? 'ECM'
                                       : duty.is_no_duty
                                         ? 'No-Duty'
                                         : null;
@@ -1957,6 +1959,7 @@ export default function InvigilatorsPage({
               >
                 <option value="all">All Faculty ({teachersList.length})</option>
                 <option value="ecr">ECR Members Only ({teachersList.filter((t) => t.is_ecr).length})</option>
+                <option value="ecm">ECM Members ({teachersList.filter((t) => t.is_ecm).length})</option>
                 <option value="lecturer">Lecturers ({teachersList.filter((t) => t.category === 'lecturer').length})</option>
                 <option value="assistant">Assistant Professors ({teachersList.filter((t) => t.category === 'assistant').length})</option>
                 <option value="associate">Associate Professors ({teachersList.filter((t) => t.category === 'associate').length})</option>
@@ -2021,6 +2024,7 @@ export default function InvigilatorsPage({
                             <option value="chairman">Chairman (Own Exam)</option>
                             <option value="visiting">Visiting (Own Exam)</option>
                             <option value="senior">Most Senior (Dire Need)</option>
+                            <option value="ecm">ECM (Own Paper / Manual ECR)</option>
                             <option value="no_duty">No Duty (Visits Only)</option>
                           </select>
                         </td>
@@ -2390,6 +2394,7 @@ export default function InvigilatorsPage({
                   const capReached =
                     member.is_no_duty ||
                     member.is_ecl ||
+                    member.is_ecm ||
                     member.is_chairman ||
                     member.is_visiting ||
                     member.extra_duties >= maxDuties;
@@ -2415,9 +2420,9 @@ export default function InvigilatorsPage({
                           <span style={{ fontSize: '0.74rem', color: '#9a3412', fontWeight: 600 }}>
                             No-Duty Role
                           </span>
-                        ) : member.is_ecl ? (
+                        ) : member.is_ecl || member.is_ecm ? (
                           <span style={{ fontSize: '0.74rem', color: '#6d28d9', fontWeight: 600 }}>
-                            Own Exams Only
+                            Own Paper Only
                           </span>
                         ) : member.is_chairman ? (
                           <span style={{ fontSize: '0.74rem', color: '#1e40af', fontWeight: 600 }}>
@@ -2446,9 +2451,9 @@ export default function InvigilatorsPage({
                           <span style={{ fontSize: '0.72rem', background: '#ffedd5', color: '#9a3412', padding: '2px 7px', borderRadius: 4, fontWeight: 600 }}>
                             No Duty Assigned
                           </span>
-                        ) : member.is_ecl ? (
+                        ) : member.is_ecl || member.is_ecm ? (
                           <span style={{ fontSize: '0.72rem', background: '#ede9fe', color: '#6d28d9', padding: '2px 7px', borderRadius: 4, fontWeight: 600 }}>
-                            ECL &mdash; Own Exams Only
+                            ECM &mdash; Own Paper Only
                           </span>
                         ) : member.is_chairman ? (
                           <span style={{ fontSize: '0.72rem', background: '#dbeafe', color: '#1e40af', padding: '2px 7px', borderRadius: 4, fontWeight: 600 }}>
@@ -2530,7 +2535,7 @@ export default function InvigilatorsPage({
                 The active duty roster adheres strictly to room staffing ratios, the balanced ECR
                 Shift Incharge rotation (one ECR member per shift, excluded from own-paper shifts
                 and hall/lab duties during their ECR shift), the Chairman/HOD own-exam-only rule,
-                the two-extra-duty dire-need limit for the most-senior faculty, ECL and visiting
+                the two-extra-duty dire-need limit for the most-senior faculty, ECM and visiting
                 own-exam-only exemptions, faculty policy caps, and practical course teacher lab
                 ownership.
               </p>
@@ -3318,7 +3323,7 @@ export default function InvigilatorsPage({
           >
             Roles drive the duty algorithm: <strong>Regular</strong> teachers carry up to 4 extra
             duties; <strong>ECR</strong> members rotate one relief duty per exam slot;{' '}
-            <strong>ECL / Visiting / Chairman</strong> cover only their own exams; the{' '}
+            <strong>ECM / Visiting / Chairman</strong> cover only their own exams; the{' '}
             <strong>most-senior</strong> teachers get at most 2 extra duties and only in dire need.
             &ldquo;Max duties&rdquo; overrides the default cap per teacher (leave empty for the
             default).

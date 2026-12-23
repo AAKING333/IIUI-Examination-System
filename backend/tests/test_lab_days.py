@@ -242,6 +242,52 @@ class LabDaysConfigurationTests(unittest.TestCase):
         self.assertEqual(ctx2.exception.status_code, 400)
         self.assertIn("07:10 PM", ctx2.exception.detail)
 
+    def test_import_datesheet_from_xlsx_roundtrip_and_reference(self):
+        import base64
+        from exports import datesheet_xlsx
+        from app.routers.datesheet import DatesheetImportIn, import_datesheet_xlsx_endpoint
+
+        sample_entries = [
+            {
+                "course_code": "GEC 114 L",
+                "course_title": "Application of Information & Communication Technologies Lab",
+                "instructor": "Mr. M. Kashif Shafique",
+                "program": "BSIT",
+                "batch": "F26",
+                "batches": "BSIT F26",
+                "is_lab": True,
+                "students": 40,
+                "slot_id": "S1",
+                "date": "2026-12-21",
+                "start_time": "08:45",
+                "end_time": "11:15",
+                "allocated_rooms": ["Lab_3"],
+            },
+            {
+                "course_code": "GEC 102",
+                "course_title": "Functional English",
+                "instructor": "Mr. Kausar Mehmood",
+                "program": "BSIT",
+                "batch": "F26",
+                "batches": "BSIT F26",
+                "is_lab": False,
+                "students": 90,
+                "slot_id": "S2",
+                "date": "2026-12-28",
+                "start_time": "08:45",
+                "end_time": "11:15",
+                "allocated_rooms": ["Room 26"],
+            },
+        ]
+        buf = datesheet_xlsx(sample_entries, {}, version="1.0")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        res = import_datesheet_xlsx_endpoint(DatesheetImportIn(filename="manual.xlsx", content_base64=b64))
+        self.assertEqual(res["status"], "PUBLISHED")
+        self.assertEqual(len(res["datesheet"]), 2)
+        codes = {e["course_code"] for e in res["datesheet"]}
+        self.assertIn("GEC 114 L", codes)
+        self.assertIn("GEC 102", codes)
+
     def test_datesheet_xlsx_splits_lab_and_theory_sheets_matching_reference(self):
         import openpyxl
         from exports import datesheet_xlsx

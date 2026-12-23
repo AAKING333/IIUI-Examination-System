@@ -38,6 +38,13 @@ SENIOR_ROLE_MARKERS = (
 SENIOR_MARKERS = (
     "muhammadsaqlain",
 )
+# Exam Committee Members: own-paper duty only and no routine extra duties.
+# They may be placed in the ECR Control Room only through a manual shift
+# override; the automatic ECR rotation never selects them.
+ECM_ROLE_MARKERS = (
+    "muhammadimransaeed",
+    "mrmkashifshafique",
+)
 # Teachers on the no-duty list are never allotted routine invigilation duty.
 # This is now an admin-managed role rather than a fixed roster default.
 NO_DUTY_MARKERS = ()
@@ -53,6 +60,7 @@ FACULTY_ROLES = (
     "ecr",       # relief rotation: one ECR duty per slot, round-robin
     "chairman",  # chairman / HOD: own exam duty only
     "senior",    # most senior: max 2 duties, dire need only
+    "ecm",       # exam committee member: own paper only, manual ECR only
     "visiting",  # visiting faculty: own exam only
     "no_duty",   # never assigned (visits only); admin option
 )

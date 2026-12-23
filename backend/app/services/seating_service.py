@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from data import store, enrolment_type
 from database import database
-from seating import build_seating_plan
+from seating import build_seating_plan, build_seating_sheet, check_adjacent_columns
 from app.state import datesheet_state, seating_cache
 
 logger = logging.getLogger("exam_portal.seating_service")
@@ -29,6 +29,8 @@ def _strip_section_suffix(paper_raw: str) -> str:
 def sync_datesheet_rooms(state: dict) -> None:
     """Enriches datesheet entries in real-time from active seating plan allocations."""
     if not state or not state.get("datesheet"):
+        return
+    if state.get("rooms_locked"):
         return
     entries = state["datesheet"]
     slot_entries = defaultdict(list)
@@ -215,6 +217,427 @@ def _paper_teacher(entry: dict, code: str) -> str:
     )
 
 
+def _max_flow_item_room(items, rooms):
+    """Assigns each item's rolls across its allowed rooms using Edmonds-Karp max-flow.
+    Returns dict {(item_idx, room_id): roll_count}."""
+    src = "__source__"
+    snk = "__sink__"
+    cap = defaultdict(lambda: defaultdict(int))
+
+    def add_edge(u, v, c):
+        cap[u][v] += c
+
+    total_needed = 0
+    for i, it in enumerate(items):
+        n = len(it["rolls"])
+        if n <= 0:
+            continue
+        total_needed += n
+        add_edge(src, i, n)
+        for rm in it["rooms"]:
+            add_edge(i, rm["id"], n)
+    for rm in rooms:
+        cap_rows = int(rm.get("rows", 0) or 0)
+        cap_cols = int(rm.get("columns", 0) or 0)
+        add_edge(rm["id"], snk, cap_rows * cap_cols)
+
+    flow = 0
+    while True:
+        parent = {}
+        queue = [src]
+        parent[src] = None
+        found = False
+        while queue and not found:
+            u = queue.pop(0)
+            for v, c in cap[u].items():
+                if c > 0 and v not in parent:
+                    parent[v] = u
+                    if v == snk:
+                        found = True
+                        break
+                    queue.append(v)
+        if not found:
+            break
+        aug = None
+        v = snk
+        while v != src:
+            u = parent[v]
+            aug = cap[u][v] if aug is None else min(aug, cap[u][v])
+            v = u
+        v = snk
+        while v != src:
+            u = parent[v]
+            cap[u][v] -= aug
+            cap[v][u] += aug
+            v = u
+        flow += aug
+
+    result = {}
+    for i, it in enumerate(items):
+        n = len(it["rolls"])
+        if n <= 0:
+            continue
+        for rm in it["rooms"]:
+            used = n - cap[i][rm["id"]]
+            if used > 0:
+                result[(i, rm["id"])] = used
+    return result, flow, total_needed
+
+
+def _resolve_fixed_room_plan(slot_id: str, slot: dict, entries: list) -> dict:
+    """Seating plan honouring the exact room allocations of an imported (locked) datesheet."""
+    rooms_by_name = {str(r.get("name", "")).strip().lower(): r for r in store.get_rooms()}
+    all_rooms = list(store.get_rooms())
+    hall_rooms = [r for r in all_rooms if r.get("room_type", "hall") != "lab" and (r.get("rows") or 0) * (r.get("columns") or 0) > 0]
+    lab_rooms = [r for r in all_rooms if r.get("room_type") == "lab" and (r.get("rows") or 0) * (r.get("columns") or 0) > 0]
+
+    items = []
+    instructor_map = {}
+    for e in entries:
+        code = e["course_code"]
+        course = store.get_course(code) or {}
+        rolls = [str(r).strip() for r in (e.get("student_rolls") or []) if str(r).strip()]
+        if not rolls:
+            rolls = [
+                str(r).strip() for r in course.get("student_roll_numbers", [])
+                if _roll_belongs_to_entry(str(r).strip(), code, e)
+            ]
+        rolls = list(dict.fromkeys(rolls))
+        rolls.sort(key=lambda r: (0 if enrolment_type(r, code) == "regular" else 1, r))
+        inst = (e.get("instructor") or course.get("instructor") or "").strip()
+        if inst and inst not in ("—", "-"):
+            instructor_map.setdefault(code, inst)
+        listed = []
+        for nm in e.get("allocated_rooms") or []:
+            rm = rooms_by_name.get(str(nm).strip().lower())
+            if rm and all(x["id"] != rm["id"] for x in listed):
+                listed.append(rm)
+        if not listed:
+            listed = list(lab_rooms if e.get("is_lab") else hall_rooms)
+        roll_teacher = {}
+        for roll in rolls:
+            student = store.student_by_roll.get(roll)
+            t = store.get_instructor_for_student_course(student, code).strip() if student else ""
+            roll_teacher[roll] = t if t and t.lower() not in ("unassigned", "none", "tbd", "n/a") else inst
+        items.append({
+            "entry": e,
+            "code": code,
+            "instructor": inst,
+            "rolls": rolls,
+            "roll_teacher": roll_teacher,
+            "rooms": listed,
+            "is_lab": bool(e.get("is_lab")),
+        })
+
+    slot_room_pool = []
+    for it in items:
+        for rm in it["rooms"]:
+            if all(x["id"] != rm["id"] for x in slot_room_pool):
+                slot_room_pool.append(rm)
+
+    flow_map, flow, total_needed = _max_flow_item_room(items, slot_room_pool)
+    if flow < total_needed:
+        logger.warning(
+            "Fixed-room seating for slot %s: max-flow placed %s of %s students.",
+            slot_id, flow, total_needed,
+        )
+
+    # Spread each paper's rolls across all its listed rooms (proportional to capacity)
+    # and ensure every listed room is actually used.
+    room_caps = {
+        rm["id"]: int(rm.get("rows") or 0) * int(rm.get("columns") or 0)
+        for rm in slot_room_pool
+    }
+    room_totals = defaultdict(int)
+    for (i, rid), cnt in flow_map.items():
+        room_totals[rid] += cnt
+
+    for i, it in enumerate(items):
+        n = len(it["rolls"])
+        rooms = it["rooms"]
+        if n <= 0 or len(rooms) <= 1:
+            continue
+        counts = {rm["id"]: flow_map.get((i, rm["id"]), 0) for rm in rooms}
+        total_cap = sum(room_caps[rm["id"]] for rm in rooms)
+        if total_cap <= 0:
+            continue
+        raw = {rm["id"]: n * room_caps[rm["id"]] / total_cap for rm in rooms}
+        desired = {rid: int(raw[rid]) for rid in raw}
+        rem = n - sum(desired.values())
+        for rid in sorted(raw, key=lambda x: raw[x] - int(raw[x]), reverse=True)[:max(0, rem)]:
+            desired[rid] += 1
+        if n >= len(rooms):
+            for rm in rooms:
+                rid = rm["id"]
+                if desired[rid] < 1:
+                    desired[rid] = 1
+            excess = sum(desired.values()) - n
+            while excess > 0:
+                rid = max(desired, key=lambda x: desired[x])
+                desired[rid] -= 1
+                excess -= 1
+        for rid, d in desired.items():
+            if counts[rid] >= d:
+                continue
+            move = min(d - counts[rid], room_caps[rid] - room_totals[rid])
+            if move <= 0:
+                continue
+            for orm in sorted(rooms, key=lambda x: counts[x["id"]], reverse=True):
+                orid = orm["id"]
+                if orid == rid:
+                    continue
+                avail = max(0, counts[orid] - max(desired.get(orid, 0), 1))
+                take = min(avail, move)
+                if take > 0:
+                    counts[orid] -= take
+                    counts[rid] += take
+                    room_totals[orid] -= take
+                    room_totals[rid] += take
+                    flow_map[(i, orid)] = counts[orid]
+                    flow_map[(i, rid)] = counts[rid]
+                    move -= take
+                    if move <= 0:
+                        break
+        for rm in rooms:
+            rid = rm["id"]
+            if counts[rid] > 0 or n < len(rooms):
+                continue
+            if room_caps[rid] - room_totals[rid] <= 0:
+                continue
+            for orm in sorted(rooms, key=lambda x: counts[x["id"]], reverse=True):
+                orid = orm["id"]
+                if orid != rid and counts[orid] > 1:
+                    counts[orid] -= 1
+                    counts[rid] += 1
+                    room_totals[orid] -= 1
+                    room_totals[rid] += 1
+                    flow_map[(i, orid)] = counts[orid]
+                    flow_map[(i, rid)] = counts[rid]
+                    break
+
+    # Assign concrete rolls per (item, room), keeping each student's own
+    # instructor grouped together so a room/column never mixes teachers
+    # unless the room quota is smaller than a teacher's group.
+    room_assignments = defaultdict(list)  # room_id -> [(item, [rolls])]
+    for i, it in enumerate(items):
+        groups = {}
+        order = []
+        for roll in it["rolls"]:
+            teacher = it["roll_teacher"].get(roll, it["instructor"])
+            key = teacher.strip().lower()
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            groups[key].append(roll)
+        queues = [list(groups[k]) for k in order]
+        queues.sort(key=lambda g: (-len(g), g[0]))
+        quotas = [(rm, flow_map.get((i, rm["id"]), 0)) for rm in it["rooms"]]
+        for rm, cnt in quotas:
+            chosen = []
+            need = cnt
+            while need > 0:
+                best = None
+                for qi, q in enumerate(queues):
+                    if 0 < len(q) <= need and (best is None or len(q) > len(queues[best])):
+                        best = qi
+                if best is None:
+                    cands = [qi for qi, q in enumerate(queues) if q]
+                    if not cands:
+                        break
+                    best = max(cands, key=lambda qi: len(queues[qi]))
+                take = min(need, len(queues[best]))
+                chosen.extend(queues[best][:take])
+                del queues[best][:take]
+                need -= take
+            if chosen:
+                room_assignments[rm["id"]].append((it, chosen))
+        leftover = [roll for q in queues for roll in q]
+        if leftover:
+            # Spill any unplaced rolls into any slot room with spare physical capacity
+            for rm in slot_room_pool:
+                cap_phys = (rm.get("rows") or 0) * (rm.get("columns") or 0)
+                used_here = sum(len(r) for _, r in room_assignments[rm["id"]])
+                if used_here < cap_phys:
+                    take = leftover[:cap_phys - used_here]
+                    room_assignments[rm["id"]].append((it, take))
+                    leftover = leftover[len(take):]
+                    if not leftover:
+                        break
+            if leftover:
+                logger.warning("Fixed-room seating for slot %s: %d rolls could not be seated.", slot_id, len(leftover))
+
+    sbr = store.student_by_roll
+    rooms_out = []
+    for rm in slot_room_pool:
+        assigns = [(it, rolls) for it, rolls in room_assignments.get(rm["id"], []) if rolls]
+        if not assigns:
+            continue
+        rows = int(rm.get("rows") or 0)
+        cols = int(rm.get("columns") or 0)
+        grid = [[None] * cols for _ in range(rows)]
+        col_paper = [None] * cols
+        col_teacher = [None] * cols
+        is_lab_room = rm.get("room_type") == "lab" or "lab" in str(rm.get("name", "")).lower()
+        seated = 0
+
+        def _place(item, roll, r, c):
+            st = sbr.get(roll, {"name": roll})
+            grid[r][c] = {
+                "roll_no": roll,
+                "name": st.get("name", roll),
+                "course_code": item["code"],
+                "instructor": item["roll_teacher"].get(roll, item["instructor"]),
+                "seat": f"Row {r + 1}, Col {c + 1}",
+            }
+
+        if is_lab_room:
+            c = 0
+            r2 = 0
+            for it, rolls in assigns:
+                if c >= cols:
+                    break
+                for roll in rolls:
+                    if c >= cols:
+                        break
+                    if col_paper[c] is None:
+                        col_paper[c] = it["code"]
+                        col_teacher[c] = it["roll_teacher"].get(roll, it["instructor"])
+                    _place(it, roll, r2, c)
+                    seated += 1
+                    r2 += 1
+                    if r2 >= rows:
+                        r2 = 0
+                        c += 1
+        else:
+            pending = [[it, list(rolls), 0] for it, rolls in assigns]
+            idx = -1
+            for c in range(cols):
+                start = None
+                for step in range(1, len(pending) + 1):
+                    j = (idx + step) % len(pending)
+                    if pending[j][2] < len(pending[j][1]):
+                        start = j
+                        break
+                if start is None:
+                    break
+                idx = start
+                cur = start
+                r = 0
+                while r < rows:
+                    if pending[cur][2] >= len(pending[cur][1]):
+                        nxt = None
+                        for step in range(1, len(pending) + 1):
+                            j = (cur + step) % len(pending)
+                            if pending[j][2] < len(pending[j][1]):
+                                nxt = j
+                                break
+                        if nxt is None:
+                            break
+                        cur = nxt
+                    it = pending[cur][0]
+                    rolls = pending[cur][1]
+                    pos = pending[cur][2]
+                    chunk = rolls[pos:pos + (rows - r)]
+                    if col_paper[c] is None:
+                        col_paper[c] = it["code"]
+                        col_teacher[c] = it["roll_teacher"].get(chunk[0], it["instructor"]) if chunk else it["instructor"]
+                    for roll in chunk:
+                        _place(it, roll, r, c)
+                        r += 1
+                        seated += 1
+                    pending[cur][2] += len(chunk)
+                    if r >= rows:
+                        idx = cur
+
+        if seated <= 0:
+            continue
+        phys = rows * cols
+        util = (seated / phys * 100) if phys else 0.0
+        distinct_codes = {p for p in col_paper if p}
+        room_out = {
+            "room_id": rm["id"],
+            "room_name": rm["name"],
+            "name": rm["name"],
+            "rows": rows,
+            "columns": cols,
+            "capacity": rm.get("capacity", phys),
+            "reserve_capacity": 0,
+            "usable_capacity": phys,
+            "total_usable_seats": phys,
+            "seated": seated,
+            "utilisation_pct": round(util, 1),
+            "utilisation_flag": "LOW" if util < 70 else ("OK" if util >= 85 else "FAIR"),
+            "grid": grid,
+            "column_papers": col_paper,
+            "column_teachers": col_teacher,
+            "adjacent_rule_pass": True if is_lab_room else check_adjacent_columns(grid, rows, cols),
+            "single_paper": len(distinct_codes) <= 1,
+            "has_buffer_row": False,
+            "buffer_row_index": None,
+        }
+        room_out["seating_sheet"] = build_seating_sheet(room_out, instructor_map, student_by_roll=sbr)
+        rooms_out.append(room_out)
+
+    rooms_out = [r for r in rooms_out if r.get("seated", 0) > 0]
+    total_seated = sum(r["seated"] for r in rooms_out)
+    total_usable = sum(r["usable_capacity"] for r in rooms_out)
+    total_physical = sum(r["capacity"] for r in rooms_out)
+    util_pct = round((total_seated / total_usable * 100), 1) if total_usable else 0.0
+
+    slot_seen_rolls = set()
+    duplicate_allocations = []
+    for r in rooms_out:
+        for col in (r.get("seating_sheet") or {}).get("columns", []):
+            for roll in col.get("roll_nos", []):
+                roll_str = str(roll or "").strip()
+                if roll_str and roll_str.lower() != "buffer":
+                    if roll_str in slot_seen_rolls:
+                        duplicate_allocations.append(roll_str)
+                    slot_seen_rolls.add(roll_str)
+
+    from app.services.invigilation_service import _compute_ecr_schedule
+    slot_shift = "morning" if int(str(slot.get("start_time", "08:00")).split(":")[0]) < 13 else "evening"
+    sched = _compute_ecr_schedule()
+    sched_row = next((r for r in sched if r.get("date") == slot.get("date")), None)
+    if sched_row:
+        ecr_slot_incharge = sched_row["morning_ecr"] if slot_shift == "morning" else sched_row["evening_ecr"]
+        if not ecr_slot_incharge or ecr_slot_incharge == "—":
+            ecr_slot_incharge = ""
+    else:
+        ecr_slot_incharge = ""
+
+    slot_courses = []
+    for e in entries:
+        c = store.get_course(e["course_code"])
+        if c:
+            slot_courses.append({"code": c["code"], "title": c["title"]})
+
+    plan = {
+        "rooms": rooms_out,
+        "total_students": total_seated,
+        "total_capacity": total_usable,
+        "physical_capacity": total_physical,
+        "utilisation_pct": util_pct,
+        "adjacent_rule_pass": all(r.get("adjacent_rule_pass", True) for r in rooms_out),
+        "single_desk_guard_pass": len(duplicate_allocations) == 0,
+        "duplicate_rolls": duplicate_allocations,
+        "extra_empty_chairs": 0,
+        "empty_chairs_rule_pass": True,
+        "lab_overflow_warnings": [],
+        "has_theory_in_lab": False,
+        "slot_id": slot_id,
+        "date": slot["date"],
+        "start_time": slot["start_time"],
+        "end_time": slot["end_time"],
+        "label": slot.get("label", ""),
+        "ecr_slot_incharge": ecr_slot_incharge,
+        "ecr_incharge": ecr_slot_incharge,
+        "courses": slot_courses,
+        "rooms_locked": True,
+    }
+    return _attach_invigilators(plan, slot_id)
+
+
 def resolve_seating_plan(slot_id: str):
     """Resolves the seating plan for a time slot: custom DB override or algorithmic generator."""
     if datesheet_state.get("status") == "SUPERSEDED":
@@ -241,6 +664,11 @@ def resolve_seating_plan(slot_id: str):
             status_code=404,
             detail="No courses scheduled in this slot yet. Generate the datesheet first.",
         )
+
+    if datesheet_state.get("rooms_locked"):
+        plan = _resolve_fixed_room_plan(slot_id, slot, entries)
+        seating_cache[slot_id] = plan
+        return plan
 
     slot_courses = []
     for e in entries:
@@ -415,9 +843,9 @@ def resolve_seating_plan(slot_id: str):
     if sched_row:
         ecr_slot_incharge = sched_row["morning_ecr"] if slot_shift == "morning" else sched_row["evening_ecr"]
         if not ecr_slot_incharge or ecr_slot_incharge == "—":
-            ecr_slot_incharge = "Dr. Tariq Sadad"
+            ecr_slot_incharge = ""
     else:
-        ecr_slot_incharge = "Dr. Tariq Sadad"
+        ecr_slot_incharge = ""
 
     # Detection of theory/written exams placed in labs due to hall capacity overflow
     lab_overflow_warnings = []

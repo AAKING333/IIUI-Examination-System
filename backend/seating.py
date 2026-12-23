@@ -110,6 +110,20 @@ def _resolve_student_teacher(
     return _normalize_teacher(course.get("instructor", ""))
 
 
+def _append_unique_teacher(target: List[str], raw: str) -> None:
+    """Adds a teacher name, splitting combined lists and deduping case-insensitively."""
+    t = _normalize_teacher(raw)
+    if not t:
+        return
+    parts = [p.strip() for p in re.split(r"\s*,\s*", t) if p.strip()]
+    existing = {_normalize_teacher_strict(x) for x in target}
+    for part in parts or [t]:
+        key = _normalize_teacher_strict(part)
+        if key and key not in existing:
+            target.append(part)
+            existing.add(key)
+
+
 def _course_teacher_groups(
     course: Dict[str, Any],
     student_by_roll: Dict[str, Dict[str, Any]],
@@ -714,8 +728,8 @@ def build_seating_sheet(
                     c_inst = _normalize_teacher(cell.get("instructor") or "")
                     if c_code and c_code not in distinct_papers:
                         distinct_papers.append(c_code)
-                    if c_inst and c_inst not in distinct_teachers:
-                        distinct_teachers.append(c_inst)
+                    if c_inst:
+                        _append_unique_teacher(distinct_teachers, cell.get("instructor") or "")
                     if not paper:
                         paper = c_code
                     raw_rolls.append(cell["roll_no"])
@@ -747,8 +761,8 @@ def build_seating_sheet(
                     st = active_sbr.get(roll)
                     if st:
                         t = _resolve_student_teacher(st, {"code": cell_p, "instructor": inst_map.get(cell_p, "")})
-                        if t and t not in col_teachers:
-                            col_teachers.append(t)
+                        if t:
+                            _append_unique_teacher(col_teachers, t)
 
         if col_teachers:
             short_inst = " / ".join(col_teachers)

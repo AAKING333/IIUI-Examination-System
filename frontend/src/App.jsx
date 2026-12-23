@@ -241,6 +241,38 @@ export default function App() {
     }
   };
 
+  const handleImportDatesheetExcel = async (file) => {
+    try {
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read selected file.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch('/api/datesheet/import.xlsx', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: file.name,
+          content_base64: base64,
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(extractErrorMessage(payload, 'Excel import failed.'));
+      }
+      setDatesheet(payload);
+      setGenerationError(null);
+      await loadInitialData();
+      showBanner(
+        `Datesheet imported from "${file.name}": ${payload.datesheet?.length || 0} examination entries published (Version ${payload.version || '1.0'}).`,
+        'success'
+      );
+    } catch (err) {
+      showBanner(`Excel import error: ${err.message}`, 'danger');
+    }
+  };
+
   return (
     <div className="itms-portal-shell">
       <a href="#main-content" className="skip-link">
@@ -438,6 +470,7 @@ export default function App() {
             <DatesheetPage
               datesheet={datesheet}
               onGenerate={handleGenerateDatesheet}
+              onImportExcel={handleImportDatesheetExcel}
               isGenerating={isGenerating || planState.running}
               coursesCount={courses.length}
               studentsCount={students.length}

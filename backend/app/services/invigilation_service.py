@@ -9,11 +9,10 @@ The service deliberately keeps all hard departmental rules in one place:
   faculty added) by the admin through the faculty-policy table:
 
   - ``ecr`` (Tariq Sadad, Jibran Mir, Musharraf): relief/rotation staff.
-    Exactly one ECR teacher is placed per slot, cycling round-robin across
-    slots (Jibran → Musharraf → Tariq → …).  The duty is a relief posting in
-    the busiest under-staffed hall so the hall's course teacher can visit
-    other rooms.  ECR rotation duties are exempt from the extra-duty cap,
-    and a teacher with their own paper in a slot never takes ECR duty.
+    Exactly one ECR Shift Incharge is placed per shift, cycling round-robin
+    across slots (Jibran → Musharraf → Tariq → …).  Only ECR-role members may
+    take ECR duty; a teacher with their own paper or leave in a shift never
+    takes ECR duty.  ECR rotation duties are exempt from the extra-duty cap.
   - ``chairman`` (Dr. Muhammad Nazir, the HOD): one duty only — his own exam.
   - ``senior`` (Dr. Qaisar Javaid ["Dr. Qaiser Javed" in the rulings], Dr.
     Muhammad Majid): at most two *extra* duties, allotted only when there is
@@ -49,6 +48,7 @@ from database import database
 from app.config import (
     CHAIRMAN_MARKERS,
     DUTY_STATUSES,
+    ECM_ROLE_MARKERS,
     ECR_MARKERS,
     FACULTY_ROLES,
     MAX_EXTRA_DUTIES,
@@ -58,7 +58,7 @@ from app.config import (
     SENIOR_MAX_EXTRA_DUTIES,
     SENIOR_ROLE_MARKERS,
 )
-from app.state import datesheet_state
+from app.state import datesheet_state, seating_cache
 from app.services.seating_service import resolve_seating_plan
 
 _ROSTER_LOCK = threading.RLock()
@@ -100,6 +100,8 @@ def _default_faculty_role(name: str) -> str:
         return "chairman"
     if any(marker in normalized for marker in SENIOR_ROLE_MARKERS):
         return "senior"
+    if any(marker in normalized for marker in ECM_ROLE_MARKERS):
+        return "ecm"
     if any(marker in normalized for marker in ECR_MARKERS):
         return "ecr"
     if any(marker in normalized for marker in NO_DUTY_MARKERS):
@@ -138,7 +140,7 @@ def is_exempt_from_extra_duty(name: str) -> bool:
     invigilates their own taught paper when it is scheduled.  ECR members
     *are* hall-eligible through the rotation but are not generic extras.
     """
-    return _faculty_role(name) in {"no_duty", "visiting", "chairman", "ecr"}
+    return _faculty_role(name) in {"no_duty", "visiting", "chairman", "ecr", "ecm"}
 
 
 def is_senior(name: str) -> bool:
@@ -190,7 +192,7 @@ def _faculty_base_cap(name: str) -> int:
     - Lecturer / Lab Engineer: up to 5 extra duties.
     """
     role = _faculty_role(name)
-    if role in ("visiting", "chairman", "no_duty", "ecr"):
+    if role in ("visiting", "chairman", "no_duty", "ecr", "ecm"):
         return 0
     cat = _teacher_category(name)
     if cat in ("visiting", "chairman"):
@@ -317,11 +319,18 @@ def _entries_for_slot(state: dict, slot_id: str) -> List[dict]:
 
 def _is_own_subject(instructor: str, entries: Iterable[dict]) -> bool:
     normalized = normalize_name(instructor)
-    return bool(normalized) and any(
-        normalize_name(entry.get("instructor", "")) == normalized
-        for entry in entries
-        if entry.get("instructor")
-    )
+    if not normalized:
+        return False
+    for entry in entries:
+        raw_inst = entry.get("instructor", "")
+        if raw_inst:
+            for part in re.split(r"[,|]", str(raw_inst)):
+                if normalize_name(part) == normalized:
+                    return True
+        for inst in entry.get("instructors") or []:
+            if normalize_name(inst) == normalized:
+                return True
+    return False
 
 
 def _duty_is_counted(duty: Dict[str, Any]) -> bool:
@@ -820,6 +829,12 @@ def _validate_duty(
             f"{instructor} (visiting staff) may only invigilate their own "
             "teaching exams. This rule cannot be overridden."
         )
+    if role == "ecm" and not own_subject:
+        errors.append(
+            f"{instructor} is an Exam Committee Member (ECM) and may only "
+            "hold the duty of their own paper. Room/lab duty overrides are "
+            "not allowed."
+        )
 
     # Rule: An active ECR Shift Incharge cannot invigilate a room/lab in that same shift.
     slot_meta = context.get("slot") or {}
@@ -861,6 +876,11 @@ def _validate_duty(
             errors.append(
                 f"{instructor} is the Chairman/HOD and may only hold the duty of "
                 "their own exam."
+            )
+        elif role == "ecm" and not own_subject:
+            errors.append(
+                f"{instructor} is an Exam Committee Member (ECM) and may only "
+                "hold the duty of their own paper."
             )
 
         # Own-subject placement: a teacher whose paper runs in this slot must be
@@ -929,7 +949,7 @@ def _tier_rank(name: str, current_count: int, effective_cap: int) -> int:
     400+: Professors (+1 each, etc.)
     """
     role = _faculty_role(name)
-    if role in ("visiting", "chairman", "no_duty", "ecr"):
+    if role in ("visiting", "chairman", "no_duty", "ecr", "ecm"):
         return 999
     cat = _teacher_category(name)
     if cat in ("visiting", "chairman"):
@@ -1083,7 +1103,7 @@ def _eligible_candidates(
         if normalized in reserved_labs:
             continue
         role = _faculty_role(name)
-        if role in {"no_duty", "visiting", "chairman"}:
+        if role in {"no_duty", "visiting", "chairman", "ecm"}:
             continue
         if role == "ecr" and not allow_ecr:
             continue
@@ -1167,6 +1187,7 @@ def _enrich_duty(
         "required_invigilators": required,
         "faculty_role": instructor_role,
         "is_ecr": instructor_role == "ecr",
+        "is_ecm": instructor_role == "ecm",
         "is_no_duty": instructor_role == "no_duty",
         "is_chairman": instructor_role == "chairman",
         "is_visiting": instructor_role == "visiting",
@@ -1455,6 +1476,11 @@ def _faculty_workload(
                 "ECR Shift Incharge: shifts are balanced equally across all ECR members; "
                 "never takes room invigilation during an ECR shift and never takes ECR during own exams."
             )
+        elif role == "ecm":
+            reason = (
+                "Exam Committee Member: own paper only; no extra room/lab duties. "
+                "ECR shift is possible only by manual override."
+            )
         else:
             reason = ""
         used = extra
@@ -1466,6 +1492,7 @@ def _faculty_workload(
             "is_no_duty": role == "no_duty",
             "is_chairman": role == "chairman",
             "is_visiting": role == "visiting",
+            "is_ecm": role == "ecm",
             "is_senior_role": role == "senior",
             "is_senior": role == "senior" or is_senior(name),
             "eligible_for_hall": role in {"regular", "ecr", "senior"},
@@ -1516,6 +1543,9 @@ def _build_shift_ecr_assignments(
     1. Anti-Same-Day Rule: A member assigned to the Morning shift on a date CANNOT be assigned to Evening on that same date.
     2. Own-Exam Exclusion: An ECR member never takes ECR duty in a shift where their taught course exam runs.
     3. Equal Workload & Alternating Rotation: Total ECR duties across all exam days are divided equally among available ECR members without favoritism.
+    4. ECR-Only Rule: only faculty with the ECR role can take ECR duty.
+       ECM members never enter this automatic pool; they may only be placed in
+       the ECR Control Room through an explicit manual shift override.
     """
     registry_all, _ = _faculty_registry()
     ecr_members = _ecr_rotation_order(registry_all)
@@ -1536,6 +1566,7 @@ def _build_shift_ecr_assignments(
         slots_by_date[s["date"]][shift].append(s)
 
     assigned: Dict[Tuple[str, str], str] = {}
+    manual_members: set = set()
     duties_count = {m: 0 for m in ecr_members}
     slot_load = {m: 0 for m in ecr_members}
     own_load = {m: 0 for m in ecr_members}
@@ -1557,13 +1588,17 @@ def _build_shift_ecr_assignments(
         s_key = (ov_date, ov_shift)
         if ov_date in slots_by_date and ov_inst:
             assigned[s_key] = ov_inst
+            manual_members.add(ov_inst)
             if ov_inst in duties_count:
                 duties_count[ov_inst] += 1
                 slot_load[ov_inst] += len(slots_by_date[ov_date].get(ov_shift, []))
 
     if preserved_manual:
         for d in preserved_manual:
-            if d.get("source") == "manual" and (d.get("duty_type") == "ecr_rotation" or _faculty_role(d.get("instructor", "")) == "ecr"):
+            if d.get("source") == "manual" and (
+                d.get("duty_type") == "ecr_rotation"
+                or _faculty_role(d.get("instructor", "")) in ("ecr", "ecm")
+            ):
                 slot = store.get_time_slot(d.get("slot_id", ""))
                 inst = d.get("instructor", "")
                 if slot and inst:
@@ -1571,6 +1606,7 @@ def _build_shift_ecr_assignments(
                     s_key = (slot["date"], shift)
                     if s_key not in assigned:
                         assigned[s_key] = inst
+                        manual_members.add(inst)
                         if inst in duties_count:
                             duties_count[inst] += 1
                             slot_load[inst] += len(slots_by_date[slot["date"]][shift])
@@ -1600,7 +1636,9 @@ def _build_shift_ecr_assignments(
         ] if e_slots else []
 
         def _single_score(member, add_slots):
+            manual_member = member in manual_members
             return (
+                1 if manual_member else 0,
                 duties_count[member],
                 slot_load[member] + add_slots,
                 duties_count[member] + own_load[member],
@@ -1611,7 +1649,7 @@ def _build_shift_ecr_assignments(
             if m_manual and e_manual:
                 continue
             elif m_manual:
-                eligible_e = [e for e in e_free if e != m_manual] or [e for e in ecr_members if e != m_manual]
+                eligible_e = [e for e in e_free if e != m_manual]
                 eligible_e.sort(key=lambda e: _single_score(e, len(e_slots)))
                 if eligible_e:
                     chosen = eligible_e[0]
@@ -1620,7 +1658,7 @@ def _build_shift_ecr_assignments(
                     slot_load[chosen] += len(e_slots)
                     last_assigned_idx = rot_order[chosen]
             elif e_manual:
-                eligible_m = [m for m in m_free if m != e_manual] or [m for m in ecr_members if m != e_manual]
+                eligible_m = [m for m in m_free if m != e_manual]
                 eligible_m.sort(key=lambda m: _single_score(m, len(m_slots)))
                 if eligible_m:
                     chosen = eligible_m[0]
@@ -1630,22 +1668,24 @@ def _build_shift_ecr_assignments(
                     last_assigned_idx = rot_order[chosen]
             else:
                 # Both shifts need assignment on this date: strictly ensure morning != evening
+                # and never place an ECR member in a shift where they teach their own paper.
                 valid_pairs = [(m, e) for m in m_free for e in e_free if m != e]
-                if not valid_pairs:
-                    valid_pairs = [(m, e) for m in ecr_members for e in ecr_members if m != e]
 
                 if valid_pairs:
                     def pair_score(p):
                         m, e = p
-                        m_pen = 100 if m not in m_free else 0
-                        e_pen = 100 if e not in e_free else 0
                         peak_shifts = max(duties_count[m] + 1, duties_count[e] + 1)
                         peak_slots = max(slot_load[m] + len(m_slots), slot_load[e] + len(e_slots))
                         peak_overall = max(duties_count[m] + 1 + own_load[m], duties_count[e] + 1 + own_load[e])
                         total_shifts = duties_count[m] + duties_count[e]
                         total_slots = slot_load[m] + slot_load[e]
                         rot_step = ((rot_order[m] - last_assigned_idx) % len(ecr_members))
-                        return (m_pen + e_pen, peak_shifts, peak_slots, total_shifts, peak_overall, total_slots, rot_step)
+                        return (
+                            1 if m in manual_members else 0,
+                            1 if e in manual_members else 0,
+                            peak_shifts, peak_slots, total_shifts, peak_overall,
+                            total_slots, rot_step,
+                        )
 
                     valid_pairs.sort(key=pair_score)
                     m_chosen, e_chosen = valid_pairs[0]
@@ -1656,6 +1696,20 @@ def _build_shift_ecr_assignments(
                     slot_load[m_chosen] += len(m_slots)
                     slot_load[e_chosen] += len(e_slots)
                     last_assigned_idx = rot_order[e_chosen]
+                elif m_free:
+                    m_free.sort(key=lambda m: _single_score(m, len(m_slots)))
+                    chosen = m_free[0]
+                    assigned[m_key] = chosen
+                    duties_count[chosen] += 1
+                    slot_load[chosen] += len(m_slots)
+                    last_assigned_idx = rot_order[chosen]
+                elif e_free:
+                    e_free.sort(key=lambda e: _single_score(e, len(e_slots)))
+                    chosen = e_free[0]
+                    assigned[e_key] = chosen
+                    duties_count[chosen] += 1
+                    slot_load[chosen] += len(e_slots)
+                    last_assigned_idx = rot_order[chosen]
         elif m_slots:
             if not m_manual and m_free:
                 m_free.sort(key=lambda m: _single_score(m, len(m_slots)))
@@ -1825,6 +1879,7 @@ def get_roster_summary() -> dict:
             "base_cap": base_cap,
             "effective_cap": eff_cap,
             "is_ecr": role == "ecr",
+            "is_ecm": role == "ecm",
             "is_visiting": role == "visiting" or cat == "visiting",
             "is_chairman": role == "chairman" or cat == "chairman",
             "extra_duties": extra,
@@ -2165,7 +2220,7 @@ def _reconcile_ecr_shift_conflicts(exam_date: str, shift: str, ecr_member: str) 
 
 
 def set_ecr_shift_override(exam_date: str, shift: str, instructor_input: str) -> dict:
-    """Manually assign a specific ECR member to Morning or Evening Control Room duty."""
+    """Manually assign an ECR or ECM member to Morning/Evening Control Room duty."""
     with _ROSTER_LOCK:
         state = _require_published_state()
         shift_norm = (shift or "").strip().lower()
@@ -2173,10 +2228,11 @@ def set_ecr_shift_override(exam_date: str, shift: str, instructor_input: str) ->
             raise HTTPException(status_code=400, detail="shift must be 'morning' or 'evening'.")
         registry, _ = _faculty_registry()
         canonical = _canonical_faculty_name(instructor_input, registry)
-        if not canonical or _faculty_role(canonical) != "ecr":
+        allowed_roles = {"ecr", "ecm"}
+        if not canonical or _faculty_role(canonical) not in allowed_roles:
             raise HTTPException(
                 status_code=400,
-                detail=f"'{instructor_input}' is not an active ECR role member.",
+                detail=f"'{instructor_input}' is not an active ECR or ECM role member.",
             )
 
         is_morning = shift_norm == "morning"
@@ -2338,6 +2394,231 @@ def remove_faculty_unavailability(entry_id: str) -> dict:
 # ---------------------------------------------------------------------------
 # Generation and recalculation
 # ---------------------------------------------------------------------------
+def _entry_teacher_names(entry: dict) -> List[str]:
+    names: List[str] = []
+    raw = entry.get("instructor", "")
+    if raw:
+        names.extend(part.strip() for part in re.split(r"[,|]", str(raw)) if part.strip())
+    for inst in entry.get("instructors") or []:
+        if inst and str(inst).strip():
+            names.append(str(inst).strip())
+    return names
+
+
+def _resolve_ecr_lab_reschedule(state: dict) -> int:
+    """Move an ECR member's lab paper when a shift has no eligible ECR member.
+
+    Only lab papers taught by an ECR member are candidates. The destination
+    must be another lab slot (different exam date) with no student same-day
+    clash, no instructor clash, free lab capacity, and the ECR rotation must
+    remain fully coverable afterwards. The updated datesheet is published as
+    a new version and cached seating plans are invalidated.
+    """
+    registry_all, _ = _faculty_registry()
+    ecr_members = _ecr_rotation_order(registry_all)
+    if not ecr_members:
+        return 0
+    active_slots = _selected_slots(state)
+    if not active_slots:
+        return 0
+    lab_rooms = [
+        room for room in store.get_rooms()
+        if room.get("room_type") == "lab" or "lab" in (room.get("name") or "").lower()
+    ]
+    if not lab_rooms:
+        return 0
+
+    working = {**state, "datesheet": [dict(e) for e in state.get("datesheet", [])]}
+
+    def _required_shift_keys(slots: List[dict]) -> set:
+        return {
+            (slot["date"], "morning" if _is_morning(slot) else "evening")
+            for slot in slots
+        }
+
+    def _missing_shifts(slots: List[dict], current: dict) -> set:
+        assigned = _build_shift_ecr_assignments(slots, current)
+        return _required_shift_keys(slots) - set(assigned.keys())
+
+    def _capacity(room: dict) -> int:
+        value = room.get("capacity")
+        if value:
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                pass
+        try:
+            return int(room.get("rows") or 0) * int(room.get("columns") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    moves = 0
+    for _ in range(max(1, len(ecr_members) * 3)):
+        slots_now = _selected_slots(working)
+        missing_before = _missing_shifts(slots_now, working)
+        if not missing_before:
+            break
+        source_key = sorted(missing_before)[0]
+        date_str, shift = source_key
+        source_slot_ids = {
+            slot["id"] for slot in slots_now
+            if slot["date"] == date_str
+            and ("morning" if _is_morning(slot) else "evening") == shift
+        }
+        source_entries = [
+            entry for entry in working["datesheet"]
+            if entry.get("slot_id") in source_slot_ids
+        ]
+
+        candidates = []
+        for entry in source_entries:
+            if not entry.get("is_lab"):
+                continue
+            teachers = _entry_teacher_names(entry)
+            teacher_norms = {normalize_name(t) for t in teachers if normalize_name(t)}
+            other_entries = [other for other in source_entries if other is not entry]
+            freed = set()
+            for member in ecr_members:
+                if not _is_own_subject(member, source_entries):
+                    continue
+                if normalize_name(member) not in teacher_norms:
+                    continue
+                if _is_own_subject(member, other_entries):
+                    continue
+                freed.add(member)
+            if not freed:
+                continue
+            student_count = (
+                len(entry.get("student_rolls") or [])
+                or int(entry.get("students") or 0)
+                or 0
+            )
+            candidates.append((
+                student_count,
+                len(entry.get("allocated_rooms") or []),
+                str(entry.get("instructor") or ""),
+                entry,
+            ))
+        candidates.sort(key=lambda item: item[:3])
+
+        moved_this_round = False
+        for student_count, _room_count, _inst, entry in candidates:
+            rolls = set(entry.get("student_rolls") or [])
+            teachers = _entry_teacher_names(entry)
+            teacher_norms = {normalize_name(t) for t in teachers if normalize_name(t)}
+            source_slot_id = entry.get("slot_id")
+            dest_slots = [
+                slot for slot in slots_now
+                if slot["id"] != source_slot_id
+                and slot.get("date") != date_str
+                and slot.get("slot_type") == "lab"
+            ]
+            dest_slots.sort(
+                key=lambda slot: (
+                    0 if slot["date"] > date_str else 1,
+                    _slot_sort_key(slot),
+                )
+            )
+            for dest in dest_slots:
+                dest_entries = [
+                    item for item in working["datesheet"]
+                    if item.get("slot_id") == dest["id"]
+                ]
+                date_slot_ids = {
+                    slot["id"] for slot in slots_now if slot["date"] == dest["date"]
+                }
+                date_entries = [
+                    item for item in working["datesheet"]
+                    if item.get("slot_id") in date_slot_ids
+                ]
+                if rolls and any(
+                    rolls & set(item.get("student_rolls") or [])
+                    for item in date_entries
+                ):
+                    continue
+                if teacher_norms and any(
+                    teacher_norms
+                    & {normalize_name(t) for t in _entry_teacher_names(item)}
+                    for item in date_entries
+                ):
+                    continue
+
+                used_rooms = set()
+                for item in dest_entries:
+                    used_rooms.update(item.get("allocated_rooms") or [])
+                free_labs = [
+                    room for room in lab_rooms
+                    if (room.get("name") or "") not in used_rooms
+                ]
+                if not free_labs:
+                    continue
+                free_labs.sort(key=lambda room: (-_capacity(room), room.get("name") or ""))
+                picked: List[str] = []
+                total_capacity = 0
+                needed = max(student_count, 1)
+                for room in free_labs:
+                    if total_capacity >= needed:
+                        break
+                    picked.append(room.get("name") or "")
+                    total_capacity += _capacity(room)
+                if not picked or total_capacity < needed:
+                    continue
+
+                # Validate on a copy before committing the move.
+                candidate = {
+                    **working,
+                    "datesheet": [dict(item) for item in working["datesheet"]],
+                }
+                idx = next(
+                    i for i, item in enumerate(working["datesheet"]) if item is entry
+                )
+                moved_entry = candidate["datesheet"][idx]
+                unit_id = str(moved_entry.get("unit_id") or "")
+                parts = unit_id.split("|")
+                if len(parts) >= 3:
+                    parts[1] = dest["id"]
+                    moved_entry["unit_id"] = "|".join(parts)
+                else:
+                    moved_entry["unit_id"] = (
+                        f"{moved_entry.get('course_code', '')}|{dest['id']}|{idx}"
+                    )
+                moved_entry.update({
+                    "slot_id": dest["id"],
+                    "date": dest.get("date", ""),
+                    "start_time": dest.get("start_time", ""),
+                    "end_time": dest.get("end_time", ""),
+                    "label": dest.get("label", ""),
+                    "allocated_rooms": sorted(picked),
+                })
+                slots_after = _selected_slots(candidate)
+                missing_after = _missing_shifts(slots_after, candidate)
+                if source_key in missing_after:
+                    continue
+                if missing_after - missing_before:
+                    continue
+                if len(missing_after) >= len(missing_before):
+                    continue
+                working = candidate
+                moves += 1
+                moved_this_round = True
+                break
+            if moved_this_round:
+                break
+        if not moved_this_round:
+            break
+
+    if moves:
+        result = {
+            key: value for key, value in working.items()
+            if key not in ("version", "status", "published_at")
+        }
+        new_state = database.publish_datesheet(result, _now())
+        datesheet_state.clear()
+        datesheet_state.update(new_state)
+        seating_cache.clear()
+    return moves
+
+
 def generate_duties(
     slot_ids_filter: Optional[List[str]] = None,
     preserve_manual: bool = True,
@@ -2347,6 +2628,9 @@ def generate_duties(
     """Generate or recalculate duties while enforcing all departmental rules."""
     with _ROSTER_LOCK:
         state = _require_published_state()
+        if _resolve_ecr_lab_reschedule(state):
+            state = _require_published_state()
+            slot_ids_filter = None
         try:
             cap = int(duty_cap or MAX_EXTRA_DUTIES)
         except (TypeError, ValueError):
@@ -2581,6 +2865,10 @@ def generate_duties(
                         t for t in lab_teachers
                         if normalize_name(t) not in slot_used
                         and not _is_unavailable(t, slot_date, _is_morning(slot), unavail_set)
+                        and (
+                            _faculty_role(t) not in ("no_duty", "ecr", "ecm", "chairman", "visiting")
+                            or (_faculty_role(t) != "no_duty" and _is_own_subject(t, context["entries"]))
+                        )
                     ),
                     None,
                 )
@@ -2828,7 +3116,7 @@ def upsert_faculty_policy(payload: dict) -> dict:
                 detail="max_extra_duties must be between 0 and 20.",
             )
     designated_role = _default_faculty_role(instructor)
-    if designated_role in ("chairman", "ecr") and role != designated_role:
+    if designated_role in ("chairman", "ecr", "ecm") and role != designated_role:
         raise HTTPException(
             status_code=422,
             detail=(
@@ -2836,7 +3124,7 @@ def upsert_faculty_policy(payload: dict) -> dict:
                 "department rules. This role cannot be changed or overridden."
             ),
         )
-    if role in ("chairman", "ecr") and max_extra is not None and int(max_extra) != 0:
+    if role in ("chairman", "ecr", "ecm") and max_extra is not None and int(max_extra) != 0:
         raise HTTPException(
             status_code=422,
             detail=f"{role.upper()} faculty must have max_extra_duties set to 0.",
